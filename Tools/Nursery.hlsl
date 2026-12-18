@@ -1,0 +1,87 @@
+    // The sky ray and the growing planets share the orrery's rotating AU frame.
+    // Integrate emission and absorption through a contracting, shearing cloud.
+    [branch] if(Natal.r>0. && ray.x>0.){
+        float age=Natal.g, seed=Natal.b;
+        float settle=smoothstep(.04,.58,age);
+        float fire=Assembly.r, mist=Assembly.g;
+        float3 cz=DiskZ.rgb, cx=DiskX.rgb, cy=cross(cz,cx);
+        float3 sight=float3(dot(ray,cx),dot(ray,cy),dot(ray,cz));
+        float3 center=CloudCentre.rgb;
+        float3 from=-float3(dot(center,cx),dot(center,cy),dot(center,cz));
+        float slope=min(sight.z,-.045);
+        float3 plane=from-sight*(from.z/slope);
+        float2 skyP=ray.yz*center.x/ray.x-center.yz;
+        float d=length(skyP);
+        float3 rng=float3(seed,3.91,seed*.7);
+        float thick=lerp(1.05,.044,settle);
+        float3 fog=0.;
+        float transmit=1.;
+        float distort=detail.FB(float3(skyP*2.25,age*.56)+rng);
+        float fine=detail.FB(float3(skyP*9.6,age*.71)+rng+distort*3.);
+        float rough=detail.N(float3(skyP*96.,age)+rng+fine*7.);
+        float veil=(fine-.5)*.12+(rough-.5)*.027;
+        float radius=length(plane.xy);
+        float3 g0=abs(LanesA.rgb-radius),g1=abs(LanesB.rgb-radius),g2=abs(LanesC.rgb-radius);
+        float3 gap=min(g0,min(g1,g2));
+        float closest=min(gap.x,min(gap.y,gap.z));
+        float channel=1.-.86*Assembly.b*exp(-closest*closest*1190.);
+        [loop] for(int j=0;j<12;j++){
+            float h=(float(j)-5.5)*.16667;
+            float3 p=plane+sight*(h*thick/(-slope));
+            float r=length(p.xy);
+            float rad=r+.09*(distort-.5)+veil*.36;
+            float spin=age*3.8/(.43+r)+settle*2.7*exp(-1.8*r);
+            float sn,cs;sincos(spin,sn,cs);
+            float2 whorl=float2(cs*p.x+sn*p.y,cs*p.y-sn*p.x);
+            float3 v=float3(whorl,p.z*.82)*(1.4+1.85*settle)+rng;
+            float a=detail.N(v);
+            float b=detail.N(v.yzx*2.28+a*1.75);
+            float c=detail.N(v.zxy*5.3+b*1.64);
+            float w=a*.54+b*.29+c*.17+veil;
+            float ripple=sin(rad*59.+a*6.+b*2.);
+            float wave=.58+.34*ripple+.08*sin(rad*196.+c*5.);
+            float core=exp(-r*1.72);
+            float cloud=smoothstep(.28,.83,w);
+            float warp=(a-.5)*.75+(b-.5)*.31;
+            float vertical=exp(-6.5*(h+warp)*(h+warp));
+            float edge=1.-smoothstep(.74,1.48,r+warp*.4);
+            float disk=vertical*edge*(.27+1.9*cloud)*(.36+wave)*channel;
+            float density=lerp(cloud*vertical*exp(-r*r*.59)*1.7,disk,settle);
+            float3 cool=lerp(float3(.013,.036,.17),float3(.048,.68,.92),smoothstep(.35,.82,b+.55*veil));
+            float3 rosy=lerp(float3(.14,.016,.24),float3(1.36,.26,.26),smoothstep(.33,.81,w));
+            float3 hue=lerp(cool,rosy,smoothstep(-.51,.54,whorl.x*.71+whorl.y*.39+a-.48));
+            float3 ember=lerp(float3(.49,.064,.056),float3(2.25,.92,.28),saturate(core+.39*w));
+            hue=lerp(hue,ember,settle*(.22+.78*core));
+            float dust=smoothstep(.53,.75,w+.13*(b-.5));
+            float optical=density*(.39+.53*dust)*mist;
+            float light=(.13+.86*c*c+1.43*core*fire)*(.32+cloud)*(1.-.95*dust);
+            fog+=transmit*optical*hue*light;
+            transmit*=exp(-optical*1.42);
+        }
+        float strands=exp(-abs(fine+.033*rough-.577)*39.);
+        float3 nursery=space*(.48+.52*transmit)+fog*(.47+1.18*fine+.51*strands);
+        nursery+=fog*rough*rough*.26;
+        // Fine threads riding the disc surface, with gaps at the feeding zones.
+        float rim=radius+.046*(distort-.5)+.27*veil;
+        float thread=pow(.5+.5*sin(152.*rim+5.*fine),6.);
+        float lace=pow(.5+.5*sin(65.*rim+2.*distort+4.*age),3.);
+        float bands=(.45*thread+.66*lace)*exp(-1.81*radius)*smoothstep(.04,.15,radius);
+        float3 rimTint=lerp(float3(1.54,.46,.113),float3(.13,.41,.94),smoothstep(.34,1.,radius));
+        nursery+=rimTint*bands*settle*mist*(.19+2.24*fine*fine)*channel*(1.-smoothstep(.88,1.34,radius));
+        float flash=exp(-pow(abs((age-.306)*22.),2.));
+        float halo=(.13+1.1*fire+flash*2.)*exp(-d*7.45);
+        float3 warmth=lerp(float3(.62,.048,.025),float3(1.,.36,.084),fire);
+        nursery+=warmth*(halo*(.22+fine*1.22)+(.036+.13*fire)/(.025+d*7.));
+        float starSize=.016+.047*fire+.021*flash;
+        float pix=d/max(.001,starSize);
+        float ignition=smoothstep(.08,.31,age);
+        float3 plasma=lerp(float3(1.2,.071,.015),float3(6.,3.4,1.28),fire);
+        nursery+=ignition*plasma*((1.-smoothstep(.88,1.,pix))*(.52+.71*rough)+.52*exp(-abs(pix-1.)*4.));
+        nursery+=float3(1.,.58,.27)*flash*(.24+2.*exp(-abs(skyP.y)*114.))*exp(-abs(skyP.x)*2.4);
+        float2 axis=normalize(cz.yz+float2(.0001,0.));
+        float lengthJet=abs(dot(skyP,axis));
+        float widthJet=abs(dot(skyP,float2(axis.y,-axis.x))+veil*lengthJet*.8);
+        float jet=exp(-widthJet/(.008+.074*lengthJet))*exp(-lengthJet*3.3);
+        nursery+=float3(.35,.72,1.45)*jet*(.48+fine)*fire*mist*(1.-smoothstep(.43,.69,age));
+        return lerp(space,nursery,Natal.r);
+    }

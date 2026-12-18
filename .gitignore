@@ -1,74 +1,16 @@
-## Unity generated folders
-[Ll]ibrary/
-[Tt]emp/
-[Oo]bj/
-[Bb]uild/
-[Bb]uilds/
-[Ll]ogs/
-[Uu]ser[Ss]ettings/
-[Mm]emoryCaptures/
-[Cc]rashReports/
-[Bb]urstCache/
-[Bb]ee/
-Assets/StreamingAssets/aa/
-Assets/StreamingAssets/aa.meta
-
-## IDE / tooling artifacts
-.vs/
-.vscode/
-.idea/
-*.csproj
+# Unreal-generated project data
+/Binaries/
+/DerivedDataCache/
+/Intermediate/
+/Saved/
+/Build/*/FileOpenOrder/
+/.vs/
+/.idea/
 *.sln
 *.suo
-*.user
-*.userprefs
-*.pidb
-*.pidb.meta
-*.mdb
-*.mdb.meta
-*.pdb
-*.pdb.meta
-*.mmdb
-*.mmdb.meta
-*.unityproj
-*.booproj
-*.svd
-*.opendb
 *.VC.db
+__pycache__/
+*.py[cod]
 
-## Logs / crash dumps
-*.log
-*.log.meta
-*.stacktrace
-*.tmp
-
-## Cache / generated packages
-Packages/Coplay/Editor/Checkpoints/
-Packages/Coplay/Editor/CoplayLogs/
-Assets/Editor/MCP/
-Collab/
-ScriptMapper/
-SourceAssetDB/
-.fleet/
-
-## OS junk
-.DS_Store
-Thumbs.db
-desktop.ini
-.gradle/
-*.swp
-
-## Archived assets / large binaries
-Archive/
-
-## Headless manifest swap leftovers (run restore_manifest.sh if present)
-Packages/manifest.json.bak
-Packages/packages-lock.json.bak
-Packages/Coplay.disabled/
-
-## Project-specific large files to keep local
-Assets/test.data
-Assets/test.data.meta
-Assets/Textures/BakingsGround/terrain ground_Base_Color.png
-Assets/Textures/BakingsGround/terrain ground_MET.tga
-Assets/Textures/BakingsGround/terrain ground_Normal_OpenGL.png
+# Tracked losslessly in Maps/ to stay below the GitHub file size limit
+/Content/Hearth/Hearthmere.umap
