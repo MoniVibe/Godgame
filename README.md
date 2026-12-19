@@ -30,6 +30,28 @@ Normal play stores versioned, checksummed range files in `Saved/SaveGames` keyed
 
 Run **Godgame.Genesis.RangeContinuity** for the paired control, close-up death, zoom and save checks. To compare the same range without searching for an outcome, capture `--world 3 --watch year --years 5 --size 1280x720 --seconds 15` twice with separate outputs, adding `--remove-wolves` to the second call. At seed 48217, all 32 ranges started with 6,958 elk. Year three reached 5,800 without intervention and 12,672 after wolf removal. In year four the latter fell to 1,545 with 10,785 cumulative starvation deaths. Zero stored grass means new growth is being eaten each step. This is one seed and an aggressive first balance pass.
 
+## First folk
+
+Folk are the first people: each one is a stored individual with a mother, a father, an age, a body condition, a ten-axis SoulSketcher soul inherited from both parents, a skill in each trade, the studies they know and the materials they have handled. They live in villages founded on habitable sites of Haven. One step is one local day (Haven turns once every 10 Earth days, so its year is 37 local days). Each day their hunger, tiredness and cold move. A person only decides when a task ends, a need crosses its threshold or something happens at home: the options possible right now (`Content/Seed/Souls/folk-situations.json`) are weighed by how urgent their need is and the person's soul picks, with the same scorer the elk family uses. There are no jobs. Knowledge lives in heads: handling a material reveals its studies, a study spreads only by teaching, and when the last knower dies the village can no longer make that product (`folk-products.json`). Couples form by courting, fed couples have children, and people die of hunger, cold, age or mishap.
+
+This is the far-distance level only. Nothing is drawn, nobody walks a path, there is no HUD, and it is not on the live game clock yet. Only the automation test runs it.
+
+Run **Godgame.Genesis.Folk** (it is in `Tools/Verify.ps1`). It checks SoulSketcher parity, a 10,000-person year, identical bytes for the same seed, save mid-year and continue, inherited souls, that souls change what people do, losing and re-teaching a product, and the cost below.
+
+Measured 2026-12-19, Development editor `-game -nullrhi`, single thread, 13th Gen Intel Core i7-13700KF, seed 48217, one local year (37 days):
+
+| Folk | Villages | ms per day | µs per person-day | Decisions per person per year | Bytes per person |
+|---|---|---|---|---|---|
+| 1,000 | 4 | 0.16 | 0.16 | 26.0 | 176 |
+| 10,000 | 40 | 1.52 | 0.16 | 25.7 | 156 |
+| 100,000 | 400 | 15.9 | 0.16 | 25.6 | 158 |
+
+`sizeof(FFolk)` is 112 bytes. The 100,000 run found 400 distinct sites. Twenty years at 10,000 cost 1.53 ms per day. Living at each year's end: 9475, 9573, 9745, 9864, 9962, 10115, 10208, 10307, 10306, 10335, 10337, 10315, 10333, 10368, 10373, 10472, 10253, 10321, 10336, 9951. After 20 years: 6,393 births, 3,089 starved, 612 died of cold, 721 of age, 2,020 by mishap; 17 of 25 studies known somewhere. All balance numbers are a first pass.
+
+`Content/Seed/Souls/soul-policy-v1.json`, `soul-policy-v1.cases.json` and `axes.json` are verbatim copies from `C:\dev\SoulSketcher\data\contracts` and `data` (SoulSketcher commit afbf8ce, 2026-11-11). Edit them there and copy again.
+
+Not covered yet: drawing or paths, the live clock, body parts or implants, adversaries or raids, trade between villages, first-pass balance only. The module now builds without unity files, because several existing files share file-scope names.
+
 ## Day Zero · Let there be light
 
 Press **B** at the Aurum star map before selecting a planet. The default 30-second flight starts inside a molecular cloud. Look for a brightening core, a rotating disk, glowing rock collecting in orbit and the gaps opening between bands of dust. A turquoise ring follows the selected world once its core forms. Choose a destination while the material is gathering, then follow it to the ground. The normal planetary controls take over on landing.
