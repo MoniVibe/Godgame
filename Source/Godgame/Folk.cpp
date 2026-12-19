@@ -17,10 +17,9 @@ namespace
 constexpr uint8 EventFlag=1,SurplusFlag=2,KinHungryFlag=4,KinHungryNowFlag=8,NoOption=255;
 const TCHAR* ActNames[]={TEXT("none"),TEXT("forage"),TEXT("gather"),TEXT("study"),TEXT("make"),TEXT("build"),TEXT("teach"),
     TEXT("learn"),TEXT("rest"),TEXT("court"),TEXT("raise"),TEXT("explore"),TEXT("share"),TEXT("keep"),
-    TEXT("ask"),TEXT("give"),TEXT("refuse"),TEXT("take"),TEXT("leave"),TEXT("seize")};
-const TCHAR* NeedNames[]={TEXT("none"),TEXT("food"),TEXT("rest"),TEXT("warmth"),TEXT("kin"),TEXT("care"),TEXT("craft"),
-    TEXT("knowledge"),TEXT("neighbours"),TEXT("asker")};
-static_assert(UE_ARRAY_COUNT(ActNames)==int(EFolkAct::Seize)+1&&UE_ARRAY_COUNT(NeedNames)==int(EFolkNeed::Asker)+1);
+    TEXT("ask"),TEXT("give"),TEXT("refuse"),TEXT("take"),TEXT("leave"),TEXT("seize"),TEXT("visit")};
+static_assert(UE_ARRAY_COUNT(ActNames)==int(EFolkAct::Visit)+1);
+constexpr int MeterFull=FMindCaps::Full; // a meter at its top (ticks x 256)
 const TCHAR* EffectNames[]={TEXT("tools"),TEXT("baskets"),TEXT("keep"),TEXT("shelter")};
 const TCHAR* GiftNames[]={TEXT("ground"),TEXT("granary"),TEXT("mend")};
 // The trait rule beside each body-fed rule (Count: no trait feeds it).
@@ -42,6 +41,8 @@ int StudyOf(int S,int Stage){return Stage==1?Matter::StudyTable.First[S]:Matter:
 bool ReadSeed(const FString& Folder,const TCHAR* Name,FString& Text,FString& Error)
 {
     const FString Root=FPaths::ProjectContentDir()/TEXT("Seed");
+    // A named what-if folder that does not exist is a typo, never a quiet run on the defaults.
+    if(!IFileManager::Get().DirectoryExists(*(Root/Folder))){Error=FString::Printf(TEXT("folder: Content/Seed/%s: missing"),*Folder);return false;}
     if(FFileHelper::LoadFileToString(Text,*(Root/Folder/Name))||FFileHelper::LoadFileToString(Text,*(Root/TEXT("Souls")/Name)))return true;
     Error=FString::Printf(TEXT("%s: file: missing in %s and Souls"),Name,*Folder);return false;
 }
@@ -59,22 +60,25 @@ static bool LoadRules(FFolkRules& R,const FString& Folder,FString& Error)
     R.Day=R.Policy.Situation(TEXT("day"));R.Surplus=R.Policy.Situation(TEXT("surplus"));
     R.Asked=R.Policy.Situation(TEXT("asked"));R.Orphan=R.Policy.Situation(TEXT("orphan"));
     if(R.Day<0||R.Surplus<0||R.Asked<0||R.Orphan<0||R.Policy.Options.Num()>=NoOption){Error=TEXT("folk situations");return false;}
-    FString Ids;
+    // Needs are rows: options name them, so they load first.
+    if(!ReadSeed(Folder,TEXT("folk-needs.json"),Text,Error)||!R.Mind.ParseNeeds(Text,[](const FString& Name){return Named(ActNames,Name);},Error))return false;
+    FString Ids=R.Mind.Ids;
     for(const auto& O:R.Policy.Options){
-        int Act=0,Need=0;
+        int Act=0,Need=INDEX_NONE;
         double Days=0,Tired=0;
         bool Work=false;
         if(const auto* Data=O.Data.Get()){
             FString Name;
             if(Data->TryGetStringField(TEXT("act"),Name)&&(Act=Named(ActNames,Name))<0){Error=O.Id+TEXT(" act");return false;}
-            if(Data->TryGetStringField(TEXT("need"),Name)&&(Need=Named(NeedNames,Name))<0){Error=O.Id+TEXT(" need");return false;}
+            if(Data->TryGetStringField(TEXT("need"),Name)&&Name!=TEXT("none")&&(Need=R.Mind.Need(Name))<0)
+            {Error=FString::Printf(TEXT("folk-situations.json: %s: need: unknown need %s (folk-needs.json)"),*O.Id,*Name);return false;}
             Data->TryGetNumberField(TEXT("days"),Days);Data->TryGetNumberField(TEXT("tiredQ"),Tired);Data->TryGetBoolField(TEXT("work"),Work);
         }
         int Lead=0;
         for(int A=1;A<SoulAxes;A++)if(FMath::Abs(O.Tags.Q[A])>FMath::Abs(O.Tags.Q[Lead]))Lead=A;
         const int Index=R.Act.Num();
         if(Act&&X.OptionOf[Act]<0)X.OptionOf[Act]=Index;
-        R.Act.Add(EFolkAct(Act));R.Need.Add(EFolkNeed(Need));R.Days.Add(FMath::RoundToInt(Days));R.Tired.Add(FMath::RoundToInt(Tired));
+        R.Act.Add(EFolkAct(Act));R.Need.Add(int8(Need));R.Days.Add(FMath::RoundToInt(Days));R.Tired.Add(FMath::RoundToInt(Tired));
         R.Work.Add(Work);R.Lead.Add(uint8(Lead));
         Ids+=O.Id+TEXT("|");
     }
@@ -156,6 +160,29 @@ static bool LoadRules(FFolkRules& R,const FString& Folder,FString& Error)
         [](const FString& Name){return Named(ActNames,Name);},
         [&R](const FString& Name){return R.Acts.IndexOfByPredicate([&](const FFolkActRow& A){return A.Id==Name;});},Error))return false;
     Ids+=R.Ties.Ids;
+    // Mind: mood rows name options and rules, memory rows name events.
+    if(!ReadSeed(Folder,TEXT("folk-mind.json"),Text,Error)||!R.Mind.ParseMind(Text,[&R](const FString& Name){return R.Policy.Find(Name);},
+        [&R](const FString& Name){return R.Acts.IndexOfByPredicate([&](const FFolkActRow& A){return A.Id==Name;});},Error))return false;
+    Ids+=R.Mind.Ids;
+    for(int E=0;E<int(ETieEvent::Count);E++)
+        if(!R.Ties.On[E].IsEmpty()||!R.Mind.MemoryOn[E].IsEmpty()||!R.Mind.EaseOn[E].IsEmpty())R.Hangs|=1u<<E;
+    // Names: read by the view only; each kind names its table (a kind without one takes the table of its id, else the first).
+    if(!ReadSeed(Folder,TEXT("folk-names.json"),Text,Error)||!R.Names.Parse(Text,Error))return false;
+    {
+        TSharedPtr<FJsonObject> KindRoot;
+        const TArray<TSharedPtr<FJsonValue>>* KindRows=nullptr;
+        if(FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Kinds),KindRoot)&&KindRoot&&KindRoot->TryGetArrayField(TEXT("kinds"),KindRows))
+            for(int K=0;K<R.Heredity.Kinds.Num()&&K<KindRows->Num();K++){
+                const auto Row=(*KindRows)[K]->AsObject();
+                FString Tongue;
+                int T=INDEX_NONE;
+                if(Row&&Row->TryGetStringField(TEXT("names"),Tongue)){
+                    if((T=R.Names.Table(Tongue))<0){Error=FString::Printf(TEXT("folk-kinds.json: %s: names: unknown name table %s (folk-names.json)"),*R.Heredity.Kinds[K].Id,*Tongue);return false;}
+                }else T=FMath::Max(0,R.Names.Table(R.Heredity.Kinds[K].Id));
+                R.NameTable[K]=uint8(T);
+            }
+    }
+    // Names are not rules: their syllables stay out of the catalogue, so renaming a people never refuses a save.
     R.Catalog=FCrc::StrCrc32(*Ids);
     return true;
 }
@@ -187,7 +214,8 @@ FArchive& operator<<(FArchive& Ar,FFolk& F)
     for(auto& V:F.Skill)Ar<<V;
     for(auto& V:F.Handled)Ar<<V;
     Ar<<F.Sex<<F.Option<<F.Days<<F.Subject<<F.Tired<<F.Cold<<F.Tools<<F.Baskets<<F.Care<<F.Flags<<F.Wait<<F.Pick<<F.Runner<<F.Reason
-        <<F.Mouths<<F.Feeding<<F.House<<F.Kind<<F.Standing;
+        <<F.Mouths<<F.Feeding<<F.House<<F.Kind<<F.Standing<<F.Mood;
+    for(auto& M:F.Meter)Ar<<M;
     // Trait bytes are derived from the genes and rebuilt on restore.
     for(auto& G:F.Genes)Ar<<G[0]<<G[1];
     return Ar;
@@ -197,6 +225,8 @@ void FSettlement::Note(int Day,EFolkEvent Kind,int Who,int Detail,int Whom,float
     Events[EventNext]={Day,Who,Whom,Kind,uint8(Detail),Amount};
     EventNext=uint8((EventNext+1)%FFolkLaw::Events);
     EventCount=uint8(FMath::Min<int>(EventCount+1,FFolkLaw::Events));
+    if(Day!=DayEventsDay){DayEvents.Reset();DayEventsDay=Day;}
+    DayEvents.Add({Day,Who,Whom,Kind,uint8(Detail),Amount});
 }
 FArchive& operator<<(FArchive& Ar,FSettlement& S)
 {
@@ -236,7 +266,32 @@ FArchive& operator<<(FArchive& Ar,FSettlement& S)
     if(Ties<0||Ties>1<<22){Ar.SetError();return Ar;}
     if(Ar.IsLoading())S.Ties.SetNum(Ties);
     for(auto& T:S.Ties){Ar<<T;if(TieKind(T.Target)>=ETieTarget::Count){Ar.SetError();return Ar;}}
+    int Memories=S.Memories.Num();
+    Ar<<Memories;
+    if(Memories<0||Memories>1<<22){Ar.SetError();return Ar;}
+    if(Ar.IsLoading())S.Memories.SetNum(Memories);
+    for(auto& M:S.Memories)Ar<<M;
+    // Leaders and the mean standing as of the last refresh: deriving them again on restore read a different living set
+    // (births and deaths since the refresh), so a restored map drifted from one that never stopped.
+    int Leaders=S.Leaders.Num();
+    Ar<<S.MeanStanding<<Leaders;
+    if(Leaders<0||Leaders>256){Ar.SetError();return Ar;}
+    if(Ar.IsLoading())S.Leaders.SetNum(Leaders);
+    for(auto& L:S.Leaders){Ar<<L;if(L<0||L>=S.Folk.Num()){Ar.SetError();return Ar;}}
     return Ar;
+}
+int FSettlement::MemoryRange(int32 Id,int& Last) const
+{
+    const int First=Algo::LowerBoundBy(Memories,Id,&FFolkMemory::Who);
+    Last=First;
+    while(Last<Memories.Num()&&Memories[Last].Who==Id)++Last;
+    return First;
+}
+TArrayView<const FFolkMemory> FSettlement::MemoriesOf(int32 Id) const
+{
+    int Last=0;
+    const int First=MemoryRange(Id,Last);
+    return TArrayView<const FFolkMemory>(Memories.GetData()+First,Last-First);
 }
 int FSettlement::TieRange(int32 Id,int& Last) const
 {
@@ -405,6 +460,12 @@ int FFolkMap::Found(const AGenesis& P,int Count,int Members,int Salt,const FFolk
         }
         V.Founders=V.Living=Members;
         V.Beds=Members*L.FounderBedsPerHead;
+        // Founders' meters: spread up to each row's start by a hash of id and row, so no founding draw moves.
+        for(auto& F:V.Folk)for(int M=0;M<Rules->Mind.Meters;M++){
+            const int Start=Rules->Mind.Needs[Rules->Mind.MeterRow[M]].Start;
+            const int Level=int(FolkMix(uint32(F.Life.Id)*0x9e3779b9u^uint32(M+1)*0x4d455452u)%1001u)*Start/1000;
+            F.Meter[M]=uint16(Level*MeterFull/1000);
+        }
     }
     return Distinct;
 }
@@ -444,6 +505,8 @@ void FFolkMap::Remove(FSettlement& V,int Slot,EDeath Cause,int Failed,int Part)
     auto& F=V.Folk[Slot];
     if(!F.Alive())return;
     if(Dying)Dying(V,Slot,Cause);
+    // Close kin hear it while the dying are still among the living (their regard is read before it fades).
+    if(Hangs(ETieEvent::Bereaved)||Hangs(ETieEvent::Orphaned))Grieve(V,Slot);
     auto Notify=[&](int16 Other){if(V.Folk.IsValidIndex(Other)&&V.Folk[Other].Alive())V.Folk[Other].Flags|=EventFlag;};
     if(V.Folk.IsValidIndex(F.Partner)&&V.Folk[F.Partner].Partner==Slot){V.Folk[F.Partner].Partner=-1;Notify(F.Partner);}
     if(V.Folk.IsValidIndex(F.Target)&&V.Folk[F.Target].Target==Slot&&V.Folk[F.Target].Alive()){
@@ -465,8 +528,15 @@ void FFolkMap::Remove(FSettlement& V,int Slot,EDeath Cause,int Failed,int Part)
     }
     // The ledger keeps the line: sorted by id, so tracing a parent is a binary search.
     const FFolkDeath Entry{F.Life.Id,F.Life.Parent,F.Father,F.House,F.Life.Born,Day,F.Kind,uint8(Cause),
-        uint8(Failed>=0?Failed:255),uint8(Part>=0?Part:255)};
+        uint8(Failed>=0?Failed:255),uint8(Part>=0?Part:255),F.Sex};
     V.Dead.Insert(Entry,Algo::LowerBoundBy(V.Dead,Entry.Id,&FFolkDeath::Id));
+    // Their memories go with them.
+    if(F.Flags&FFolk::MemoryFlag){
+        int Last=0;
+        const int First=V.MemoryRange(F.Life.Id,Last);
+        V.Memories.RemoveAt(First,Last-First,EAllowShrinking::No);
+        F.Flags&=~FFolk::MemoryFlag;
+    }
     // The body goes with them: their marks leave the village list.
     if(F.Flags&FFolk::BodyFlag){
         const int First=Algo::LowerBoundBy(V.Marks,F.Life.Id,&FFolkMark::Who);
@@ -491,6 +561,12 @@ double FFolkMap::Scale(const FFolk& F,EBodyRule Rule) const
     const EFolkScale T=TraitOf[int(Rule)];
     double M=T==EFolkScale::Count?1.:Scale(F,T);
     if(const auto* B=BodyOf(F))M*=B->Factor[int(Rule)];
+    // Mood moves a rule only where a folk-mind.json row names it: toward its low factor when low, its high when high.
+    const auto& Mind=Catalogue().Mind;
+    if(Mind.MoodRuleBits>>int(Rule)&1&&F.Mood){
+        const bool High=F.Mood>0;
+        M*=1.+((High?Mind.RuleHigh:Mind.RuleLow)[int(Rule)]-1.)*MoodShare(F,High);
+    }
     return M;
 }
 // ---- Bodies. Marks are the elk's body events at folk scale; FolkEvaluate turns them into capacities. ----
@@ -621,7 +697,10 @@ bool FFolkMap::Injure(FSettlement& V,int Slot,bool Grown,FRandomStream& Dice)
     else Land(EMark::Wound,Part,S,Row);
     // Severe damage bleeds into the pool part; the bleed remembers the part that bled.
     if(S>=A.BleedAt&&P.Pool>=0){Land(EMark::Bleed,P.Pool,(S-A.BleedAt)/(1.-A.BleedAt)*A.BleedMax,Part);Stats.Bleeds++;}
-    return Settle(V,Slot,EDeath::Injury);
+    const int Doing=F.Days&&F.Option!=NoOption?F.Option:INDEX_NONE; // what they were doing when it happened
+    if(Settle(V,Slot,EDeath::Injury))return true;
+    if(Hangs(ETieEvent::Injured))Happen(V,ETieEvent::Injured,INDEX_NONE,Slot,0,0,-1,Doing);
+    return false;
 }
 bool FFolkMap::WearDown(FSettlement& V,int Slot,int Lived,FRandomStream& Dice)
 {
@@ -660,7 +739,9 @@ bool FFolkMap::Catch(FSettlement& V,int Slot,int Row,int32 From,FRandomStream* D
     }
     Stats.Caught++;Stats.Passed+=From!=0;
     Note(V,EFolkEvent::Caught,Id,Row,From);
-    return Settle(V,Slot,EDeath::Sickness);
+    if(Settle(V,Slot,EDeath::Sickness))return true;
+    if(Hangs(ETieEvent::FellIll))Happen(V,ETieEvent::FellIll,INDEX_NONE,Slot,0,0,-1,Row);
+    return false;
 }
 void FFolkMap::Heal(FSettlement& V,FRandomStream& Dice)
 {
@@ -745,6 +826,7 @@ void FFolkMap::Heal(FSettlement& V,FRandomStream& Dice)
             if(Last){
                 if(S.ImmuneDays>0)Immune.Add({Who,Day,0,EMark::Immune,uint8(S.ImmuneDays),M.Row});
                 Stats.Recovered++;Note(V,EFolkEvent::Recovered,Who,M.Row,1);
+                if(Hangs(ETieEvent::Recovered))Happen(V,ETieEvent::Recovered,INDEX_NONE,Slot,0,0,-1,M.Row);
             }
         }else if(M.Kind==EMark::Wound){Stats.Recovered++;Note(V,EFolkEvent::Recovered,Who,M.Part,0);}
     }
@@ -894,10 +976,47 @@ void FFolkMap::Tie(FSettlement& V,int Holder,int32 Target,double Delta,int Hint)
         Word(V,H,Target,FMath::Clamp(Base+Before,-X.Max,X.Max),FMath::Clamp(Base+After,-X.Max,X.Max));
     }
 }
-void FFolkMap::Happen(FSettlement& V,ETieEvent Event,int Doer,int Done,int32 God,double Eased,int Act)
+void FFolkMap::Happen(FSettlement& V,ETieEvent Event,int Doer,int Done,int32 God,double Eased,int Act,int Detail)
 {
     const auto& X=Catalogue().Ties;
     Stats.Happened[int(Event)]++;
+    if(Happened)Happened(V,Event,Doer,Done,Detail);
+    // Memories first: a byRegard feeling reads the regard the holder had before this event moved it.
+    const auto& Mind=Catalogue().Mind;
+    for(const uint8 R:Mind.MemoryOn[int(Event)]){
+        const auto& Row=Mind.Memories[R];
+        if(Row.Kin>=0&&Row.Kin!=Detail)continue;
+        if(Event==ETieEvent::Act&&Row.Act>=0&&Row.Act!=Act)continue;
+        const int Holder=Row.Holder==ETieRole::Doer?Doer:Done,Other=Row.Holder==ETieRole::Doer?Done:Doer;
+        if(!V.Folk.IsValidIndex(Holder)||!V.Folk[Holder].Alive())continue;
+        const auto& H=V.Folk[Holder];
+        double A=Row.Feeling;
+        if(Row.Axis>=0)A*=FMath::Max(0.,1.+Row.Scale*H.Soul.Q[Row.Axis]/1000.);
+        int32 About=0;
+        switch(Row.About){
+        case EMemoryAbout::Other:
+            if(!V.Folk.IsValidIndex(Other)||!V.Folk[Other].Alive()||Other==Holder)continue;
+            About=V.Folk[Other].Life.Id;
+            if(Row.ByRegard)A*=Regard(V,H,About,Other)/Mind.RegardUnit;
+            break;
+        case EMemoryAbout::Detail: if(Detail<0)continue;About=Detail;break;
+        case EMemoryAbout::God: About=God;break;
+        default: break;
+        }
+        if(Event==ETieEvent::Act){
+            if(Row.Need==ETieNeed::Eased&&Eased<=0)continue;
+            const double N=Row.Need==ETieNeed::Food?Hunger(V,H)/1000.:Row.Need==ETieNeed::Eased?Eased:1.;
+            A*=Row.Low+(1.-Row.Low)*FMath::Clamp(N,0.,1.);
+        }
+        const int Feeling=FMath::RoundToInt(A);
+        if(Feeling||Row.Feeling==0)Remember(V,Holder,R,About,Feeling); // a feeling scaled to nothing forms no memory
+    }
+    // Need meters the event eases.
+    for(const auto& E:Mind.EaseOn[int(Event)]){
+        const auto Role=Mind.Needs[E.Key].Eases[E.Value].Role;
+        if(Role!=EEaseRole::Done&&V.Folk.IsValidIndex(Doer)&&V.Folk[Doer].Alive())Ease(V.Folk[Doer],E.Key,E.Value);
+        if(Role!=EEaseRole::Doer&&V.Folk.IsValidIndex(Done)&&V.Folk[Done].Alive()&&Done!=Doer)Ease(V.Folk[Done],E.Key,E.Value);
+    }
     for(const uint8 R:X.On[int(Event)]){
         const auto& Row=X.Events[R];
         if(Event==ETieEvent::Act&&Row.Act!=Act)continue;
@@ -909,7 +1028,7 @@ void FFolkMap::Happen(FSettlement& V,ETieEvent Event,int Doer,int Done,int32 God
         if(Event==ETieEvent::Act){
             // The need an act row reads: the person's food need now, whether the act eased their body (Eased), or none.
             if(Row.Need==ETieNeed::Eased&&Eased<=0)continue;
-            const double N=Row.Need==ETieNeed::Food?this->Need(V,H,EFolkNeed::Food)/1000.:Row.Need==ETieNeed::Eased?Eased:1.;
+            const double N=Row.Need==ETieNeed::Food?Hunger(V,H)/1000.:Row.Need==ETieNeed::Eased?Eased:1.;
             A*=Row.Low+(1.-Row.Low)*FMath::Clamp(N,0.,1.);
         }
         switch(Row.Toward){
@@ -1103,6 +1222,7 @@ void FFolkMap::Inherit(FSettlement& V,int Slot)
         H.Food+=float(Got);H.Tools=uint8(H.Tools+T);H.Baskets=uint8(H.Baskets+B);Tools-=T;Baskets-=B;
         Stats.Inherited++;
         Note(V,EFolkEvent::Inherited,H.Life.Id,T+16*B,F.Life.Id,float(Got));
+        if(Hangs(ETieEvent::Inherited))Happen(V,ETieEvent::Inherited,Slot,List[K]);
     }
     if(List.IsEmpty()){
         V.Granary+=Food;Stats.ToGranary++;
@@ -1183,6 +1303,7 @@ void FFolkMap::Reveal(FSettlement& V,FFolk& F,int Substance)
     for(int Stage=1;Stage<=2;Stage++)if(Matter::Substances[Substance]->Study(Level,Stage)&&Learn(F,StudyOf(Substance,Stage))){
         Stats.Discoveries++;
         Note(V,EFolkEvent::Discovery,F.Life.Id,StudyOf(Substance,Stage));
+        if(Hangs(ETieEvent::Discovered))Happen(V,ETieEvent::Discovered,INDEX_NONE,int(&F-V.Folk.GetData()),0,0,-1,StudyOf(Substance,Stage));
     }
 }
 void FFolkMap::Decided(const FSettlement& V,FFolk& F,const FSoulVerdict& Verdict,TConstArrayView<FSoulChoice> Choices,int Standing,int Situation) const
@@ -1203,27 +1324,216 @@ int FFolkMap::EffectNeed(const FSettlement& V,const FFolk& F,EFolkEffect Effect)
     }
     return 0;
 }
-int FFolkMap::Need(const FSettlement& V,const FFolk& F,EFolkNeed Kind) const
+// ---- Mind. Needs are rows (decaying motive meters, The Sims and RimWorld needs); mood is RimWorld's sum of need
+// states and remembered thoughts; memories form on the one event dispatch (Happen). ----
+int FFolkMap::Hunger(const FSettlement& V,const FFolk& F) const
 {
-    const auto& L=FolkLaw;
-    switch(Kind){
     // A provider's food need counts the dependants who drew on their pantry; a hungry dependant makes it full.
     // A child fed by a household feels hunger only once unfed.
-    case EFolkNeed::Food:
-        if(F.Life.Lean||(F.Flags&(KinHungryFlag|KinHungryNowFlag)))return 1000;
-        if(!Adult(F)&&Provided(V,F))return 0;
-        return FMath::Clamp(1000-FMath::RoundToInt(F.Food*1000./(L.ComfortPantryDays*Daily(F))),0,1000);
-    case EFolkNeed::Rest: return F.Tired*1000/255;
-    case EFolkNeed::Warmth: return FMath::Max(F.Cold*1000/255,EffectNeed(V,F,EFolkEffect::Shelter));
-    case EFolkNeed::Kin: return L.KinUrgeQ;
-    case EFolkNeed::Knowledge: return L.CuriosityQ;
-    case EFolkNeed::Neighbours: return FMath::RoundToInt(1000.*FMath::Clamp(V.Hungry*L.NeighbourGain,0.,1.));
-    case EFolkNeed::Care:{
-        if(!V.Folk.IsValidIndex(F.Child))return L.CareUrgeQ;
-        // Tending warms a child; it does not feed one, so a hungry child raises the food need instead.
-        return FMath::Max(L.CareUrgeQ,V.Folk[F.Child].Cold*1000/255);
+    if(F.Life.Lean||(F.Flags&(KinHungryFlag|KinHungryNowFlag)))return 1000;
+    if(!Adult(F)&&Provided(V,F))return 0;
+    return FMath::Clamp(1000-FMath::RoundToInt(F.Food*1000./(FolkLaw.ComfortPantryDays*Daily(F))),0,1000);
+}
+int FFolkMap::Need(const FSettlement& V,const FFolk& F,int Row) const
+{
+    const auto& Mind=Catalogue().Mind;
+    if(!Mind.Needs.IsValidIndex(Row))return 1000; // an option with no need: full urgency
+    const auto& N=Mind.Needs[Row];
+    switch(N.Source){
+    case ENeedSource::Food: return Hunger(V,F);
+    case ENeedSource::Rest: return F.Tired*1000/255;
+    case ENeedSource::Warmth: return FMath::Max(F.Cold*1000/255,EffectNeed(V,F,EFolkEffect::Shelter));
+    case ENeedSource::Neighbours: return FMath::RoundToInt(1000.*FMath::Clamp(V.Hungry*FolkLaw.NeighbourGain,0.,1.));
+    case ENeedSource::Constant: return N.Level;
+    case ENeedSource::Meter: return F.Meter[N.Meter]*1000/MeterFull;
+    case ENeedSource::Care:{
+        if(!V.Folk.IsValidIndex(F.Child))return N.Floor;
+        // Tending warms a child; it does not feed one, so a hungry child raises the food need instead. The younger
+        // one's own child, the more it needs tending.
+        const auto& C=V.Folk[F.Child];
+        int Level=FMath::Max(N.Floor,C.Cold*1000/255);
+        if(N.Young&&C.Alive()&&(C.Life.Parent==F.Life.Id||C.Father==F.Life.Id)){
+            const int Care=Years(FolkLaw.CareYears);
+            Level=FMath::Max(Level,N.Young*FMath::Max(0,Care-BodyAge(C))/FMath::Max(1,Care));
+        }
+        return Level;
     }
-    default: return 1000;
+    default: return 1000; // craft and asker are read where their option runs (gathering, answering)
+    }
+}
+int FFolkMap::Felt(const FFolkMemory& M) const
+{
+    const auto& Rows=Catalogue().Mind.Memories;
+    if(!Rows.IsValidIndex(M.Row)||!M.Feeling)return 0;
+    const int Lasts=Rows[M.Row].Lasts,Age=Day-Lived(M);
+    if(Age>=Lasts)return 0;
+    return M.Feeling*(Lasts-Age)/Lasts; // fades linearly to nothing at lasts (rounded toward zero)
+}
+int FFolkMap::Feel(const FSettlement& V,const FFolk& F,FFolkTilts* Out) const
+{
+    // Mood is the base, less each unmet need by its row's weight, plus what the person's memories still make them feel.
+    // The same pass over the memories gathers the tilts they put on options (for a decision).
+    const auto& Mind=Catalogue().Mind;
+    int Mood=FMath::RoundToInt(Mind.MoodBase);
+    for(const uint8 R:Mind.MoodRows){
+        const auto& N=Mind.Needs[R];
+        // Meters and rest are read in place (the same levels Need gives); the other sources through Need.
+        const int Level=N.Source==ENeedSource::Meter?F.Meter[N.Meter]*1000/MeterFull:N.Source==ENeedSource::Rest?F.Tired*1000/255:Need(V,F,R);
+        if(Level>N.MoodFrom)Mood-=FMath::RoundToInt(N.Mood*(Level-N.MoodFrom)/double(1000-N.MoodFrom)); // whole points per term, so changes close against their receipts
+    }
+    if(!(F.Flags&FFolk::MemoryFlag)||Day>=F.FeltUntil)return Mood; // nothing of theirs is felt any more
+    const auto* Rows=Mind.Memories.GetData();
+    for(const auto& M:V.MemoriesOf(F.Life.Id)){
+        const auto& Row=Rows[M.Row];
+        const int Age=Day-Lived(M);
+        if(Age>=Row.Lasts)continue;
+        if(M.Feeling)Mood+=M.Feeling*(Row.Lasts-Age)/Row.Lasts; // as Felt: fades linearly to nothing at lasts
+        if(!Out||Row.Tilts.IsEmpty())continue;
+        const double Fresh=double(Row.Lasts-Age)/Row.Lasts; // a tilt fades with the feeling
+        for(const auto& X:Row.Tilts){
+            const int Option=X.Same?M.About:X.Option;
+            if(Option<0||Option>=256||Out->N==FFolkTilts::Most)continue;
+            Out->Option[Out->N]=uint8(Option);
+            Out->Amount[Out->N++]=X.Amount*Fresh*(X.Axis>=0?FMath::Max(0.,1.+X.Scale*F.Soul.Q[X.Axis]/1000.):1.);
+        }
+    }
+    return Mood;
+}
+int FFolkMap::MoodOf(const FSettlement& V,const FFolk& F) const
+{
+    return Feel(V,F,nullptr);
+}
+void FFolkMap::TakeStock(const FSettlement& V,FFolk& F,FFolkTilts& Out) const
+{
+    // Taking stock at a decision: the mood as it stands (the derived sum, the only truth), kept for the rows that read
+    // it until the next decision, and the tilts felt memories put on options now.
+    Out=FFolkTilts();
+    const auto& Mind=Catalogue().Mind;
+    if(!Mind.Active)return;
+    F.Mood=int16(FMath::Clamp(Feel(V,F,Mind.Tilted?&Out:nullptr),-MAX_int16,int(MAX_int16)));
+    if(Mind.Tilted){Out.Low=MoodShare(F,false);Out.High=MoodShare(F,true);}
+}
+double FFolkMap::MoodShare(const FFolk& F,bool High) const
+{
+    const double M=F.Mood/Catalogue().Mind.MoodScale; // full effect at the scale; beyond it holds the end value
+    return FMath::Min(1.,FMath::Max(0.,High?M:-M));
+}
+int FFolkMap::Tilt(const FFolk& F,int Option,const FFolkTilts& Mem) const
+{
+    const auto& Mind=Catalogue().Mind;
+    if(!Mind.Tilted||Option<0||Option>=256||(!(Mind.TiltOn[Option]&1)&&!Mem.N))return 0; // nothing tilts this option now
+    double T=0;
+    if(const int K=Mind.MoodTiltOf[Option];K>=0){
+        const auto& Row=Mind.MoodTilts[K];
+        T+=Row.Low*Mem.Low+Row.High*Mem.High;
+    }
+    for(int I=0;I<Mem.N;I++)if(Mem.Option[I]==Option)T+=Mem.Amount[I];
+    return FMath::RoundToInt(T);
+}
+int FFolkMap::Tilt(const FSettlement& V,const FFolk& F,int Option) const
+{
+    // As at a decision, with the mood as last taken (F.Mood): the memory tilts from the same pass that feels them.
+    FFolkTilts Mem;
+    const auto& Mind=Catalogue().Mind;
+    if(!Mind.Active||!Mind.Tilted)return 0;
+    Feel(V,F,&Mem);
+    Mem.Low=MoodShare(F,false);Mem.High=MoodShare(F,true);
+    return Tilt(F,Option,Mem);
+}
+void FFolkMap::Remember(FSettlement& V,int Slot,int Row,int32 About,int Feeling)
+{
+    const auto& Mind=Catalogue().Mind;
+    if(Mind.Cap<=0||!V.Folk.IsValidIndex(Slot)||!V.Folk[Slot].Alive()||!Mind.Memories.IsValidIndex(Row))return;
+    auto& F=V.Folk[Slot];
+    FFolkMemory New(F.Life.Id,About,uint16(Day),Row,Feeling);
+    F.FeltUntil=FMath::Max(F.FeltUntil,Day+Mind.Memories[Row].Lasts); // felt (and tilting) until it fades
+    int Last=0;
+    const int First=V.MemoryRange(F.Life.Id,Last);
+    auto ToEnd=[&](int I){for(;I+1<Last;I++)Swap(V.Memories[I],V.Memories[I+1]);}; // newest last within the holder
+    // A repeat of the same row about the same one refreshes it.
+    for(int I=First;I<Last;I++)if(V.Memories[I].Row==Row&&V.Memories[I].About==About){
+        New.Count=uint16(FMath::Min<int>(FFolkMemory::MaxCount,V.Memories[I].Count+1)); // counted, saturating
+        V.Memories[I]=New;ToEnd(I);Stats.Refreshed++;
+        if(Remembered)Remembered(V,New,true);
+        return;
+    }
+    if(Last-First>=Mind.Cap){
+        // Full: the one that holds on least leaves (the oldest of those), and only for one that holds on at least as well.
+        int Weak=First;
+        for(int I=First+1;I<Last;I++)if(Mind.Memories[V.Memories[I].Row].Keep<Mind.Memories[V.Memories[Weak].Row].Keep)Weak=I;
+        if(Mind.Memories[Row].Keep<Mind.Memories[V.Memories[Weak].Row].Keep){Stats.Dropped++;return;}
+        V.Memories[Weak]=New;ToEnd(Weak);Stats.Forgotten++;
+    }else{
+        V.Memories.Insert(New,Last);
+        F.Flags|=FFolk::MemoryFlag;
+    }
+    Stats.Remembered++;
+    if(Remembered)Remembered(V,New,false);
+}
+void FFolkMap::Ease(FFolk& F,int Row,int Ease)
+{
+    const auto& N=Catalogue().Mind.Needs[Row];
+    auto& M=F.Meter[N.Meter];
+    M=uint16(FMath::Max(0,int(M)-N.Eases[Ease].Amount));
+}
+void FFolkMap::Meters(FSettlement& V,int Slot,bool& Event)
+{
+    const auto& Mind=Catalogue().Mind;
+    auto& F=V.Folk[Slot];
+    // Only the conditions some row reads are worked out (their bits are read by nothing otherwise).
+    const uint8 Use=Mind.WhileUsed;
+    constexpr uint8 HomeBits=1<<int(EMindWhile::Household)|1<<int(EMindWhile::Alone);
+    const bool Partnered=Use&&V.Folk.IsValidIndex(F.Partner)&&V.Folk[F.Partner].Alive();
+    bool Childed=false;
+    if((Use&(HomeBits|1<<int(EMindWhile::Childless)))&&V.Folk.IsValidIndex(F.Child)){const auto& C=V.Folk[F.Child];Childed=C.Alive()&&(C.Life.Parent==F.Life.Id||C.Father==F.Life.Id);}
+    const bool Home=(Use&HomeBits)&&(Partnered||Childed||Provided(V,F));
+    const uint8 Holds=uint8((Partnered?0:1<<int(EMindWhile::Unpartnered))|(Childed?0:1<<int(EMindWhile::Childless))|
+        (Home?1<<int(EMindWhile::Household):1<<int(EMindWhile::Alone)));
+    double Old=-1; // body age in local years, read once
+    for(int K=0;K<Mind.Meters;K++){
+        const int R=Mind.MeterRow[K];
+        const auto& N=Mind.Needs[R];
+        const int Before=F.Meter[K];
+        int Now=Before;
+        if(N.Rise256&&(!N.RisesWhile||(N.RisesWhile&Holds))){
+            double Rise=N.Rise256;
+            if(N.Axis>=0)Rise*=FMath::Max(0.,1.+N.AxisScale*F.Soul.Q[N.Axis]/1000.);
+            if(N.Trait>=0){
+                const double T=Scale(F,EFolkScale(N.Trait));
+                Rise*=N.TraitPower==1?T:N.TraitPower==2?T*T:FMath::Pow(T,N.TraitPower);
+            }
+            if(N.Bands){
+                if(Old<0)Old=double(BodyAge(F))/DaysPerYear;
+                double B=0;
+                for(int I=0;I<N.Bands&&N.BandFrom[I]<=Old;I++)B=N.BandFactor[I];
+                Rise*=B;
+            }
+            Now=FMath::Min(MeterFull,Now+FMath::RoundToInt(Rise));
+        }
+        for(const auto& E:Mind.EaseWhile[K])if(Holds>>N.Eases[E.Value].While&1)Now=FMath::Max(0,Now-N.Eases[E.Value].Amount);
+        F.Meter[K]=uint16(Now);
+        if(Before<N.Wake256&&Now>=N.Wake256){Event=true;Stats.Woken++;} // the need crossed its threshold: decide again
+    }
+}
+void FFolkMap::Grieve(FSettlement& V,int Slot)
+{
+    // The dying's partner, parents, children and siblings (one bounded scan of the village). A child losing a
+    // parent is orphaned of them; everyone else is bereaved. Detail: what the dead was to them (EMindKin).
+    const auto& F=V.Folk[Slot];
+    const int32 Id=F.Life.Id;
+    TArray<TPair<int16,uint8>,TInlineAllocator<16>> Close;
+    if(V.Folk.IsValidIndex(F.Partner)&&V.Folk[F.Partner].Alive()&&V.Folk[F.Partner].Partner==Slot)Close.Add({F.Partner,uint8(EMindKin::Partner)});
+    for(int I=0;I<V.Folk.Num();I++){
+        if(I==Slot||I==F.Partner)continue;
+        const auto& O=V.Folk[I];
+        if(!O.Alive())continue;
+        if(O.Life.Parent==Id||O.Father==Id)Close.Add({int16(I),uint8(EMindKin::Parent)}); // the dead was their parent
+        else if(F.Life.Parent==O.Life.Id||F.Father==O.Life.Id)Close.Add({int16(I),uint8(EMindKin::Child)}); // the dead was their child
+        else if((F.Life.Parent&&O.Life.Parent==F.Life.Parent)||(F.Father&&O.Father==F.Father))Close.Add({int16(I),uint8(EMindKin::Sibling)});
+    }
+    for(const auto& K:Close){
+        const bool Orphan=K.Value==uint8(EMindKin::Parent)&&!Adult(V.Folk[K.Key]);
+        Happen(V,Orphan?ETieEvent::Orphaned:ETieEvent::Bereaved,Slot,K.Key,0,0,-1,K.Value);
     }
 }
 static bool Stocked(const FSettlement& V,const FFolkProduct& P)
@@ -1243,12 +1553,14 @@ int FFolkMap::ChooseGather(const FSettlement& V,const FFolk& F,int& Urge) const
             if(V.Has(S)&&U>Urge){Urge=U;Best=S;}
         }
     }
-    if(Urge>=FolkLaw.CuriosityQ)return Best;
-    // Otherwise handle a local material whose uses this person has not found yet.
+    // Otherwise handle a local material whose uses this person has not found yet, as urgently as the craft row's
+    // explore need (curiosity) presses.
+    const int Explore=Rules->Mind.CraftExplore>=0?Need(V,F,Rules->Mind.CraftExplore):0;
+    if(Urge>=Explore)return Best;
     for(int K=0;K<Matter::SubstanceCount;K++){
         const int S=(K+F.Life.Id)%Matter::SubstanceCount;
         if(!V.Has(S)||(F.Known>>StudyOf(S,1)&1&&F.Known>>StudyOf(S,2)&1))continue;
-        Urge=FolkLaw.CuriosityQ;
+        Urge=Explore;
         return S;
     }
     return Best;
@@ -1283,8 +1595,8 @@ int FFolkMap::Urgency(const FSettlement& V,const FFolk& F,int Option,int& Subjec
     // Foraging is worth what is standing within reach (the same reach Work gathers by), and only while the
     // household's larder is below comfort: nobody strips the commons to fill a full pantry.
     case EFolkAct::Forage:{
-        const int Hunger=Need(V,F,EFolkNeed::Food);
-        return V.Forage>=L.RationUnits&&Hunger>0?FMath::RoundToInt(Hunger*FMath::Clamp(V.Forage/(V.ForageCap*L.DepletionCover),0.,1.)):INDEX_NONE;
+        const int Food=Hunger(V,F);
+        return V.Forage>=L.RationUnits&&Food>0?FMath::RoundToInt(Food*FMath::Clamp(V.Forage/(V.ForageCap*L.DepletionCover),0.,1.)):INDEX_NONE;
     }
     case EFolkAct::Gather: return (Subject=ChooseGather(V,F,Urge))>=0?Urge:INDEX_NONE;
     case EFolkAct::Study: return (Subject=ChooseStudy(V,F))>=0?Need(V,F,Rules->Need[Option]):INDEX_NONE;
@@ -1309,17 +1621,19 @@ int FFolkMap::Urgency(const FSettlement& V,const FFolk& F,int Option,int& Subjec
     case EFolkAct::Explore: return V.Found<FFolkLaw::NearbySources?Need(V,F,Rules->Need[Option]):INDEX_NONE;
     case EFolkAct::Share: case EFolkAct::Keep: return Need(V,F,Rules->Need[Option]);
     case EFolkAct::Ask:{
-        const int Hunger=Need(V,F,EFolkNeed::Food);
-        return Hunger>=L.AskNeedQ?Hunger:INDEX_NONE; // hunger does not wait out a failed teach or court search
+        const int Food=Hunger(V,F);
+        return Food>=L.AskNeedQ?Food:INDEX_NONE; // hunger does not wait out a failed teach or court search
     }
     // Taking: the same hunger as asking; whom it takes from is the ties file's seize row (none: not possible).
     case EFolkAct::Seize:{
         if(Rules->Ties.SeekOf[int(EFolkAct::Seize)]<0||!(F.Flags&FFolk::TieFlag))return INDEX_NONE;
-        const int Hunger=Need(V,F,EFolkNeed::Food);
-        if(Hunger<L.AskNeedQ)return INDEX_NONE;
+        const int Food=Hunger(V,F);
+        if(Food<L.AskNeedQ)return INDEX_NONE;
         Subject=Victim(V,int(&F-V.Folk.GetData()));
-        return Subject>=0?Hunger:INDEX_NONE;
+        return Subject>=0?Food:INDEX_NONE;
     }
+    // Keeping company waits out a visit nobody was found for, as teaching and courting do.
+    case EFolkAct::Visit: return !F.Wait?Need(V,F,Rules->Need[Option]):INDEX_NONE;
     default: return INDEX_NONE;
     }
 }
@@ -1338,12 +1652,13 @@ bool FFolkMap::Offer(FSettlement& V,int Slot,int Option,int From)
     auto& F=V.Folk[Slot];
     const int Urge=Urgency(V,F,Option);
     if(Urge<0)return false;
+    FFolkTilts Mem;TakeStock(V,F,Mem); // mood and felt memories, one pass
     // The tie toward the one who offers tilts the offer's worth (ties file weight rows).
-    FSoulChoice Choices[2]={{Option,FMath::Clamp(Scaled(Rules->Base[Option],Urge)+Shift(V,F,Option,From),0,1000)}};
+    FSoulChoice Choices[2]={{Option,FMath::Clamp(Scaled(Rules->Base[Option],Urge)+Shift(V,F,Option,From)+Tilt(F,Option,Mem),0,1000)}};
     int Count=1;
     if(F.Option!=NoOption&&F.Option!=Option&&Rules->Base[F.Option]>=0){
         const int Standing=Urgency(V,F,F.Option);
-        if(Standing>=0)Choices[Count++]={F.Option,Scaled(Rules->Base[F.Option],Standing)};
+        if(Standing>=0)Choices[Count++]={F.Option,FMath::Clamp(Scaled(Rules->Base[F.Option],Standing)+Tilt(F,F.Option,Mem),0,1000)};
     }
     const int Standing=F.Option==NoOption?INDEX_NONE:F.Option;
     const auto Verdict=Rules->Policy.Evaluate(F.Soul,TConstArrayView<FSoulChoice>(Choices,Count),Standing);
@@ -1518,6 +1833,21 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
         Happen(V,ETieEvent::Taken,Slot,Best);
         break;
     }
+    case EFolkAct::Visit:{
+        // Whom to keep company with: the ties file's visit row first (those held dear), then a few sampled neighbours
+        // outside the household whom the visitor does not resent. The host is not taken from their own day.
+        const int16 Home[]={F.Partner,F.Mother,F.Sire,F.Child,F.Kept};
+        auto Fits=[&](const FFolk& C){
+            const int O=int(&C-V.Folk.GetData());
+            for(int16 H:Home)if(H==O)return false;
+            return O!=Slot&&C.Alive()&&!Busy(C);
+        };
+        int Other=Seek(V,Slot,EFolkAct::Visit,Fits);
+        if(Other<0)Other=Search([&](const FFolk& C){return Fits(C)&&Regard(V,F,C.Life.Id,int(&C-V.Folk.GetData()))>=0;},TArrayView<const int16>());
+        if(Other<0)return false;
+        F.Target=int16(Other);Stats.Visits++;
+        break;
+    }
     default: break;
     }
     F.Option=uint8(Option);F.Days=uint8(FMath::Clamp(Days,1,255));
@@ -1526,6 +1856,7 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
 void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
 {
     auto& F=V.Folk[Slot];
+    FFolkTilts Mem;TakeStock(V,F,Mem); // mood and felt memories, one pass
     const bool Grown=Adult(F)&&!Unable(F); // children and those whose bodies cannot work are offered no work
     TArray<FSoulChoice,TInlineAllocator<16>> Choices;
     int Subjects[256];
@@ -1533,7 +1864,8 @@ void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
         if(Rules->Work[C.Option]&&!Grown)continue;
         Subjects[C.Option]=INDEX_NONE;
         const int Urge=Urgency(V,F,C.Option,Subjects[C.Option]);
-        if(Urge>=0)Choices.Add({C.Option,FMath::Clamp(Scaled(C.Worth,Urge)+Shift(V,F,C.Option,INDEX_NONE),0,1000)}); // group ties tilt it
+        // Group ties tilt it; so do the mood and what the person still feels about their past (folk-mind.json).
+        if(Urge>=0)Choices.Add({C.Option,FMath::Clamp(Scaled(C.Worth,Urge)+Shift(V,F,C.Option,INDEX_NONE)+Tilt(F,C.Option,Mem),0,1000)});
     }
     const int Standing=F.Option==NoOption?INDEX_NONE:F.Option;
     for(int Try=0;Try<3&&!Choices.IsEmpty();Try++){
@@ -1547,19 +1879,20 @@ void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
             return;
         }
         const auto Act=Rules->Act[Pick];
-        if(Act==EFolkAct::Teach||Act==EFolkAct::Learn||Act==EFolkAct::Court)F.Wait=uint8(FolkLaw.SearchWaitDays);
+        if(Act==EFolkAct::Teach||Act==EFolkAct::Learn||Act==EFolkAct::Court||Act==EFolkAct::Visit)F.Wait=uint8(FolkLaw.SearchWaitDays);
         Choices.RemoveAll([Pick](const FSoulChoice& C){return C.Option==Pick;});
     }
 }
 void FFolkMap::Surplus(FSettlement& V,int Slot)
 {
     auto& F=V.Folk[Slot];
+    FFolkTilts Mem;TakeStock(V,F,Mem); // mood and felt memories, one pass
     FSoulChoice Choices[2];
     int Count=0;
     for(const auto& C:Rules->Policy.Situations[Rules->Surplus].Options){
         const int Urge=Urgency(V,F,C.Option);
-        // A tie to the village is the reason to fill its granary (ties file weight rows).
-        if(Urge>=0&&Count<2)Choices[Count++]={C.Option,FMath::Clamp(Scaled(C.Worth,Urge)+Shift(V,F,C.Option,INDEX_NONE),0,1000)};
+        // A tie to the village is the reason to fill its granary (ties file weight rows); a remembered hunger to keep it.
+        if(Urge>=0&&Count<2)Choices[Count++]={C.Option,FMath::Clamp(Scaled(C.Worth,Urge)+Shift(V,F,C.Option,INDEX_NONE)+Tilt(F,C.Option,Mem),0,1000)};
     }
     const auto Verdict=Rules->Policy.Evaluate(F.Soul,TConstArrayView<FSoulChoice>(Choices,Count));
     Decided(V,F,Verdict,TConstArrayView<FSoulChoice>(Choices,Count),INDEX_NONE,Rules->Surplus);
@@ -1576,13 +1909,15 @@ void FFolkMap::Surplus(FSettlement& V,int Slot)
 int FFolkMap::Answer(FSettlement& V,int Slot,int Situation,int Asker)
 {
     auto& F=V.Folk[Slot];
+    FFolkTilts Mem;TakeStock(V,F,Mem); // mood and felt memories, one pass
     FSoulChoice Choices[4];
     int Count=0;
     for(const auto& C:Rules->Policy.Situations[Situation].Options){
-        const auto Kind=Rules->Need[C.Option];
-        const int Urge=Kind==EFolkNeed::Asker?Need(V,V.Folk[Asker],EFolkNeed::Food):Need(V,F,Kind);
-        // The tie toward the one at the door (and an orphan's dead parents) tilts giving and taking in.
-        if(Count<4)Choices[Count++]={C.Option,FMath::Clamp(Scaled(C.Worth,Urge)+Shift(V,F,C.Option,Asker),0,1000)};
+        const int Row=Rules->Need[C.Option];
+        const bool ForAsker=Rules->Mind.Needs.IsValidIndex(Row)&&Rules->Mind.Needs[Row].Source==ENeedSource::Asker;
+        const int Urge=ForAsker?Hunger(V,V.Folk[Asker]):Need(V,F,Row);
+        // The tie toward the one at the door (and an orphan's dead parents) tilts giving and taking in; so do mood and memory.
+        if(Count<4)Choices[Count++]={C.Option,FMath::Clamp(Scaled(C.Worth,Urge)+Shift(V,F,C.Option,Asker)+Tilt(F,C.Option,Mem),0,1000)};
     }
     const auto Verdict=Rules->Policy.Evaluate(F.Soul,TConstArrayView<FSoulChoice>(Choices,Count));
     Decided(V,F,Verdict,TConstArrayView<FSoulChoice>(Choices,Count),INDEX_NONE,Situation);
@@ -1653,6 +1988,8 @@ void FFolkMap::Finish(FSettlement& V,int Slot,FRandomStream& Dice)
         auto& O=V.Folk[F.Target];
         return O.Alive()&&O.Target==Slot&&O.Option!=NoOption&&Rules->Act[O.Option]==With?&O:nullptr;
     };
+    // Need meters eased by finishing this act (folk-needs.json).
+    for(const auto& E:Rules->Mind.EaseOfAct[int(Act)])Ease(F,E.Key,E.Value);
     switch(Act){
     case EFolkAct::Make:{
         const auto& P=Rules->Products[F.Subject];
@@ -1697,6 +2034,11 @@ void FFolkMap::Finish(FSettlement& V,int Slot,FRandomStream& Dice)
         }
         break;
     }
+    case EFolkAct::Visit:
+        // The host still lives in that slot (not a newborn placed there since the visit began).
+        if(V.Folk.IsValidIndex(F.Target)&&F.Target!=Slot&&V.Folk[F.Target].Alive()&&V.Folk[F.Target].Life.Born<Day-Rules->Days[F.Option])
+            Happen(V,ETieEvent::Visited,Slot,F.Target);
+        break;
     default: break;
     }
     F.Target=-1;
@@ -1764,6 +2106,7 @@ void FFolkMap::Live(FSettlement& V,FRandomStream& Dice)
         else{
             Event|=!F.Life.Lean;F.Life.Lean++;Hungry++;
             for(int K=0;K<4;K++)if(Fed[K])V.Folk[Givers[K]].Flags|=KinHungryNowFlag|EventFlag;
+            if(Hangs(ETieEvent::Unfed))Happen(V,ETieEvent::Unfed,INDEX_NONE,I);
         }
         F.Food*=float(1.-Spoil);
         // Exposure from the day's temperature against shelter; a raised child is kept warm.
@@ -1774,6 +2117,7 @@ void FFolkMap::Live(FSettlement& V,FRandomStream& Dice)
         F.Cold=uint8(Cold);
         if(F.Care)F.Care--;
         if(F.Wait)F.Wait--;
+        if(Rules->Mind.Meters)Meters(V,I,Event);
         // Illness from a cause: the cold need over its threshold, or a meal from a granary that spoils.
         bool Sickened=false;
         for(int R=0;R<Anatomy.Illnesses.Num()&&!Sickened;R++){
@@ -1854,6 +2198,9 @@ void FFolkMap::Live(FSettlement& V,FRandomStream& Dice)
             Happen(V,ETieEvent::Born,Child.Mother,Child.Sire);
             Raised(V,Slot); // upbringing: a share of the parents' group and god ties
         }
+        // Each parent became a parent of this child; the newborn's meters start where the rows say.
+        if(Hangs(ETieEvent::Parent))for(int16 Parent:{Child.Mother,Child.Sire})if(Parent>=0&&V.Folk[Parent].Alive())Happen(V,ETieEvent::Parent,Slot,Parent);
+        for(int M=0;M<Rules->Mind.Meters;M++)V.Folk[Slot].Meter[M]=uint16(Rules->Mind.Needs[Rules->Mind.MeterRow[M]].Born*MeterFull/1000);
     }
     // Today's household draws become what providers know tomorrow.
     for(auto& F:V.Folk){
@@ -1986,6 +2333,23 @@ bool FFolkMap::Valid() const
             }
             if(Held!=V.Ties.Num()||V.StandingDay>Day||V.StandingDay<0)return false;
         }
+        // Memories: sorted by holder, every holder living and flagged, at most the cap each, known rows; meters in range.
+        {
+            const auto& Mind=R.Mind;
+            int Held=0;
+            for(int K=0;K<V.Memories.Num();K++){
+                const auto& M=V.Memories[K];
+                if((K&&M.Who<V.Memories[K-1].Who)||!Mind.Memories.IsValidIndex(M.Row))return false;
+            }
+            for(const auto& F:V.Folk){
+                if(!F.Alive())continue;
+                const int N=V.MemoriesOf(F.Life.Id).Num();
+                if(((F.Flags&FFolk::MemoryFlag)!=0)!=(N>0)||N>Mind.Cap)return false;
+                Held+=N;
+                for(int M=0;M<FMindCaps::Meters;M++)if(F.Meter[M]>MeterFull||(M>=Mind.Meters&&F.Meter[M]))return false;
+            }
+            if(Held!=V.Memories.Num())return false;
+        }
         // Marks: sorted by person, every one on a living person, a part of their plan, a known row.
         for(int K=0;K<V.Marks.Num();K++){
             const auto& M=V.Marks[K];
@@ -2006,7 +2370,9 @@ bool FFolkMap::Valid() const
     return People==Bodies.Num();
 }
 void FFolkMap::Write(FArchive& Ar){Ar<<*this;}
-static constexpr uint32 FolkFormat=0x464f4c37; // "FOL7": ties per village, standing, the god of each act (FOL6: body marks, what failed in the ledger)
+// "FOL8": need meters, mood and memories per person, the sex of the dead (FOL7: ties per village, standing, the god of
+// each act; FOL6: body marks, what failed in the ledger).
+static constexpr uint32 FolkFormat=0x464f4c38;
 bool FFolkMap::Save()
 {
     if(File.IsEmpty()||Protected||!Valid())return false;
@@ -2045,7 +2411,14 @@ bool FFolkMap::Restore()
     for(auto& V:Loaded.Villages)for(auto& F:V.Folk)if(F.Alive())for(const auto& M:V.MarksOf(F.Life.Id))
         if(M.Part>=Loaded.Rules->Body.Plans[Loaded.Rules->Plan[F.Kind]].Parts.Num())return false;
     Loaded.Rebuild();
-    for(auto& V:Loaded.Villages)Loaded.Lead(V); // leaders are derived from the saved standing
+    // Until when each holder's memories are felt: derived from the memories themselves.
+    for(auto& V:Loaded.Villages){
+        TMap<int32,int16> Slots;
+        for(int I=0;I<V.Folk.Num();I++)if(V.Folk[I].Alive())Slots.Add(V.Folk[I].Life.Id,int16(I));
+        for(const auto& M:V.Memories)if(const int16* S=Slots.Find(M.Who);S&&Loaded.Rules->Mind.Memories.IsValidIndex(M.Row))
+            V.Folk[*S].FeltUntil=FMath::Max(V.Folk[*S].FeltUntil,Loaded.Lived(M)+Loaded.Rules->Mind.Memories[M.Row].Lasts);
+    }
+    // Leaders and the mean standing are saved as of the last refresh (FSettlement serializer), not derived here.
     if(!Loaded.Valid())return false;
     Loaded.File=File;
     Loaded.Stats.Chosen.SetNumZeroed(Loaded.Rules->Policy.Options.Num()*3);

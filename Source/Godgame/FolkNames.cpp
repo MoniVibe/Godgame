@@ -1,0 +1,158 @@
+#include "FolkNames.h"
+#include "Folk.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+
+namespace Biosphere
+{
+namespace
+{
+FString Pick(const FFolkNamePart& P,uint32 Key)
+{
+    if(P.Head.IsEmpty()||P.Tail.IsEmpty())return FString();
+    uint32 H=FolkMix(Key);
+    FString S=P.Head[H%uint32(P.Head.Num())];
+    H=FolkMix(H^0x6d696464u);
+    if(!P.Middle.IsEmpty()&&int(H%1000u)<P.MiddleQ)S+=P.Middle[(H>>10)%uint32(P.Middle.Num())];
+    H=FolkMix(H^0x7461696cu);
+    S+=P.Tail[H%uint32(P.Tail.Num())];
+    // Where syllables meet, a letter tripled or three vowels in a row are not sayable: drop the extra letter.
+    auto Vowel=[](TCHAR C){C=FChar::ToLower(C);return C=='a'||C=='e'||C=='i'||C=='o'||C=='u'||C=='y';};
+    FString Out;
+    for(const TCHAR C:S){
+        const int N=Out.Len();
+        if(N>=2&&((FChar::ToLower(C)==FChar::ToLower(Out[N-1])&&FChar::ToLower(C)==FChar::ToLower(Out[N-2]))||(Vowel(C)&&Vowel(Out[N-1])&&Vowel(Out[N-2]))))continue;
+        Out.AppendChar(C);
+    }
+    S=MoveTemp(Out);
+    if(!S.IsEmpty())S[0]=FChar::ToUpper(S[0]);
+    return S;
+}
+uint32 Salt(const FFolkNameTable& T){return FCrc::StrCrc32(*T.Id);}
+}
+FString FolkGivenName(const FFolkNameTable& T,int32 Id,uint8 Sex)
+{
+    return Pick(T.Given[Sex?1:0],uint32(Id)*0x9e3779b9u^Salt(T)^0x4e414d45u);
+}
+FString FolkHouseName(const FFolkNameTable& T,int32 Founder)
+{
+    return Pick(T.House,uint32(Founder)*0x85ebca6bu^Salt(T)^0x484f5553u);
+}
+int FFolkNames::Table(const FString& Id) const{return Tables.IndexOfByPredicate([&](const FFolkNameTable& T){return T.Id==Id;});}
+bool FFolkNames::Parse(const FString& Text,FString& Error,const TCHAR* File)
+{
+    auto Fail=[&](const FString& Row,const FString& Field,const FString& Problem){Error=FString::Printf(TEXT("%s: %s: %s: %s"),File,*Row,*Field,*Problem);return false;};
+    Tables.Reset();Ids.Reset();
+    TSharedPtr<FJsonObject> Root;
+    if(!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Root)||!Root)return Fail(TEXT("file"),TEXT("file"),TEXT("not JSON"));
+    const TArray<TSharedPtr<FJsonValue>>* List=nullptr;
+    if(!Root->TryGetArrayField(TEXT("tables"),List)||List->IsEmpty())return Fail(TEXT("file"),TEXT("tables"),TEXT("needs at least one table"));
+    auto Part=[&](const FJsonObject& O,const FString& Row,const FString& Field,FFolkNamePart& Out){
+        for(const auto& Pair:O.Values){
+            const FString Key(Pair.Key);
+            if(Key!=TEXT("head")&&Key!=TEXT("middle")&&Key!=TEXT("tail")&&Key!=TEXT("middleChance"))return Fail(Row,Field+TEXT(".")+Key,TEXT("unknown field"));
+        }
+        auto Syllables=[&](const TCHAR* Name,TArray<FString>& To,bool Need,bool Empty){
+            const TArray<TSharedPtr<FJsonValue>>* L=nullptr;
+            if(!O.TryGetArrayField(Name,L)){if(Need)return Fail(Row,Field+TEXT(".")+Name,TEXT("missing"));return true;}
+            if(Need&&L->IsEmpty())return Fail(Row,Field+TEXT(".")+Name,TEXT("needs at least one syllable"));
+            for(const auto& V:*L){
+                FString S;
+                if(!V->TryGetString(S)||(S.IsEmpty()&&!Empty))return Fail(Row,Field+TEXT(".")+Name,TEXT("needs syllables as text"));
+                To.Add(S);Ids+=S+TEXT(",");
+            }
+            return true;
+        };
+        if(!Syllables(TEXT("head"),Out.Head,true,false)||!Syllables(TEXT("middle"),Out.Middle,false,false)||!Syllables(TEXT("tail"),Out.Tail,true,true))return false;
+        double Q=0;
+        if(O.HasField(TEXT("middleChance"))&&(!O.TryGetNumberField(TEXT("middleChance"),Q)||Q<0||Q>1))return Fail(Row,Field+TEXT(".middleChance"),TEXT("needs a number 0..1"));
+        Out.MiddleQ=FMath::RoundToInt(Q*1000);
+        Ids+=FString::Printf(TEXT("%d|"),Out.MiddleQ);
+        return true;
+    };
+    for(int I=0;I<List->Num();I++){
+        const auto Row=(*List)[I]->AsObject();
+        FFolkNameTable T;
+        if(!Row||!Row->TryGetStringField(TEXT("id"),T.Id)||T.Id.IsEmpty())return Fail(FString::Printf(TEXT("table %d"),I),TEXT("id"),TEXT("missing"));
+        if(Table(T.Id)>=0)return Fail(T.Id,TEXT("id"),TEXT("duplicate"));
+        for(const auto& Pair:Row->Values){
+            const FString Key(Pair.Key);
+            if(Key!=TEXT("id")&&Key!=TEXT("given")&&Key!=TEXT("house")&&!Key.StartsWith(TEXT("$")))return Fail(T.Id,Key,TEXT("unknown field"));
+        }
+        const TSharedPtr<FJsonObject>* Given=nullptr;
+        if(!Row->TryGetObjectField(TEXT("given"),Given))return Fail(T.Id,TEXT("given"),TEXT("missing"));
+        const TSharedPtr<FJsonObject>* Sexed=nullptr;
+        if(!(*Given)->TryGetObjectField(TEXT("male"),Sexed))return Fail(T.Id,TEXT("given.male"),TEXT("missing"));
+        if(!Part(**Sexed,T.Id,TEXT("given.male"),T.Given[0]))return false;
+        if(!(*Given)->TryGetObjectField(TEXT("female"),Sexed))return Fail(T.Id,TEXT("given.female"),TEXT("missing"));
+        if(!Part(**Sexed,T.Id,TEXT("given.female"),T.Given[1]))return false;
+        const TSharedPtr<FJsonObject>* House=nullptr;
+        if(!Row->TryGetObjectField(TEXT("house"),House))return Fail(T.Id,TEXT("house"),TEXT("missing"));
+        if(!Part(**House,T.Id,TEXT("house"),T.House))return false;
+        Ids+=T.Id+TEXT("|");
+        Tables.Add(MoveTemp(T));
+    }
+    return true;
+}
+namespace
+{
+// A person of the village by id: kind, sex and house from the living, else the ledger.
+bool Lookup(const FSettlement& V,int32 Id,uint8& Kind,uint8& Sex,int32& House)
+{
+    for(const auto& F:V.Folk)if(F.Alive()&&F.Life.Id==Id){Kind=F.Kind;Sex=F.Sex;House=F.House;return true;}
+    if(const auto* D=V.Buried(Id)){Kind=D->Kind;Sex=D->Sex;House=D->House;return true;}
+    return false;
+}
+const FFolkNameTable* TableOf(const FFolkRules& R,int Kind)
+{
+    if(R.Names.Tables.IsEmpty())return nullptr;
+    const int T=Kind>=0&&Kind<FFolkCaps::Kinds?R.NameTable[Kind]:0;
+    return &R.Names.Tables[R.Names.Tables.IsValidIndex(T)?T:0];
+}
+}
+FString FolkHouse(const FFolkRules& R,const FSettlement& V,int32 Founder)
+{
+    uint8 Kind=0,Sex=0;int32 House=0;
+    Lookup(V,Founder,Kind,Sex,House);
+    const auto* T=TableOf(R,Kind);
+    return T?FolkHouseName(*T,Founder):FString::Printf(TEXT("#%d"),Founder);
+}
+const TCHAR* FolkDoing(int Act)
+{
+    static const TCHAR* Words[]={TEXT("idling"),TEXT("foraging"),TEXT("gathering"),TEXT("studying"),TEXT("making things"),TEXT("building"),
+        TEXT("teaching"),TEXT("learning"),TEXT("resting"),TEXT("courting"),TEXT("tending a child"),TEXT("exploring"),TEXT("sharing food"),
+        TEXT("keeping food"),TEXT("asking for food"),TEXT("giving food"),TEXT("refusing"),TEXT("taking in a child"),TEXT("leaving a child"),
+        TEXT("taking food"),TEXT("visiting")};
+    static_assert(UE_ARRAY_COUNT(Words)==int(EFolkAct::Visit)+1);
+    return Act>=0&&Act<int(UE_ARRAY_COUNT(Words))?Words[Act]:TEXT("working");
+}
+FString FolkRemembers(const FFolkRules& R,const FSettlement& V,const FFolkMemory& M,const TCHAR* Who)
+{
+    if(!R.Mind.Memories.IsValidIndex(M.Row))return TEXT("?");
+    const auto& Row=R.Mind.Memories[M.Row];
+    FString Text=Row.Text;
+    if(Text.Contains(TEXT("{who}")))Text=Text.Replace(TEXT("{who}"),Who?Who:*FolkName(R,V,M.About));
+    if(Text.Contains(TEXT("{what}"))){
+        FString What=TEXT("?");
+        switch(Row.On){
+        case ETieEvent::Injured: if(R.Act.IsValidIndex(M.About))What=FolkDoing(int(R.Act[M.About]));break;
+        case ETieEvent::FellIll: case ETieEvent::Recovered: if(R.Body.Illnesses.IsValidIndex(M.About))What=R.Body.Illnesses[M.About].Label.ToLower();break;
+        case ETieEvent::Discovered: if(M.About>=0&&M.About<Matter::StudyCount)What=FString(Matter::Studies[M.About]->Property).ToLower();break;
+        default: break;
+        }
+        Text=Text.Replace(TEXT("{what}"),*What);
+    }
+    if(M.Count)Text+=M.Count>=FFolkMemory::MaxCount?FString::Printf(TEXT(", %d times or more"),M.Count+1):FString::Printf(TEXT(", %d times"),M.Count+1);
+    return Text;
+}
+FString FolkName(const FFolkRules& R,const FSettlement& V,int32 Id,bool WithId)
+{
+    uint8 Kind=0,Sex=0;int32 House=0;
+    if(Id<=0||!Lookup(V,Id,Kind,Sex,House))return FString::Printf(TEXT("#%d"),Id);
+    const auto* T=TableOf(R,Kind);
+    if(!T)return FString::Printf(TEXT("#%d"),Id);
+    const FString Name=FolkGivenName(*T,Id,Sex)+TEXT(" ")+FolkHouse(R,V,House);
+    return WithId?FString::Printf(TEXT("%s #%d"),*Name,Id):Name;
+}
+}

@@ -1,0 +1,10 @@
+{
+  "schemaKind": "GodgameFolkMindV1",
+  "schemaVersion": 1,
+  "$comment": "Bad data for the mind gate (Godgame.Genesis.FolkMind): a memory row on an event that does not exist must fail with the file, the row and the field named.",
+  "mood": { "base": 0, "scale": 50, "tilts": [], "rules": [] },
+  "memory": { "cap": 8, "regardUnit": 500 },
+  "memories": [
+    { "id": "grieving", "on": "wept", "holder": "done", "about": "other", "feeling": -10, "lasts": 10, "keep": 100, "text": "wept for {who}" }
+  ]
+}

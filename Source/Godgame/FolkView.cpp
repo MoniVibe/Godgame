@@ -78,15 +78,15 @@ FString OptionName(const FFolkRules& R,int Option)
     const auto& O=R.Policy.Options[Option];
     return O.Label.IsEmpty()?O.Id:O.Label;
 }
-// A tie's target in words: a person, a house, the village or a god.
-FString TieName(int32 Target)
+// A tie's target in words: a person, a house, the village or a god (names: FolkNames.h, words only).
+FString TieName(const FFolkRules& R,const FSettlement& V,int32 Target)
 {
     const int32 Id=TieId(Target);
     switch(TieKind(Target)){
-    case ETieTarget::House: return FString::Printf(TEXT("house #%d"),Id);
+    case ETieTarget::House: return FString::Printf(TEXT("house %s"),*FolkHouse(R,V,Id));
     case ETieTarget::Village: return TEXT("the village");
     case ETieTarget::God: return FString::Printf(TEXT("god %d"),Id);
-    default: return FString::Printf(TEXT("#%d"),Id);
+    default: return FolkName(R,V,Id);
     }
 }
 // What the view calls a regard; words only (the ties file's words), no rule reads them.
@@ -98,37 +98,39 @@ const TCHAR* RegardWord(const FFolkTies& X,int Regard,bool God)
 FString Event(const FFolkMap& M,const FSettlement& V,const FFolkEvent& E)
 {
     const auto& R=M.Catalogue();
+    auto N=[&](int32 Id){return FolkName(R,V,Id);};
+    const FString Who=E.Kind==EFolkEvent::Act||(E.Kind==EFolkEvent::Inherited&&!E.Who)?FString():N(E.Who),Whom=N(E.Whom);
     switch(E.Kind){
-    case EFolkEvent::Birth: return FString::Printf(TEXT("#%d born, a %s"),E.Who,E.Detail?TEXT("girl"):TEXT("boy"));
+    case EFolkEvent::Birth: return FString::Printf(TEXT("%s born, a %s"),*Who,E.Detail?TEXT("girl"):TEXT("boy"));
     case EFolkEvent::Death:{
-        FString Line=FString::Printf(TEXT("#%d died: %s"),E.Who,E.Detail<UE_ARRAY_COUNT(DeathNames)?DeathNames[E.Detail]:TEXT("?"));
+        FString Line=FString::Printf(TEXT("%s died: %s"),*Who,E.Detail<UE_ARRAY_COUNT(DeathNames)?DeathNames[E.Detail]:TEXT("?"));
         // A body death names what failed, from the ledger.
         if(const auto* D=V.Buried(E.Who);D&&D->Failed!=255&&R.Body.Capacities.IsValidIndex(D->Failed))
             Line+=FString::Printf(TEXT(", %s failed (%s)"),*R.Body.Capacities[D->Failed].Label.ToLower(),*PartName(R,R.Plan[D->Kind],D->Part).ToLower());
         return Line;
     }
-    case EFolkEvent::Injured: return FString::Printf(TEXT("#%d hurt: %s %d%%"),E.Who,*PartName(R,PlanOf(R,V,E.Who),E.Detail).ToLower(),E.Whom*100/255);
+    case EFolkEvent::Injured: return FString::Printf(TEXT("%s hurt: %s %d%%"),*Who,*PartName(R,PlanOf(R,V,E.Who),E.Detail).ToLower(),E.Whom*100/255);
     case EFolkEvent::Caught:{
         const FString Name=R.Body.Illnesses.IsValidIndex(E.Detail)?R.Body.Illnesses[E.Detail].Label.ToLower():FString(TEXT("?"));
-        return E.Whom?FString::Printf(TEXT("#%d caught %s from #%d"),E.Who,*Name,E.Whom):FString::Printf(TEXT("#%d fell ill: %s"),E.Who,*Name);
+        return E.Whom?FString::Printf(TEXT("%s caught %s from %s"),*Who,*Name,*Whom):FString::Printf(TEXT("%s fell ill: %s"),*Who,*Name);
     }
     case EFolkEvent::Recovered:
-        if(E.Whom)return FString::Printf(TEXT("#%d recovered from %s"),E.Who,R.Body.Illnesses.IsValidIndex(E.Detail)?*R.Body.Illnesses[E.Detail].Label.ToLower():TEXT("?"));
-        return FString::Printf(TEXT("#%d healed: %s"),E.Who,*PartName(R,PlanOf(R,V,E.Who),E.Detail).ToLower());
-    case EFolkEvent::Discovery: return FString::Printf(TEXT("#%d discovered %s"),E.Who,E.Detail<Matter::StudyCount?Matter::Studies[E.Detail]->Property:TEXT("?"));
-    case EFolkEvent::Lesson: return FString::Printf(TEXT("#%d learned %s"),E.Who,E.Detail<Matter::StudyCount?Matter::Studies[E.Detail]->Property:TEXT("?"));
-    case EFolkEvent::Made: return FString::Printf(TEXT("#%d made %s"),E.Who,R.Products.IsValidIndex(E.Detail)?Matter::Studies[R.Products[E.Detail].Study]->Product:TEXT("?"));
-    case EFolkEvent::Given: return FString::Printf(TEXT("#%d gave food to #%d"),E.Who,E.Whom);
-    case EFolkEvent::Refused: return FString::Printf(TEXT("#%d refused #%d food"),E.Who,E.Whom);
-    case EFolkEvent::TakenIn: return FString::Printf(TEXT("#%d took in orphan #%d"),E.Who,E.Whom);
-    case EFolkEvent::Taken: return FString::Printf(TEXT("#%d took food from #%d"),E.Who,E.Whom);
-    case EFolkEvent::Paired: return FString::Printf(TEXT("#%d and #%d paired"),E.Who,E.Whom);
+        if(E.Whom)return FString::Printf(TEXT("%s recovered from %s"),*Who,R.Body.Illnesses.IsValidIndex(E.Detail)?*R.Body.Illnesses[E.Detail].Label.ToLower():TEXT("?"));
+        return FString::Printf(TEXT("%s healed: %s"),*Who,*PartName(R,PlanOf(R,V,E.Who),E.Detail).ToLower());
+    case EFolkEvent::Discovery: return FString::Printf(TEXT("%s discovered %s"),*Who,E.Detail<Matter::StudyCount?Matter::Studies[E.Detail]->Property:TEXT("?"));
+    case EFolkEvent::Lesson: return FString::Printf(TEXT("%s learned %s"),*Who,E.Detail<Matter::StudyCount?Matter::Studies[E.Detail]->Property:TEXT("?"));
+    case EFolkEvent::Made: return FString::Printf(TEXT("%s made %s"),*Who,R.Products.IsValidIndex(E.Detail)?Matter::Studies[R.Products[E.Detail].Study]->Product:TEXT("?"));
+    case EFolkEvent::Given: return FString::Printf(TEXT("%s gave food to %s"),*Who,*Whom);
+    case EFolkEvent::Refused: return FString::Printf(TEXT("%s refused %s food"),*Who,*Whom);
+    case EFolkEvent::TakenIn: return FString::Printf(TEXT("%s took in orphan %s"),*Who,*Whom);
+    case EFolkEvent::Taken: return FString::Printf(TEXT("%s took food from %s"),*Who,*Whom);
+    case EFolkEvent::Paired: return FString::Printf(TEXT("%s and %s paired"),*Who,*Whom);
     case EFolkEvent::Bond: case EFolkEvent::Grudge:
-        return FString::Printf(TEXT("#%d %s %s"),E.Who,E.Kind==EFolkEvent::Bond?TEXT("grew close to"):TEXT("began to resent"),*TieName(E.Whom));
+        return FString::Printf(TEXT("%s %s %s"),*Who,E.Kind==EFolkEvent::Bond?TEXT("grew close to"):TEXT("began to resent"),*TieName(R,V,E.Whom));
     case EFolkEvent::Inherited:{
         const FString What=FString::Printf(TEXT("%s food%s%s"),*Whole(E.Amount),E.Detail&15?*FString::Printf(TEXT(", %d tools"),E.Detail&15):TEXT(""),
             E.Detail>>4?*FString::Printf(TEXT(", %d baskets"),E.Detail>>4):TEXT(""));
-        return E.Who?FString::Printf(TEXT("#%d inherited from #%d: %s"),E.Who,E.Whom,*What):FString::Printf(TEXT("granary inherited from #%d: %s"),E.Whom,*What);
+        return E.Who?FString::Printf(TEXT("%s inherited from %s: %s"),*Who,*Whom,*What):FString::Printf(TEXT("granary inherited from %s: %s"),*Whom,*What);
     }
     case EFolkEvent::Act:{
         if(!R.Acts.IsValidIndex(E.Detail))return TEXT("A god acted");
@@ -311,7 +313,7 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
     const double T0=FPlatformTime::Seconds();
     Out=FFolkPanel{};
     Out.Map=&M;Out.Day=M.Day;Out.Village=FolkVisit;Out.Person=Person;Out.Acts=M.Applied;
-    Out.Rows.Reserve(16);Out.Journal.Reserve(16); // rows are filled through references
+    Out.Rows.Reserve(16);Out.Journal.Reserve(24); // rows are filled through references
     const auto& R=M.Catalogue();
     const auto& Her=R.Heredity;
     const auto& V=M.Villages[FolkVisit];
@@ -340,7 +342,7 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
     Lines.Add(FString::Printf(TEXT("%d houses"),Houses.Num()));
     Houses.ValueSort([](int A,int B){return A>B;});
     int Shown=0;
-    for(const auto& House:Houses){if(Shown++==FolkView.HousesShown)break;Lines.Add(FString::Printf(TEXT("#%d %d"),House.Key,House.Value));}
+    for(const auto& House:Houses){if(Shown++==FolkView.HousesShown)break;Lines.Add(FString::Printf(TEXT("%s %d"),*FolkHouse(R,V,House.Key),House.Value));}
     // Ties: standing of people and houses, grudges held both ways between houses, believers of each god.
     {
         const auto& X=R.Ties;
@@ -356,13 +358,13 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
         auto& Most=Row(TEXT("Regarded"));
         for(int K=0;K<FMath::Min(FolkView.HousesShown,People.Num());K++){
             const auto& F=V.Folk[People[K]];
-            Most.Add(FString::Printf(TEXT("#%d (house #%d) %d"),F.Life.Id,F.House,F.Standing));
+            Most.Add(FString::Printf(TEXT("%s %d"),*FolkName(R,V,F.Life.Id),F.Standing));
         }
         if(Most.IsEmpty())Most.Add(TEXT("nobody yet"));
         else Most.Add(TEXT("the first leads in name only"));
         HouseStanding.ValueSort([](int64 A,int64 B){return A>B;});
         auto& Top=Row(TEXT("House standing"));
-        for(const auto& H:HouseStanding){if(Top.Num()==FolkView.HousesShown||H.Value<=0)break;Top.Add(FString::Printf(TEXT("#%d %lld"),H.Key,H.Value));}
+        for(const auto& H:HouseStanding){if(Top.Num()==FolkView.HousesShown||H.Value<=0)break;Top.Add(FString::Printf(TEXT("%s %lld"),*FolkHouse(R,V,H.Key),H.Value));}
         if(Top.IsEmpty())Top.Add(TEXT("none"));
         TMap<TPair<int32,int32>,int64> Between; // a holder house toward another house: stored ties to it and to its people
         TMap<int32,int> Believers;
@@ -383,7 +385,7 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
         TArray<TPair<int64,FString>> Feuds;
         for(const auto& P:Between)if(P.Key.Key<P.Key.Value&&P.Value<=X.Resent){
             const int64* Back=Between.Find({P.Key.Value,P.Key.Key});
-            if(Back&&*Back<=X.Resent)Feuds.Add({P.Value+*Back,FString::Printf(TEXT("#%d and #%d"),P.Key.Key,P.Key.Value)});
+            if(Back&&*Back<=X.Resent)Feuds.Add({P.Value+*Back,FString::Printf(TEXT("%s and %s"),*FolkHouse(R,V,P.Key.Key),*FolkHouse(R,V,P.Key.Value))});
         }
         Feuds.Sort([](const TPair<int64,FString>& A,const TPair<int64,FString>& B){return A.Key!=B.Key?A.Key<B.Key:A.Value<B.Value;});
         auto& Grudges=Row(TEXT("House grudges"));
@@ -428,12 +430,12 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
         const auto& F=V.Folk[Person];
         const int Lived=M.Day-F.Life.Born;
         const bool Grown=Lived>=FMath::RoundToInt(FolkLaw.AdultYears*Year);
-        Out.Name=FString::Printf(TEXT("PERSON #%d"),F.Life.Id);
+        Out.Name=FolkName(R,V,F.Life.Id).ToUpper();
         Out.Who=FString::Printf(TEXT("%s, %d years"),F.Sex?(Grown?TEXT("Woman"):TEXT("Girl")):(Grown?TEXT("Man"):TEXT("Boy")),Lived/Year);
         auto Line=[&](const TCHAR* Label)->TArray<FString>&{return Out.Journal.Add_GetRef({Label,{}}).Items;};
         Line(TEXT("Kind")).Add(Her.Kinds.IsValidIndex(F.Kind)?Her.Kinds[F.Kind].Label:FString(TEXT("?")));
         const int* Members=Houses.Find(F.House);
-        Line(TEXT("House"))={FString::Printf(TEXT("founder #%d"),F.House),FString::Printf(TEXT("%d living"),Members?*Members:0)};
+        Line(TEXT("House"))={FolkHouse(R,V,F.House),FString::Printf(TEXT("founded by %s"),*FolkName(R,V,F.House)),FString::Printf(TEXT("%d living"),Members?*Members:0)};
         // The most extreme traits by their words: distance of the stored byte from the centre.
         TArray<int,TInlineAllocator<FFolkCaps::Traits>> Order;
         for(int T=0;T<Her.Traits.Num();T++)Order.Add(T);
@@ -444,14 +446,14 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
             Traits.Add(FString::Printf(TEXT("%s %.2f"),F.Trait[Order[K]]>=128?*T.High:*T.Low,M.Trait(F,Order[K])));
         }
         auto& Parents=Line(TEXT("Parents"));
-        if(F.Life.Parent||F.Father)Parents={FString::Printf(TEXT("mother #%d"),F.Life.Parent),FString::Printf(TEXT("father #%d"),F.Father)};
+        if(F.Life.Parent||F.Father)Parents={FString::Printf(TEXT("mother %s"),*FolkName(R,V,F.Life.Parent)),FString::Printf(TEXT("father %s"),*FolkName(R,V,F.Father))};
         else Parents.Add(TEXT("founder"));
         const bool Paired=V.Folk.IsValidIndex(F.Partner)&&V.Folk[F.Partner].Alive();
-        Line(TEXT("Partner")).Add(Paired?FString::Printf(TEXT("#%d"),V.Folk[F.Partner].Life.Id):FString(TEXT("none")));
+        Line(TEXT("Partner")).Add(Paired?FolkName(R,V,V.Folk[F.Partner].Life.Id):FString(TEXT("none")));
         auto& Kids=Line(TEXT("Children"));
         int Extra=0;
         for(const auto& C:V.Folk)if(C.Alive()&&(C.Life.Parent==F.Life.Id||C.Father==F.Life.Id)){
-            if(Kids.Num()<FolkView.ChildLines)Kids.Add(FString::Printf(TEXT("#%d"),C.Life.Id));else ++Extra;
+            if(Kids.Num()<FolkView.ChildLines)Kids.Add(FolkName(R,V,C.Life.Id));else ++Extra;
         }
         if(Extra)Kids.Add(FString::Printf(TEXT("%d more"),Extra));
         if(Kids.IsEmpty())Kids.Add(TEXT("none living"));
@@ -474,8 +476,16 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
                 if(TieKind(Target)==ETieTarget::Person){
                     const int32 Id=TieId(Target);
                     Kin=Paired&&V.Folk[F.Partner].Life.Id==Id?TEXT(", partner"):Id==F.Life.Parent?TEXT(", mother"):Id==F.Father?TEXT(", father"):TEXT("");
+                    // The reason: the newest memory about that person, if one is kept.
+                    const auto Mine=V.MemoriesOf(F.Life.Id);
+                    for(int I=Mine.Num()-1;I>=0;I--){
+                        const auto& Mem=Mine[I];
+                        if(Mem.About!=Id||!R.Mind.Memories.IsValidIndex(Mem.Row)||R.Mind.Memories[Mem.Row].About!=EMemoryAbout::Other)continue;
+                        Kin+=FString::Printf(TEXT(", %s (day %d)"),*FolkRemembers(R,V,Mem,TEXT("them")),M.Lived(Mem));
+                        break;
+                    }
                 }
-                Ties.Add(FString::Printf(TEXT("%s %s%s"),RegardWord(X,Held[K].Key,TieKind(Target)==ETieTarget::God),*TieName(Target),*Kin));
+                Ties.Add(FString::Printf(TEXT("%s %s%s"),RegardWord(X,Held[K].Key,TieKind(Target)==ETieTarget::God),*TieName(R,V,Target),*Kin));
             }
             if(Ties.IsEmpty())Ties.Add(TEXT("none yet"));
             int Rank=1,Count=0;
@@ -483,7 +493,7 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
             Line(TEXT("Standing"))={FString::Printf(TEXT("%d"),F.Standing),FString::Printf(TEXT("%d of %d"),Rank,Count)};
             TArray<int16,TInlineAllocator<16>> Heirs;
             M.Heirs(V,Person,Heirs);
-            Line(TEXT("Heir")).Add(X.Heirs.IsEmpty()||Heirs.IsEmpty()?FString(TEXT("the granary")):FString::Printf(TEXT("#%d"),V.Folk[Heirs[0]].Life.Id));
+            Line(TEXT("Heir")).Add(X.Heirs.IsEmpty()||Heirs.IsEmpty()?FString(TEXT("the granary")):FolkName(R,V,V.Folk[Heirs[0]].Life.Id));
         }
         int Axes[SoulAxes];
         for(int A=0;A<SoulAxes;A++)Axes[A]=A;
@@ -511,16 +521,40 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
                 if(F.Subject<Matter::SubstanceCount)Doing.Add(Matter::Substances[F.Subject]->Name);break;
             case EFolkAct::Make: if(R.Products.IsValidIndex(F.Subject))Doing.Add(Matter::Studies[R.Products[F.Subject].Study]->Product);break;
             case EFolkAct::Teach: case EFolkAct::Learn:
-                if(Partnered)Doing.Add(FString::Printf(TEXT("with #%d"),V.Folk[F.Target].Life.Id));
+                if(Partnered)Doing.Add(FString::Printf(TEXT("with %s"),*FolkName(R,V,V.Folk[F.Target].Life.Id)));
                 if(F.Subject<Matter::StudyCount)Doing.Add(Matter::Studies[F.Subject]->Property);
                 break;
-            case EFolkAct::Court: case EFolkAct::Raise: if(Partnered)Doing.Add(FString::Printf(TEXT("#%d"),V.Folk[F.Target].Life.Id));break;
+            case EFolkAct::Court: case EFolkAct::Raise: case EFolkAct::Visit: if(Partnered)Doing.Add(FolkName(R,V,V.Folk[F.Target].Life.Id));break;
             default: break;
             }
             Doing.Add(FString::Printf(TEXT("%d %s left"),F.Days,F.Days==1?TEXT("day"):TEXT("days")));
         }else Doing.Add(TEXT("waiting for a need or an event"));
         Line(TEXT("Needs"))={FString::Printf(TEXT("pantry %.1f food units"),F.Food),FString::Printf(TEXT("tired %d%%"),F.Tired*100/255),
             FString::Printf(TEXT("cold %d%%"),F.Cold*100/255),FString::Printf(TEXT("unfed %d days"),F.Life.Lean)};
+        // The felt needs: every meter row by its level (folk-needs.json), so the reader sees what presses.
+        {
+            auto& Felt=Line(TEXT("Felt"));
+            for(int K=0;K<R.Mind.Meters;K++){
+                const auto& N=R.Mind.Needs[R.Mind.MeterRow[K]];
+                const int Level=M.Need(V,F,R.Mind.MeterRow[K]);
+                Felt.Add(FString::Printf(TEXT("%s %d%%%s"),*N.Id,Level/10,Level>=N.Wake?TEXT(" (pressing)"):TEXT("")));
+            }
+            if(Felt.IsEmpty())Felt.Add(TEXT("no felt needs in this data"));
+        }
+        // Mood: derived now from needs and felt memories; the word from the mood scale only (no rule reads the word).
+        if(R.Mind.Active){
+            const int Mood=M.MoodOf(V,F);
+            const double Scale=R.Mind.MoodScale;
+            const TCHAR* Word=Mood<=-Scale?TEXT("miserable"):Mood<=-Scale/2?TEXT("low"):Mood<0?TEXT("uneasy"):Mood<Scale/2?TEXT("content"):Mood<Scale?TEXT("glad"):TEXT("joyful");
+            Line(TEXT("Mood"))={FString::Printf(TEXT("%s %d"),Word,Mood)};
+            auto& Mem=Line(TEXT("Remembers"));
+            const auto Mine=V.MemoriesOf(F.Life.Id);
+            for(int I=Mine.Num()-1;I>=0;I--){
+                const int Felt=M.Felt(Mine[I]);
+                Mem.Add(FString::Printf(TEXT("%s, day %d%s"),*FolkRemembers(R,V,Mine[I]),M.Lived(Mine[I]),Felt?*FString::Printf(TEXT(" (%+d)"),Felt):TEXT("")));
+            }
+            if(Mem.IsEmpty())Mem.Add(TEXT("nothing that stayed"));
+        }
         // The body as a list: each mark on a part with its state and days to heal, then each capacity below full.
         auto& Body=Line(TEXT("Body"));
         const int Plan=M.Plan(F);

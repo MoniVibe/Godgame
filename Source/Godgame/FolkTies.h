@@ -14,7 +14,18 @@ enum class ETieTarget:uint8 { Person,House,Village,God,Count };
 // Taken (food taken from a pantry), Lesson (doer taught, done learned), TakenIn (doer took the orphan in),
 // Partnered (a courtship ended in a pair), Born (the mother's child by the father), Shared (doer put surplus in
 // the granary), Granary (the done ate from the granary), Act (a god's act touched the done).
-enum class ETieEvent:uint8 { Given,Refused,Taken,Lesson,TakenIn,Partnered,Born,Shared,Granary,Act,Count };
+// The events a life needs (memories and need meters hang rows on them too, FolkMind.h): Bereaved (the doer, dying,
+// was close kin of the done; detail: what the dead was to them, EMindKin), Orphaned (the same for a child losing a
+// parent), Injured (the done was hurt; detail: the option they were doing, 255 none), FellIll and Recovered (detail:
+// the illness row), Unfed (the done went a day without a ration), Discovered (detail: the study), Parent (the done
+// became a parent of the doer, a newborn), Inherited (the done inherited from the doer, dying), Visited (the doer
+// kept the done company for a day). Single-party events have no doer.
+enum class ETieEvent:uint8 { Given,Refused,Taken,Lesson,TakenIn,Partnered,Born,Shared,Granary,Act,
+    Bereaved,Orphaned,Injured,FellIll,Recovered,Unfed,Discovered,Parent,Inherited,Visited,Count };
+// The doer is absent (single party) or about to leave the living: no row may move regard toward them.
+inline bool TieAlone(ETieEvent E){return E==ETieEvent::Shared||E==ETieEvent::Granary||E==ETieEvent::Injured||E==ETieEvent::FellIll||
+    E==ETieEvent::Recovered||E==ETieEvent::Unfed||E==ETieEvent::Discovered;}
+inline bool TieDying(ETieEvent E){return E==ETieEvent::Bereaved||E==ETieEvent::Orphaned||E==ETieEvent::Inherited;}
 enum class ETieRole:uint8 { Doer,Done };
 // Whom the holder's regard moves toward: the other party, the other party's house, the village, or the god who acted.
 enum class ETieToward:uint8 { Other,House,Village,God };
@@ -91,5 +102,7 @@ struct FFolkTies
     bool Parse(const FString& Text,TFunctionRef<int(const FString&)> OptionOf,TFunctionRef<int(const FString&)> ActOf,
         TFunctionRef<int(const FString&)> GodActOf,FString& Error,const TCHAR* File=TEXT("folk-ties.json"));
     static int AxisOf(const FString& Name);
+    static int EventOf(const FString& Name);       // ETieEvent by its data name, -1 if none
+    static const TCHAR* EventName(ETieEvent Event);
 };
 }
