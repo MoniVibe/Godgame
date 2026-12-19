@@ -1537,17 +1537,18 @@ public:
                 // The aquarium tour (about 90 s): every person is picked by a stories row, never by id, so it runs again after later
                 // steps. After TourYears local years, the village whose grief story is strongest, in daylight.
                 //  1 (0 s)  the village from above, coloured by doing;
-                //  2 (10 s) stories open; the grief row is clicked: selected and followed;
-                //  3 (22 s) their card and memory lines;
-                //  4 (34 s) their house: the tree zooms about them, then points at the nearest dead relative;
-                //  5 (50 s) regard lines, standing colours; the pointer on the most regarded person;
-                //  6 (60 s) the whole village by mood;
-                //  7 (68 s) days at x64 with the headline and named marks; back at x1 in daylight, their log on the card.
+                //  2 (8 s)  stories open; the grief row is clicked: selected and followed;
+                //  3 (18 s) their card and memory lines;
+                //  4 (27 s) their house (at least three generations, by the village pick): the tree zooms, then the nearest dead relative;
+                //  5 (40 s) regard lines, standing colours; the pointer on the most regarded person;
+                //  6 (48 s) circles: colour by circle, the circles panel, feud lines;
+                //  7 (56 s) the whole village by mood;
+                //  8 (62 s) days at x64 with the headline and named marks; back at x1 in daylight, their log on the card.
                 using namespace Biosphere;
                 constexpr int TourYears=20;
                 static int TourVillage=0,TourPerson=-1;
                 auto At=[&](double S){return int(Frames*S/90.);};
-                const int Stories=At(10),Click=At(13),Card=At(22),House=At(34),Zoom=At(36),Dead=At(43),Regard=At(50),Mood=At(60),Fast=At(68),Slow=At(82);
+                const int Stories=At(8),Click=At(11),Card=At(18),House=At(27),Zoom=At(29),Dead=At(35),Regard=At(40),Circles=At(48),Mood=At(56),Fast=At(62),Slow=At(76);
                 auto Row=[&](const TCHAR* Id){
                     if(!World->FolkNear)return (const FFolkStory*)nullptr;
                     for(const auto& S:World->FolkNear->Stories.List)if(FCString::Strcmp(FolkNearLaw.Stories[S.Row].Id,Id)==0)return &S;
@@ -1566,16 +1567,23 @@ public:
                     }
                     const auto& Map=*World->Folk;
                     {
-                        int64 Strongest=-1;
+                        // The strongest grief whose griever's house has at least TourGenerations generations (for the tree), else any.
+                        constexpr int TourGenerations=3;
+                        int64 Strongest=-1;bool Deep=false;
                         for(int Vi=0;Vi<Map.Villages.Num();Vi++){
                             FFolkStories St;FFolkNear::Story(Map,Vi,{},St);
-                            for(const auto& S:St.List)if(FolkNearLaw.Stories[S.Row].Read==EStoryRead::Grief&&S.Value>Strongest){Strongest=S.Value;TourVillage=Vi;}
+                            for(const auto& S:St.List)if(FolkNearLaw.Stories[S.Row].Read==EStoryRead::Grief){
+                                FFolkTree Tr;FFolkNear::Trees(Map,Vi,S.Slot,Tr);
+                                const bool D=Tr.Generations>=TourGenerations;
+                                if((D&&!Deep)||(D==Deep&&S.Value>Strongest)){Strongest=S.Value;TourVillage=Vi;Deep=D;}
+                            }
                         }
+                        UE_LOG(LogTemp,Display,TEXT("Folk tour grief house at least %d generations=%d"),TourGenerations,Deep);
                         UE_LOG(LogTemp,Display,TEXT("Folk tour village=%d strongest_grief=%lld living=%d"),TourVillage,Strongest,Map.Villages[TourVillage].Living);
                     }
                     const FVector Village=Map.Villages[TourVillage].Direction;
                     const double Rate=FMath::Abs(World->SolarWorlds[World->ActiveWorld].SpinHours)/(24.*World->RotationSeconds);
-                    const double Ahead=70.*Rate; // no day turn before the fast days
+                    const double Ahead=64.*Rate; // no day turn before the fast days
                     int Best=1;double Miss=1e9;
                     for(int D=1;D<=Map.DaysPerYear+1;D++){
                         World->SetDay(Map.Epoch+(Map.Day+D)*Map.LocalDay-Ahead);
@@ -1587,7 +1595,7 @@ public:
                     for(int K=0;K<96;K++){
                         const double B=Ahead+K*Map.LocalDay/96.;
                         double Low=2;
-                        for(const double S:{0.,34.,68.}){World->SetDay(Map.Epoch+(Map.Day+Best)*Map.LocalDay-B+S*Rate);Low=FMath::Min(Low,double(World->Poses[World->ActiveWorld].LocalSun|Village));}
+                        for(const double S:{0.,31.,62.}){World->SetDay(Map.Epoch+(Map.Day+Best)*Map.LocalDay-B+S*Rate);Low=FMath::Min(Low,double(World->Poses[World->ActiveWorld].LocalSun|Village));}
                         if(Low>High){High=Low;Back=B;}
                     }
                     World->SetDay(Map.Epoch+(Map.Day+Best)*Map.LocalDay-Back);
@@ -1652,13 +1660,17 @@ public:
                     World->FolkFollow=false;World->EnterFolkClose(false);
                     World->FolkCaption=TEXT("Regard: lines of warm and cold ties; circles by standing; the pointer on the most regarded");
                 }
-                if(Frame>=Regard&&Frame<Mood&&Near){
+                if(Frame>=Regard&&Frame<Circles&&Near){
                     // The pointer on the most regarded person's circle as last drawn (their stories row, built here if closed).
-                    if(Near->Stories.Day!=World->Folk->Day)FFolkNear::Story(*World->Folk,World->FolkVisit,Near->Household,Near->Stories);
+                    if(Near->Stories.Day!=World->Folk->Day)FFolkNear::Story(*World->Folk,World->FolkVisit,Near->Household,Near->Stories,&Near->Circles);
                     World->FolkPointer=FVector2D(-1,-1);
                     if(const FFolkStory* Top=Row(TEXT("most-regarded")))for(const auto& D:Near->Discs)if(D.Slot==Top->Slot&&!World->FolkCovers.ContainsByPredicate([&](const FBox2D& B){return B.IsInsideOrOn(D.C);})){World->FolkPointer=D.C;break;}
                 }
-                if(Frame==Mood){World->FolkPointer=FVector2D(-1,-1);World->FolkTint=uint8(EFolkTint::Mood);World->FolkLines=uint8(EFolkLines::Family);
+                if(Frame==Circles){
+                    World->FolkPointer=FVector2D(-1,-1);World->FolkTint=uint8(EFolkTint::Circle);World->FolkCirclesShown=true;World->FolkStories=false;World->EnterFolkClose(false);
+                    World->FolkCaption=TEXT("Circles (G): groups read from mutual close regard; dashed lines count grudges between them");
+                }
+                if(Frame==Mood){World->FolkCirclesShown=false;World->EnterFolkClose(false);World->FolkPointer=FVector2D(-1,-1);World->FolkTint=uint8(EFolkTint::Mood);World->FolkLines=uint8(EFolkLines::Family);
                     World->FolkCaption=TEXT("Mood across the village: dark is low, bright is high; a light bar marks the very low");}
                 // Keep the picked person selected (the log is theirs) unless they die.
                 World->TickFolkNear(Frame>0?1.f/FramesPerSecond:0.f);
@@ -1671,6 +1683,81 @@ public:
                     UE_LOG(LogTemp,Display,TEXT("Folk tour frame=%d day=%d rate=%d person=%d follow=%d stories=%d story_builds=%d headline_day=%d run_days=%d log_since=%d log_events=%d marks=%d draw_ms=%.3f on_screen=%d under_panel=%d caption=%s"),
                         Frame,World->Folk->Day,World->FolkRate,World->FolkPerson,World->FolkFollow,Near->Stories.List.Num(),Near->Stories.Builds,Near->Headline.Day,Near->Headline.RunDays,
                         Near->Log.Since,Near->Log.Events.Num(),Near->Happenings.Num(),World->FolkDrawMs,OnScreen,Under,*World->FolkCaption);
+                }
+            }else if(Watch==TEXT("folkcircles2")){
+                // Circles read from ties (30 s), picked by rule: after CircleYears local years, the village with the most grudges
+                // between two of its circles (then the most circles), in daylight, fitted, coloured by circle:
+                //  0 s the village coloured by circle with feud lines; 7 s the circles panel; 14 s its first row clicked (the view
+                //  fits the largest circle); 21 s the bridge between circles (the stories row) selected, their card shows their circle.
+                using namespace Biosphere;
+                constexpr int CircleYears=20;
+                static int CircleVillage=0;
+                auto At=[&](double S){return int(Frames*S/30.);};
+                const int Panel=At(7),Fit=At(14),Bridge=At(21);
+                if(Frame==-WarmupFrames){
+                    World->LiveRanges=true;World->Refresh();
+                    World->FolkClose=true;World->FolkPanels=false;World->ClockPaused=false;World->FolkRate=0;World->FolkHouseShown=false;World->FolkStories=false;World->FolkCirclesShown=false;
+                    World->FolkLines=uint8(EFolkLines::Family);World->FolkTint=uint8(EFolkTint::Circle);World->FolkFollow=false;
+                    if(!World->VisitVillage(0)){Test->AddError(TEXT("No folk villages on this world"));return true;}
+                    {
+                        auto& Map=*World->Folk;
+                        const int Goal=Map.Day+CircleYears*Map.DaysPerYear;
+                        World->SetDay(Map.Epoch+(Goal+.5)*Map.LocalDay);
+                        for(int K=0;K<1000000&&Map.Day<Goal;K++)World->AdvanceFolk(World->SystemDays);
+                    }
+                    const auto& Map=*World->Folk;
+                    int Most=-1,Many=-1;
+                    for(int Vi=0;Vi<Map.Villages.Num();Vi++){
+                        World->VisitVillage(Vi);World->TickFolkNear(0);World->PlaceVillageCamera(1.);World->TickFolkNear(0);
+                        if(!World->FolkNear)continue;
+                        const auto& Cs=World->FolkNear->Circles;
+                        const int Cold=Cs.Links.Num()?Cs.Links[0].Cold:0;
+                        if(Cold>Most||(Cold==Most&&Cs.List.Num()>Many)){Most=Cold;Many=Cs.List.Num();CircleVillage=Vi;}
+                    }
+                    UE_LOG(LogTemp,Display,TEXT("Folk circles2 village=%d most_grudges_between_circles=%d circles=%d"),CircleVillage,Most,Many);
+                    const FVector Village=Map.Villages[CircleVillage].Direction;
+                    const double Rate=FMath::Abs(World->SolarWorlds[World->ActiveWorld].SpinHours)/(24.*World->RotationSeconds);
+                    double Back=0,High=-2;
+                    for(int K=0;K<96;K++){
+                        const double B=K*Map.LocalDay/96.;
+                        double Low=2;
+                        for(const double S:{0.,15.,30.}){World->SetDay(Map.Epoch+(Map.Day+1)*Map.LocalDay-B+S*Rate);Low=FMath::Min(Low,double(World->Poses[World->ActiveWorld].LocalSun|Village));}
+                        if(Low>High){High=Low;Back=B;}
+                    }
+                    World->SetDay(Map.Epoch+(Map.Day+1)*Map.LocalDay-Back);
+                    World->AdvanceFolk(World->SystemDays);
+                    World->VisitVillage(CircleVillage);World->FolkPerson=INDEX_NONE;World->FolkJournal=false;World->FolkTint=uint8(EFolkTint::Circle);
+                    World->FolkCaption=TEXT("Colour by circle: groups read from mutual close regard; grey is on their own");
+                }
+                if(Frame>0)World->TickVillageDay(1.f/FramesPerSecond);
+                World->AdvanceFolk(World->SystemDays);
+                auto& Near=World->FolkNear;
+                if(Frame==Panel){World->FolkCirclesShown=true;World->EnterFolkClose(false);World->FolkCaption=TEXT("The circles panel (G): hub, size, houses, mood, what each leans toward, its hungriest");}
+                if(Frame==Fit&&Near&&Near->CircleRows.Num()){
+                    const auto& R=Near->CircleRows[0];
+                    World->FolkPanelClick(FVector2D(R.Row.Max.X-8,R.Row.GetCenter().Y)*Near->TreeUnit);
+                    World->FolkCaption=TEXT("A circle's row clicked: the view shows its members and the close ties between them");
+                }
+                if(Frame==Bridge&&Near){
+                    FFolkStories St;FFolkNear::Story(*World->Folk,World->FolkVisit,Near->Household,St,&Near->Circles);
+                    int16 Pick=-1;
+                    for(const auto& S:St.List)if(FolkNearLaw.Stories[S.Row].Read==EStoryRead::Bridge)Pick=S.Slot;
+                    if(Pick<0&&Near->Circles.List.Num())Pick=Near->Circles.List[0].Hub;
+                    World->FolkCirclesShown=false;World->FolkNear->CircleFocus=0;World->FolkPerson=Pick;World->FolkJournal=true;World->FolkLines=uint8(EFolkLines::Family);
+                    World->FolkSteer=false;World->EnterFolkClose(false);
+                    World->FolkCaption=TEXT("A bridge: close ties in two circles; the card names their circle and the ties inside it");
+                    UE_LOG(LogTemp,Display,TEXT("Folk circles2 bridge slot=%d"),Pick);
+                }
+                World->TickFolkNear(Frame>0?1.f/FramesPerSecond:0.f);
+                World->PlaceVillageCamera(1.);World->Refresh();
+#if WITH_EDITOR
+                if(Frame==-WarmupFrames&&GShaderCompilingManager)GShaderCompilingManager->FinishAllCompilation();
+#endif
+                if(Frame>=0&&(Frame%30==0||Frame==Frames-1)&&Near){
+                    int OnScreen=0,Under=0,Crowded=0;World->MeasureFolkNear(OnScreen,Under,Crowded);
+                    const auto& Cs=Near->Circles;
+                    UE_LOG(LogTemp,Display,TEXT("Folk circles2 frame=%d day=%d circles=%d alone=%d edges=%d feud_top=%d builds=%d person=%d draw_ms=%.3f on_screen=%d near_panel=%d"),
+                        Frame,World->Folk->Day,Cs.List.Num(),Cs.Alone,Cs.Edges.Num(),Cs.Links.Num()?Cs.Links[0].Cold:0,Cs.Builds,World->FolkPerson,World->FolkDrawMs,OnScreen,Under);
                 }
             }else if(Watch==TEXT("bloodscar")||Watch.StartsWith(TEXT("bloodwater"))||Watch.StartsWith(TEXT("bloodland"))){
                 if(!TrailShot(*World)){Test->AddError(TEXT("Trail setup or replay failed"));return true;}

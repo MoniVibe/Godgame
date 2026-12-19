@@ -50,6 +50,14 @@ const FPoles& Poles()
     }();
     return Words;
 }
+}
+FString FolkPoleWord(int Axis,bool Positive)
+{
+    if(Axis<0||Axis>=Biosphere::SoulAxes)return TEXT("?");
+    return Positive?Poles().Pos[Axis]:Poles().Neg[Axis];
+}
+namespace
+{
 const TCHAR* TradeName(int Trade)
 {
     for(int I=0;I<Matter::StudyCount;I++)if(Matter::StudyTable.Trade[I]==Trade)return Matter::Studies[I]->Trade;
@@ -171,7 +179,7 @@ void AGenesis::TickVillage(float Dt)
                 if(!FolkDragging&&FolkNear){
                     const int Hit=Biosphere::FFolkNear::Pick(FolkNear->Discs,FolkPress);
                     if(Hit>=0){FolkPerson=Hit;FolkJournal=true;}
-                    else{FolkPerson=-1;FolkJournal=false;FolkFollow=false;}
+                    else{FolkPerson=-1;FolkJournal=false;FolkFollow=false;if(FolkNear)FolkNear->CircleFocus=0;}
                 }
                 FolkPress=FVector2D(-1,-1);FolkDragging=false;
             }
@@ -206,7 +214,9 @@ void AGenesis::TickVillage(float Dt)
     }
     if(Key(EKeys::L))FolkLines=uint8((FolkLines+1)%int(Biosphere::EFolkLines::Count));
     // Stories to watch: a list of people worth following now, each clickable.
-    if(Key(EKeys::O)){FolkStories=!FolkStories;if(FolkClose)EnterFolkClose(false);}
+    if(Key(EKeys::O)){FolkStories=!FolkStories;if(FolkStories)FolkCirclesShown=false;if(FolkClose)EnterFolkClose(false);}
+    // Circles read from mutual regard, in the same place as the stories (one at a time).
+    if(Key(EKeys::G)){FolkCirclesShown=!FolkCirclesShown;if(FolkCirclesShown)FolkStories=false;else if(FolkNear)FolkNear->CircleFocus=0;if(FolkClose)EnterFolkClose(false);}
     // The selected person's house: its tree panel along the bottom, its lines on the ground; the view fits above the panel.
     if(Key(EKeys::B)){FolkHouseShown=!FolkHouseShown;if(FolkClose)EnterFolkClose(false);}
     // How fast local days pass here: - slower, = faster, through the law's fixed rates.
@@ -541,6 +551,7 @@ void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
     if(Panel.Village<0||!Camera)return;
     FSheet UI(Hud,*this,W,H);
     const auto& V=Folk->Villages[FolkVisit];
+    if(FolkNear)FolkNear->Covers=FolkCovers; // the last frame's panels: discs under them fade this frame
     FolkCovers.Reset();FolkScreen=FIntPoint(W,H);
     auto Cover=[&](float X,float Y,float Width,float Height){FolkCovers.Add(FBox2D(FVector2D(X,Y)*UI.U,FVector2D(X+Width,Y+Height)*UI.U));};
     // The village's place on the ground, projected as the atlas does.
@@ -672,7 +683,7 @@ void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
     const FString Rate=FString::Printf(TEXT("Days x%d"),FolkNearLaw.DayRates[FMath::Clamp<int>(FolkRate,0,FFolkNearLaw::Rates-1)]);
     if(FolkClose)
         UI.Dock({{TEXT("Up"),TEXT("Village")},{TEXT("Click"),TEXT("Person")},{TEXT("Tab"),TEXT("Next")},{TEXT("F"),FolkFollow?TEXT("Let go"):TEXT("Follow")},
-            {TEXT("WASD"),TEXT("Pan")},{TEXT("V"),TEXT("Overview")},{TEXT("C"),TEXT("Colour")},{TEXT("L"),TEXT("Lines")},{TEXT("B"),FolkHouseShown?TEXT("Hide house"):TEXT("House")},{TEXT("O"),TEXT("Stories")},{TEXT("I"),FolkPanels?TEXT("Fold panels"):TEXT("Panels")},
+            {TEXT("WASD"),TEXT("Pan")},{TEXT("V"),TEXT("Overview")},{TEXT("C"),TEXT("Colour")},{TEXT("L"),TEXT("Lines")},{TEXT("B"),FolkHouseShown?TEXT("Hide house"):TEXT("House")},{TEXT("O"),TEXT("Stories")},{TEXT("G"),TEXT("Circles")},{TEXT("I"),FolkPanels?TEXT("Fold panels"):TEXT("Panels")},
             {TEXT("-  ="),*Rate},{TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},{TEXT("Esc"),Esc}});
     else // the overview has no folded panels and no discs to pick
         UI.Dock({{TEXT("Up"),TEXT("Next village")},{TEXT("Down"),TEXT("Previous")},{TEXT("Tab"),FolkJournal?TEXT("Next person"):TEXT("Journal")},
