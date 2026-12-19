@@ -1113,7 +1113,7 @@ bool FFolkMindCheck::RunTest(const FString& Params)
         A.Advance(Year);B.Advance(Year);
         TestTrue(TEXT("Same seed gives identical bytes"),MindBytes(A)==MindBytes(B)&&A.Valid());
         // Any number of workers gives the same history: the same year on one worker and on every worker, compared
-        // byte for byte, with the counts and the rule sums (added value by value in the ordered part).
+        // byte for byte, with the counts and the rule sums (each village's day sum, added in village order).
         {
             const int Every=FTaskGraphInterface::Get().GetNumWorkerThreads()+1;
             FFolkMap One=Fresh,All=Fresh;One.Threads=1;All.Threads=Every;

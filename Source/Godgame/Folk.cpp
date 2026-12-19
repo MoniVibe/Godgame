@@ -2244,7 +2244,7 @@ void FFolkMap::Bear(FSettlement& V,FFolkDayPart& Part)
     V.Hungry=float(Part.Hungry)/FMath::Max(1,V.Living);
     V.Stored=float(Part.Stored);
 }
-void FFolkStats::AddCounts(const FFolkStats& O)
+void FFolkStats::Add(const FFolkStats& O)
 {
     Decisions+=O.Decisions;Offers+=O.Offers;Lessons+=O.Lessons;Discoveries+=O.Discoveries;Shares+=O.Shares;Keeps+=O.Keeps;
     Courtships+=O.Courtships;Finds+=O.Finds;Days+=O.Days;Asks+=O.Asks;Gifts+=O.Gifts;Refusals+=O.Refusals;TakenIn+=O.TakenIn;
@@ -2256,7 +2256,7 @@ void FFolkStats::AddCounts(const FFolkStats& O)
     Remembered+=O.Remembered;Refreshed+=O.Refreshed;Forgotten+=O.Forgotten;Dropped+=O.Dropped;Visits+=O.Visits;Woken+=O.Woken;
     if(Chosen.Num()<O.Chosen.Num())Chosen.SetNumZeroed(O.Chosen.Num());
     for(int K=0;K<O.Chosen.Num();K++)Chosen[K]+=O.Chosen[K];
-    for(int R=0;R<int(EFolkScale::Count);R++)for(int K=0;K<FFolkCaps::Kinds;K++)Ran[R][K]+=O.Ran[R][K];
+    for(int R=0;R<int(EFolkScale::Count);R++)for(int K=0;K<FFolkCaps::Kinds;K++){Rule[R][K]+=O.Rule[R][K];Ran[R][K]+=O.Ran[R][K];}
 }
 thread_local FFolkMap::FFolkHere FFolkMap::Here;
 void FFolkMap::Later(const FSettlement& V,TFunction<void()>&& Then) const
@@ -2325,16 +2325,15 @@ void FFolkMap::Advance(int Goal)
         for(auto& P:DayParts){P.FirstId=Id;Id+=P.Conceived.Num();}
         Next=Id;
         Each(&FFolkMap::Bear);
-        // Ordered: counts, the rule sums value by value as they ran, then listeners' writes, villages in order.
+        // Ordered: each village's counts and rule sums, then its listeners' writes, villages in order.
         for(auto& P:DayParts){
-            Stats.AddCounts(P.Stats);
-            for(const auto& R:P.Ran)(&Stats.Rule[0][0])[R.Key]+=R.Value;
+            Stats.Add(P.Stats); // a rule sum adds the village's sum for the day: the same at any worker count
             for(auto& Then:P.Later)Then();
             TArray<int64> Chosen=MoveTemp(P.Stats.Chosen);
             P.Stats=FFolkStats{};
             FMemory::Memzero(Chosen.GetData(),Chosen.Num()*sizeof(int64));
             P.Stats.Chosen=MoveTemp(Chosen);
-            P.Ran.Reset();P.Later.Reset();
+            P.Later.Reset();
         }
         Stats.Days++;
     }

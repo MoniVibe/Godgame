@@ -252,7 +252,7 @@ struct FFolkStats
     // gained, ration, mishap chance, age risk, conceiving chance, handling per study, days per product, find chance.
     double Rule[int(EFolkScale::Count)][FFolkCaps::Kinds]{};
     int64 Ran[int(EFolkScale::Count)][FFolkCaps::Kinds]{};
-    void AddCounts(const FFolkStats& O); // every count of O (not Rule: those sums are added value by value, in order)
+    void Add(const FFolkStats& O); // every count and sum of O (one village's day, added in village order)
 };
 // A child conceived today, placed at the day's end: genes, kind, traits and house already drawn.
 struct FFolkConception {int16 Mother=-1,Father=-1;int32 FatherId=0;FSoul Soul;FFolk Child;};
@@ -261,8 +261,7 @@ struct FFolkConception {int16 Mother=-1,Father=-1;int32 FatherId=0;FSoul Soul;FF
 // after another in village order, everything that is shared. Not saved.
 struct FFolkDayPart
 {
-    FFolkStats Stats;                  // this village's counts today, added to the map's in the ordered part
-    TArray<TPair<uint16,double>> Ran;  // trait-scaled rule values (rule * kinds + kind) as they ran, added to the map's sums in that order
+    FFolkStats Stats;                  // this village's counts and rule sums today, added to the map's in the ordered part
     TArray<TFunction<void()>> Later;   // listeners' writes to shared things (FFolkMap::Later), run in the ordered part
     FRandomStream Dice;                // the village's dice for today, carried from its day to its births
     TArray<FFolkConception,TInlineAllocator<16>> Conceived;
@@ -467,8 +466,8 @@ private:
     bool Resting(const FFolk& F) const;
     void Practice(FFolk& F,int Trade,double Gain=1) const;
     void Ran(const FFolk& F,EFolkScale Rule,double Value){
-        if(FFolkDayPart* P=Here.Part){P->Ran.Add({uint16(int(Rule)*FFolkCaps::Kinds+F.Kind),Value});P->Stats.Ran[int(Rule)][F.Kind]++;}
-        else{Stats.Rule[int(Rule)][F.Kind]+=Value;Stats.Ran[int(Rule)][F.Kind]++;}
+        FFolkStats& S=Tally();
+        S.Rule[int(Rule)][F.Kind]+=Value;S.Ran[int(Rule)][F.Kind]++;
     }
     bool Busy(const FFolk& F) const;
     TArray<double> WearRisk; // daily chance of any wear step by body age in days; derived from the rows, not saved
