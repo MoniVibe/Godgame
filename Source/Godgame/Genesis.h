@@ -386,6 +386,10 @@ public:
     float FolkOpenTop() const;                // design units: the open area's upper edge
     bool FolkStories=false;                   // the stories-to-watch panel is open (O)
     bool FolkCirclesShown=false;              // the circles panel is open (G)
+    uint8 FolkStat=0;
+    uint8 FolkSoulAxis=0;                     // the soul axis colour by soul shows (K steps)
+    bool FolkSoulShown=false;                 // the village soul panel (M), in the stories' place
+    bool FolkCardSoul=false;                  // the card shows the soul sheet instead of the stat sheet (Y)          // the stat colour by stat shows (folk-stats.json row); N steps it
     void ShowFolkCircle(int Circle);          // fit the close view to a circle's members (follow lets go)
     float FolkStoriesRightU=0;                // design units: the stories panel's right edge as last drawn (0: none)
     FString FolkCaption;                      // a film's caption line at the bottom (empty: none); set by capture watches only
@@ -394,6 +398,7 @@ public:
     float FolkOpenBottom() const;             // design units: the open area's lower edge
     bool FolkPanelClick(FVector2D Px);
     bool FolkTreeWheel(FVector2D Px,int Notches); // the wheel over the tree panel zooms it (Notches > 0 in); true if it took the wheel
+    int FolkStoryFirst=0;                     // the stories panel's first row shown (the wheel over it scrolls)
     void FolkTreePan(FVector2D DeltaPx);          // a drag on the tree panel moves it sideways
     FVector2D FolkTreePress{-1,-1};               // where a drag on the tree panel began; negative for none        // a click on the tree panel or the leading houses list: true when it took it
     FVector2D FolkFollowAim() const;          // the aim that puts the selected person at the open area's centre

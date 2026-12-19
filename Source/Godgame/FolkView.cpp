@@ -212,11 +212,26 @@ void AGenesis::TickVillage(float Dt)
         do FolkTint=uint8((FolkTint+1)%int(Biosphere::EFolkTint::Count));
         while((!Someone&&FolkTint==uint8(Biosphere::EFolkTint::Regard))||(!(Someone&&FolkHouseShown)&&FolkTint==uint8(Biosphere::EFolkTint::HouseRegard)));
     }
-    if(Key(EKeys::L))FolkLines=uint8((FolkLines+1)%int(Biosphere::EFolkLines::Count));
+    if(Key(EKeys::L)){FolkLines=uint8((FolkLines+1)%int(Biosphere::EFolkLines::Count));if(FolkLines==uint8(Biosphere::EFolkLines::Kindred))FolkCardSoul=true;}
+    // Colour by a stat: N steps through the sheet's stats (and turns the colour to it).
+    if(Key(EKeys::N)){
+        const int Stats=Folk?Folk->Catalogue().Sheet.Stats.Num():0;
+        if(FolkTint==uint8(Biosphere::EFolkTint::Stat)&&Stats>0)FolkStat=uint8((FolkStat+1)%Stats);
+        FolkTint=uint8(Biosphere::EFolkTint::Stat);FolkCardSoul=false;
+    }
+    // Colour by a soul axis: K steps through the ten axes (and turns the colour and the card's sheet to the soul).
+    if(Key(EKeys::K)){
+        if(FolkTint==uint8(Biosphere::EFolkTint::Soul))FolkSoulAxis=uint8((FolkSoulAxis+1)%Biosphere::SoulAxes);
+        FolkTint=uint8(Biosphere::EFolkTint::Soul);FolkCardSoul=true;
+    }
+    // The card's sheet: the stats or the soul.
+    if(Key(EKeys::Y))FolkCardSoul=!FolkCardSoul;
+    // The village's souls, in the stories' place (one panel at a time).
+    if(Key(EKeys::M)){FolkSoulShown=!FolkSoulShown;if(FolkSoulShown)FolkStories=FolkCirclesShown=false;if(FolkClose)EnterFolkClose(false);}
     // Stories to watch: a list of people worth following now, each clickable.
-    if(Key(EKeys::O)){FolkStories=!FolkStories;if(FolkStories)FolkCirclesShown=false;if(FolkClose)EnterFolkClose(false);}
+    if(Key(EKeys::O)){FolkStories=!FolkStories;if(FolkStories)FolkCirclesShown=FolkSoulShown=false;if(FolkClose)EnterFolkClose(false);}
     // Circles read from mutual regard, in the same place as the stories (one at a time).
-    if(Key(EKeys::G)){FolkCirclesShown=!FolkCirclesShown;if(FolkCirclesShown)FolkStories=false;else if(FolkNear)FolkNear->CircleFocus=0;if(FolkClose)EnterFolkClose(false);}
+    if(Key(EKeys::G)){FolkCirclesShown=!FolkCirclesShown;if(FolkCirclesShown)FolkStories=FolkSoulShown=false;else if(FolkNear)FolkNear->CircleFocus=0;if(FolkClose)EnterFolkClose(false);}
     // The selected person's house: its tree panel along the bottom, its lines on the ground; the view fits above the panel.
     if(Key(EKeys::B)){FolkHouseShown=!FolkHouseShown;if(FolkClose)EnterFolkClose(false);}
     // How fast local days pass here: - slower, = faster, through the law's fixed rates.
@@ -692,7 +707,7 @@ void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
     const FString Rate=FString::Printf(TEXT("Days x%d"),FolkNearLaw.DayRates[FMath::Clamp<int>(FolkRate,0,FFolkNearLaw::Rates-1)]);
     if(FolkClose)
         UI.Dock({{TEXT("Up"),TEXT("Village")},{TEXT("Click"),TEXT("Person")},{TEXT("Tab"),TEXT("Next")},{TEXT("F"),FolkFollow?TEXT("Let go"):TEXT("Follow")},
-            {TEXT("WASD"),TEXT("Pan")},{TEXT("V"),TEXT("Overview")},{TEXT("C"),TEXT("Colour")},{TEXT("L"),TEXT("Lines")},{TEXT("B"),FolkHouseShown?TEXT("Hide house"):TEXT("House")},{TEXT("O"),TEXT("Stories")},{TEXT("G"),TEXT("Circles")},{TEXT("I"),FolkPanels?TEXT("Fold panels"):TEXT("Panels")},
+            {TEXT("WASD"),TEXT("Pan")},{TEXT("V"),TEXT("Overview")},{TEXT("C"),TEXT("Colour")},{TEXT("L"),TEXT("Lines")},{TEXT("B"),FolkHouseShown?TEXT("Hide house"):TEXT("House")},{TEXT("O"),TEXT("Stories")},{TEXT("G"),TEXT("Circles")},{TEXT("N  K"),TEXT("Stat, soul")},{TEXT("M"),TEXT("Souls")},{TEXT("I"),FolkPanels?TEXT("Fold panels"):TEXT("Panels")},
             {TEXT("-  ="),*Rate},{TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},{TEXT("Esc"),Esc}});
     else // the overview has no folded panels and no discs to pick
         UI.Dock({{TEXT("Up"),TEXT("Next village")},{TEXT("Down"),TEXT("Previous")},{TEXT("Tab"),FolkJournal?TEXT("Next person"):TEXT("Journal")},
