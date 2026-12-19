@@ -490,7 +490,7 @@ bool FFolkHeredityCheck::RunTest(const FString& Params)
         }
         UE_LOG(LogTemp,Display,TEXT("Folk heredity cost best_ms_per_day=%.4f sizeof_folk=%d bytes_per_person=%.1f budget=256"),Best,int(sizeof(FFolk)),double(Bytes)/FMath::Max(1,Living));
         TestTrue(TEXT("The person record stays within 256 bytes"),sizeof(FFolk)<=256);
-        TestTrue(TEXT("A day at 10,000 folk costs under 3 ms (best of three)"),Best<3.);
+        TestTrue(TEXT("A day at 10,000 folk costs under the day budget (best of three)"),Best<FolkLaw.DayBudgetMs);
     }
 
     // The lab section: per salt, tuning 0-2 by default; held-out 3-6 only when named.

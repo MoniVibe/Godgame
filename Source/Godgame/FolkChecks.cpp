@@ -310,7 +310,7 @@ bool FFolkCheck::RunTest(const FString& Params)
             Run.Stats.Decisions/(PersonDays/Year),int(sizeof(FFolk)),double(Footprint(Run))/FMath::Max(1,Run.Living()),Run.Living());
         TestTrue(TEXT("Cost run finishes"),Seconds<Ceiling&&Run.Valid());
         // Guard: one local day at 10,000 stays under twice the 1.5 ms measured before the folk-lives slice.
-        if(Villages==40)TestTrue(TEXT("A day at 10,000 folk costs under 3 ms (best of three)"),Seconds*1000./Year<3.);
+        if(Villages==40)TestTrue(TEXT("A day at 10,000 folk costs under the day budget (best of three)"),Seconds*1000./Year<FolkLaw.DayBudgetMs);
     }
     // Twenty local years at 10,000. The yearly census is logged on the first run; the guard takes the best
     // of three timed runs, which advance without the census.

@@ -1,7 +1,7 @@
 {
   "schemaKind": "GodgameFolkSituationsV1",
   "schemaVersion": 1,
-  "$comment": "Godgame options and situations in the SoulPolicyV1 option/situation shape. Weights and margin come from soul-policy-v1.json only. Extra option fields: act = the mechanic the option runs, need = the need whose urgency scales its worth, days = local days per task, tiredQ = tiredness per local day (0..255 scale, negative rests), work = adults only. need asker is the food need of the person who asks.",
+  "$comment": "Godgame options and situations in the SoulPolicyV1 option/situation shape. Weights and margin come from soul-policy-v1.json only. Extra option fields: act = the mechanic the option runs, need = the need whose urgency scales its worth, days = local days per task, tiredQ = tiredness per local day (0..255 scale, negative rests), work = adults only. need asker is the food need of the person who asks. take-food (act seize) takes from another pantry without asking; whom it takes from is the seize row in folk-ties.json.",
   "options": [
     { "id": "forage", "label": "Forage for food", "obeysOrder": true, "tagsQ": { "law": 800, "might": 900, "bold": 400, "war": -700, "spirit": -500 }, "act": "forage", "need": "food", "days": 2, "tiredQ": 30, "work": true },
     { "id": "gather", "label": "Gather a material", "obeysOrder": true, "tagsQ": { "might": 800, "bold": 500, "law": -500, "war": 300 }, "act": "gather", "need": "craft", "days": 2, "tiredQ": 36, "work": true },
@@ -20,7 +20,8 @@
     { "id": "give-food", "label": "Give food to the one who asks", "obeysOrder": true, "tagsQ": { "good": 900, "law": 300, "xeno": -300, "pure": 200, "veng": -200 }, "act": "give", "need": "asker", "days": 0, "tiredQ": 0, "work": false },
     { "id": "refuse-food", "label": "Refuse the one who asks", "obeysOrder": true, "tagsQ": { "good": -800, "xeno": 300, "veng": 300, "auth": 200 }, "act": "refuse", "need": "none", "days": 0, "tiredQ": 0, "work": false },
     { "id": "take-in", "label": "Take the orphan in", "obeysOrder": true, "tagsQ": { "good": 900, "law": 400, "xeno": -400, "auth": 200 }, "act": "take", "need": "asker", "days": 0, "tiredQ": 0, "work": false },
-    { "id": "leave-be", "label": "Leave the orphan be", "obeysOrder": true, "tagsQ": { "good": -700, "xeno": 400, "war": 200 }, "act": "leave", "need": "none", "days": 0, "tiredQ": 0, "work": false }
+    { "id": "leave-be", "label": "Leave the orphan be", "obeysOrder": true, "tagsQ": { "good": -700, "xeno": 400, "war": 200 }, "act": "leave", "need": "none", "days": 0, "tiredQ": 0, "work": false },
+    { "id": "take-food", "label": "Take food from a pantry", "obeysOrder": true, "tagsQ": { "law": -1000, "good": -900, "pure": -500, "bold": 500 }, "act": "seize", "need": "food", "days": 1, "tiredQ": 6, "work": true }
   ],
   "situations": [
     { "id": "day", "label": "What to do next", "description": "A task ended, a need crossed its threshold, or something happened at home.",
@@ -28,7 +29,8 @@
         { "id": "forage", "worthQ": 620 }, { "id": "gather", "worthQ": 500 }, { "id": "study", "worthQ": 430 },
         { "id": "make", "worthQ": 600 }, { "id": "build-shelter", "worthQ": 640 }, { "id": "teach", "worthQ": 470 },
         { "id": "learn", "worthQ": 480 }, { "id": "rest", "worthQ": 480 }, { "id": "court", "worthQ": 450 },
-        { "id": "raise-child", "worthQ": 440 }, { "id": "explore", "worthQ": 520 }, { "id": "ask-for-food", "worthQ": 660 }
+        { "id": "raise-child", "worthQ": 440 }, { "id": "explore", "worthQ": 520 }, { "id": "ask-for-food", "worthQ": 660 },
+        { "id": "take-food", "worthQ": 600 }
       ] },
     { "id": "surplus", "label": "A full larder", "description": "The pantry holds more than the person needs while neighbours may go hungry.",
       "options": [ { "id": "share-food", "worthQ": 640 }, { "id": "keep-food", "worthQ": 300 } ] },
