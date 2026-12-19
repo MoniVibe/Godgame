@@ -16,7 +16,7 @@ int FRangeLife::Living(bool Pack)const
 int FRangeLife::Index(bool Wolf,int Id)const
 {
     if(Id<=0)return INDEX_NONE;
-    return (Wolf?Wolves:Elk).IndexOfByPredicate([Id](const FResident& A){return A.Id==Id;});
+    return (Wolf?Wolves:Elk).IndexOfByPredicate([Id](const FRangeAnimal& A){return A.Id==Id;});
 }
 // Founder souls and inherited souls draw from their own streams, so adding
 // souls leaves the founding roster and its ids where they were.
@@ -28,13 +28,13 @@ void FRangeLife::Start(int Count,uint32 Key)
     FRandomStream Dice(Key^SoulSalt);
     Founders=Count;Grass=Count*Pasture.StorageSteps;
     for(int I=0;I<Count;I++){
-        FResident A{Next++,0,0,I?-Pasture.AdultSteps:0};
+        FRangeAnimal A{Next++,0,0,I?-Pasture.AdultSteps:0};
         A.Soul=Souls.Founder(EFaunaKind::Elk,Dice);
         Elk.Add(A);
     }
     if(Count>1)Elk[0].Parent=Elk[1].Id;
     for(int I=0;I<RangeRules.PackCount*RangeRules.PackSize;I++){
-        FResident W{Next++,0,0,-Pasture.AdultSteps};
+        FRangeAnimal W{Next++,0,0,-Pasture.AdultSteps};
         W.Soul=Souls.Founder(EFaunaKind::Wolf,Dice);
         Wolves.Add(W);
     }
@@ -66,12 +66,12 @@ void FRangeLife::RemovePack()
     FCrossing None;
     for(int I=0;I<Wolves.Num();I++)if(Wolves[I].Alive())Bury(*this,None,true,I,ELoss::Removed,0,0);
 }
-static double HungerOf(const FResident& W,int Pack,double Food)
+static double HungerOf(const FRangeAnimal& W,int Pack,double Food)
 {
     const double Fed=Pack?FMath::Min(1.,Food/Pack/Pasture.PackRation):0.;
     return FMath::Clamp(1.-Fed+W.Lean*HuntLaw.HungerPerLean,0.,1.);
 }
-static bool Hunts(const FResident& W,double Hunger)
+static bool Hunts(const FRangeAnimal& W,double Hunger)
 {
     const auto& S=FFaunaSouls::Shared();
     const FFaunaOffer Offers[]={
@@ -79,11 +79,11 @@ static bool Hunts(const FResident& W,double Hunger)
         {EFaunaAct::Rest,S.Worth(EFaunaAct::Rest,FMath::RoundToInt(FaunaLaw.HungerQ*(1.-Hunger)))}};
     return S.Choose(W.Soul,Offers)==EFaunaAct::Hunt;
 }
-double FRangeLife::Hunger(const FResident& W)const{return HungerOf(W,Living(true),LocalFood);}
-bool FRangeLife::WillHunt(const FResident& W)const{return W.Alive()&&Hunts(W,Hunger(W));}
+double FRangeLife::Hunger(const FRangeAnimal& W)const{return HungerOf(W,Living(true),LocalFood);}
+bool FRangeLife::WillHunt(const FRangeAnimal& W)const{return W.Alive()&&Hunts(W,Hunger(W));}
 // How easy an elk is to bring down, as its hunters judge it from its body
 // (age, wounds, lameness, hunger) and its soul (the cautious notice sooner).
-static double Exposure(const FCrossing& Route,const FResident& B,int Slot,int Step,double Date,double Year)
+static double Exposure(const FCrossing& Route,const FRangeAnimal& B,int Slot,int Step,double Date,double Year)
 {
     const auto& L=HuntLaw;
     const int Age=Step-B.Born;
@@ -233,7 +233,7 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
         for(auto& K:Route.Kin)if(!K.Lost&&!Elk[K.Slot].Alive())K.Lost=Date;
         if(Step%R.StepsPerYear)continue;
         // Two fed adults make a young; it inherits both parents' souls.
-        auto Breed=[&](TArray<FResident>& Group,EFaunaKind Kind,int& Births,double Chance,int Limit){
+        auto Breed=[&](TArray<FRangeAnimal>& Group,EFaunaKind Kind,int& Births,double Chance,int Limit){
             TArray<int> Parents,Vacant;
             for(int I=0;I<Group.Num();I++){
                 const auto& A=Group[I];
@@ -247,7 +247,7 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
             for(int K=0;K<Parents.Num();K++)if(Dice.FRand()<Chance){
                 if(Vacant.IsEmpty()&&Group.Num()>=Limit)break;
                 const int Sire=Parents[(K+1+Dice.RandRange(0,Parents.Num()-2))%Parents.Num()];
-                FResident Child{Next++,Group[Parents[K]].Id,Group[Sire].Id,Step};
+                FRangeAnimal Child{Next++,Group[Parents[K]].Id,Group[Sire].Id,Step};
                 Child.Soul=Souls.Child(Kind,Group[Parents[K]].Soul,Group[Sire].Soul,Dice);
                 const int Slot=Vacant.IsEmpty()?Group.Add(Child):Vacant.Pop(EAllowShrinking::No);
                 Group[Slot]=Child;

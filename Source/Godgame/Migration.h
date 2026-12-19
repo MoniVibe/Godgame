@@ -92,17 +92,28 @@ struct FPastureLaw
     int MaxSlots=8192;
 };
 inline constexpr FPastureLaw Pasture{};
-// One elk or wolf of a range: id, parents (Parent is the mother, Sire the
-// father; 0 for founders), birth step, unfed steps, wound fraction and its
-// stored soul, founded from its kind row and inherited from both parents.
+// The far-level individual: id, mother, birth step, unfed steps and wound
+// fraction. Folk keep this record as their life (Folk.h); keep its fields.
 struct FResident
 {
-    int Id=0,Parent=0,Sire=0,Born=0,Lean=0;
+    int Id=0,Parent=0,Born=0,Lean=0;
     float Damage=0;
-    FSoul Soul;
     bool Alive()const{return Id>0;}
     friend FArchive& operator<<(FArchive& Ar,FResident& A){
-        return Ar<<A.Id<<A.Parent<<A.Sire<<A.Born<<A.Lean<<A.Damage<<A.Soul;
+        return Ar<<A.Id<<A.Parent<<A.Born<<A.Lean<<A.Damage;
+    }
+};
+// One elk or wolf of a range: the resident record plus its father (Sire, 0
+// for founders) and its stored soul, founded from its kind row and inherited
+// from both parents.
+struct FRangeAnimal:FResident
+{
+    int Sire=0;
+    FSoul Soul;
+    FRangeAnimal()=default;
+    FRangeAnimal(int InId,int InParent,int InSire,int InBorn){Id=InId;Parent=InParent;Sire=InSire;Born=InBorn;}
+    friend FArchive& operator<<(FArchive& Ar,FRangeAnimal& A){
+        return Ar<<static_cast<FResident&>(A)<<A.Sire<<A.Soul;
     }
 };
 // Far-away hunts: a hungry wolf that chooses to hunt meets a few elk, goes for
@@ -153,7 +164,7 @@ struct FHuntNote
 };
 struct FRangeLife
 {
-    TArray<FResident> Elk,Wolves;
+    TArray<FRangeAnimal> Elk,Wolves;
     int Founders=0,Step=0,Next=1,Calves=0,Pups=0,Hunted=0,Starved=0,Lost=0,PackLost=0,Taken=0,PackTaken=0;
     double Grass=0,Rations=0,LocalFood=0;
     TArray<FRangeDeath> Dead; // the latest HuntLaw.LedgerSize deaths
@@ -168,9 +179,9 @@ struct FRangeLife
     bool Valid()const;
     // How hungry a wolf is, 0..1: the share of its ration the pack's food
     // cannot cover this step, plus its unfed steps.
-    double Hunger(const FResident& Wolf)const;
+    double Hunger(const FRangeAnimal& Wolf)const;
     // A wolf's choice to hunt, through the same soul rows near and far.
-    bool WillHunt(const FResident& Wolf)const;
+    bool WillHunt(const FRangeAnimal& Wolf)const;
     int Index(bool Wolf,int Id)const;
     friend FArchive& operator<<(FArchive& Ar,FRangeLife& L);
 };

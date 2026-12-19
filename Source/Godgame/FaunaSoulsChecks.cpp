@@ -333,7 +333,7 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
         Village.File.Reset();
         const int T=P.Follow;
         const auto& Route=Village.Tracks[T];
-        const int Slot=Route.Life.Elk.IndexOfByPredicate([](const FResident& A){return A.Alive();});
+        const int Slot=Route.Life.Elk.IndexOfByPredicate([](const FRangeAnimal& A){return A.Alive();});
         if(!TestTrue(TEXT("A living elk to stand beside"),Slot>=0))return false;
         const FVector Place=Route.Member(P,Village.Locate(P,T),Slot).Position;
         constexpr double ReachM=150,DangerM=3000;
