@@ -128,6 +128,7 @@ bool FFolkHeredity::Parse(const FString& GenesText,const FString& KindsText,FStr
         if(!Row->TryGetNumberField(TEXT("kinBar"),Bar)||Bar!=FMath::FloorToDouble(Bar)||Bar<0||Bar>FFolkCaps::KinBar)
             return Fail(KF,K.Id,TEXT("kinBar"),FString::Printf(TEXT("needs a whole number 0..%d"),FFolkCaps::KinBar));
         K.KinBar=int(Bar);
+        if(!Row->TryGetStringField(TEXT("plan"),K.Plan)||K.Plan.IsEmpty())return Fail(KF,K.Id,TEXT("plan"),TEXT("missing: a body plan from folk-bodies.json"));
         if(!Row->TryGetNumberField(TEXT("founders"),K.Founders)||!FMath::IsFinite(K.Founders)||K.Founders<0)return Fail(KF,K.Id,TEXT("founders"),TEXT("needs a share >= 0"));
         Shares+=K.Founders;
         bool Has=false;
@@ -153,7 +154,7 @@ bool FFolkHeredity::Parse(const FString& GenesText,const FString& KindsText,FStr
             if(!HM&&!HS)return Fail(KF,K.Id,TEXT("genes.")+Key,TEXT("needs mean or spread"));
             K.Mean[G]=uint8(M);K.Spread[G]=uint8(S);
         }
-        Ids+=FString::Printf(TEXT("k:%s|"),*K.Id);
+        Ids+=FString::Printf(TEXT("k:%s:%s|"),*K.Id,*K.Plan);
         Kinds.Add(MoveTemp(K));
     }
     if(Shares<=0)return Fail(KF,TEXT("file"),TEXT("founders"),TEXT("no kind has a founders share"));
