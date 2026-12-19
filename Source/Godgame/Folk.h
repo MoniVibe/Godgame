@@ -179,11 +179,15 @@ struct FFolkMap
     // A god's act on a village, recorded in the log and applied now. Changes a stock only.
     bool Give(int Village,int Act);
     void Land(); // applies logged acts whose day has come
-    // Test hook, not saved: sees every decision after its receipt is stored, with the choices it weighed.
-    TFunction<void(const FFolk&,TConstArrayView<FSoulChoice>,int Standing)> Audit;
-    // Founds Count villages of Members on habitable sites of the active world.
+    // Test hooks, not saved. Audit sees every decision after its receipt is stored, with the choices it
+    // weighed and its situation (FFolkRules situation index, -1 for a reply to someone's offer).
+    // Dying sees a death before it is applied.
+    TFunction<void(const FSettlement&,const FFolk&,TConstArrayView<FSoulChoice>,int Standing,int Situation)> Audit;
+    TFunction<void(const FSettlement&,int Slot,EDeath Cause)> Dying;
+    // Founds Count villages of Members on habitable sites of the active world. Salt picks another
+    // founding draw on the same planet; 0 is the canonical one.
     // Returns how many distinct sites were found; the rest reuse them with new keys.
-    int Found(const AGenesis& P,int Count,int Members);
+    int Found(const AGenesis& P,int Count,int Members,int Salt=0);
     void Advance(int Goal);
     bool Valid() const;
     int Living() const;
@@ -194,6 +198,12 @@ struct FFolkMap
     bool Save();
     bool Restore();
     friend FArchive& operator<<(FArchive& Ar,FFolkMap& M);
+    int Age(const FFolk& F) const{return Day-F.Life.Born;}
+    bool Adult(const FFolk& F) const{return Age(F)>=Years(FolkLaw.AdultYears);}
+    int Years(double Y) const{return FMath::RoundToInt(Y*DaysPerYear);}
+    static bool Linked(const FSettlement& V,int16 Other,int Id){
+        return Other>=0&&Other<V.Folk.Num()&&V.Folk[Other].Alive()&&V.Folk[Other].Life.Id==Id;
+    }
 private:
     void Live(FSettlement& V,FRandomStream& Dice);
     void Decide(FSettlement& V,int Slot,FRandomStream& Dice);
@@ -210,15 +220,9 @@ private:
     int ChooseStudy(const FSettlement& V,const FFolk& F) const;
     int ChooseMake(const FSettlement& V,const FFolk& F,int& Urge) const;
     void Reveal(FSettlement& V,FFolk& F,int Substance);
-    void Decided(FFolk& F,const FSoulVerdict& Verdict,TConstArrayView<FSoulChoice> Choices,int Standing) const;
+    void Decided(const FSettlement& V,FFolk& F,const FSoulVerdict& Verdict,TConstArrayView<FSoulChoice> Choices,int Standing,int Situation) const;
     double Output(const FFolk& F,int Trade) const;
     void Practice(FFolk& F,int Trade) const;
-    int Age(const FFolk& F) const{return Day-F.Life.Born;}
-    bool Adult(const FFolk& F) const{return Age(F)>=Years(FolkLaw.AdultYears);}
-    int Years(double Y) const{return FMath::RoundToInt(Y*DaysPerYear);}
-    static bool Linked(const FSettlement& V,int16 Other,int Id){
-        return Other>=0&&Other<V.Folk.Num()&&V.Folk[Other].Alive()&&V.Folk[Other].Life.Id==Id;
-    }
     bool Busy(const FFolk& F) const;
     double AgeRiskAt(int Lived) const;
     TArray<double> AgeRisk; // derived from the law, not saved

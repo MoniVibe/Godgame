@@ -181,7 +181,7 @@ FArchive& operator<<(FArchive& Ar,FFolkMap& M)
     for(auto& V:M.Villages){Ar<<V;if(Ar.IsError())break;}
     return Ar;
 }
-int FFolkMap::Found(const AGenesis& P,int Count,int Members)
+int FFolkMap::Found(const AGenesis& P,int Count,int Members,int Salt)
 {
     const auto& L=FolkLaw;
     Rules=&FFolkRules::Shared();
@@ -198,7 +198,7 @@ int FFolkMap::Found(const AGenesis& P,int Count,int Members)
     for(int K=0;K<FFolkLaw::ClimateSamples;K++)
         Season[K]=Aurum::Evaluate(Planet,P.StarMassSolar,Epoch+(K+.5)*Year/FFolkLaw::ClimateSamples,P.Tilts[World]).Season;
     const double Now=P.Poses[World].Season;
-    FRandomStream Look(int32(uint32(P.Seed)^0x464f4c4bu));
+    FRandomStream Look(int32(uint32(P.Seed)^0x464f4c4bu^uint32(Salt)*0x9e3779b9u));
     TArray<FSettlement> Sites;
     const double MinDot=FMath::Cos(L.SpacingKm*1000./Radius);
     auto Richness=[](float Vein){return FMath::Clamp(.35+double(Vein),.35,1.5);};
@@ -242,7 +242,7 @@ int FFolkMap::Found(const AGenesis& P,int Count,int Members)
     const int AdultDays=Years(L.AdultYears);
     for(int Index=0;Index<Count;Index++){
         auto& V=Villages.Add_GetRef(Sites[Index%Distinct]);
-        V.Key=uint32(Seed)*0x9e3779b9u^uint32(Index+1)*0x85ebca6bu;
+        V.Key=uint32(Seed)*0x9e3779b9u^uint32(Index+1)*0x85ebca6bu^uint32(Salt)*0xc2b2ae35u;
         FRandomStream R(int32(V.Key));
         FSoul Culture;
         for(auto& Q:Culture.Q)Q=int16(R.RandRange(-L.VillageSoulSpread,L.VillageSoulSpread));
@@ -324,6 +324,7 @@ void FFolkMap::Remove(FSettlement& V,int Slot,EDeath Cause)
 {
     auto& F=V.Folk[Slot];
     if(!F.Alive())return;
+    if(Dying)Dying(V,Slot,Cause);
     auto Notify=[&](int16 Other){if(V.Folk.IsValidIndex(Other)&&V.Folk[Other].Alive())V.Folk[Other].Flags|=EventFlag;};
     if(V.Folk.IsValidIndex(F.Partner)&&V.Folk[F.Partner].Partner==Slot){V.Folk[F.Partner].Partner=-1;Notify(F.Partner);}
     if(V.Folk.IsValidIndex(F.Target)&&V.Folk[F.Target].Target==Slot&&V.Folk[F.Target].Alive()){
@@ -355,13 +356,13 @@ void FFolkMap::Reveal(FSettlement& V,FFolk& F,int Substance)
         V.Note(Day,EFolkEvent::Discovery,F.Life.Id,StudyOf(Substance,Stage));
     }
 }
-void FFolkMap::Decided(FFolk& F,const FSoulVerdict& Verdict,TConstArrayView<FSoulChoice> Choices,int Standing) const
+void FFolkMap::Decided(const FSettlement& V,FFolk& F,const FSoulVerdict& Verdict,TConstArrayView<FSoulChoice> Choices,int Standing,int Situation) const
 {
     F.Pick=Verdict.HasPick?uint8(Verdict.Pick.Option):NoOption;
     F.Runner=Verdict.HasRunnerUp?uint8(Verdict.RunnerUp.Option):NoOption;
     F.Margin=int16(FMath::Clamp(Verdict.Margin,-MAX_int16,int(MAX_int16)));
     F.Reason=uint8(Verdict.Reason);
-    if(Audit)Audit(F,Choices,Standing);
+    if(Audit)Audit(V,F,Choices,Standing,Situation);
 }
 int FFolkMap::EffectNeed(const FSettlement& V,const FFolk& F,EFolkEffect Effect) const
 {
@@ -492,7 +493,7 @@ bool FFolkMap::Offer(FSettlement& V,int Slot,int Option)
     }
     const int Standing=F.Option==NoOption?INDEX_NONE:F.Option;
     const auto Verdict=Rules->Policy.Evaluate(F.Soul,TConstArrayView<FSoulChoice>(Choices,Count),Standing);
-    Decided(F,Verdict,TConstArrayView<FSoulChoice>(Choices,Count),Standing);
+    Decided(V,F,Verdict,TConstArrayView<FSoulChoice>(Choices,Count),Standing,INDEX_NONE);
     Stats.Offers++;Stats.Decisions++;
     return Verdict.HasPick&&Verdict.Pick.Option==Option;
 }
@@ -587,7 +588,7 @@ void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
     const int Standing=F.Option==NoOption?INDEX_NONE:F.Option;
     for(int Try=0;Try<3&&!Choices.IsEmpty();Try++){
         const auto Verdict=Rules->Policy.Evaluate(F.Soul,Choices,Standing);
-        Decided(F,Verdict,Choices,Standing);
+        Decided(V,F,Verdict,Choices,Standing,Rules->Day);
         Stats.Decisions++;
         if(!Verdict.HasPick)return;
         const int Pick=Verdict.Pick.Option;
@@ -610,7 +611,7 @@ void FFolkMap::Surplus(FSettlement& V,int Slot)
         if(Urge>=0&&Count<2)Choices[Count++]={C.Option,Scaled(C.Worth,Urge)};
     }
     const auto Verdict=Rules->Policy.Evaluate(F.Soul,TConstArrayView<FSoulChoice>(Choices,Count));
-    Decided(F,Verdict,TConstArrayView<FSoulChoice>(Choices,Count),INDEX_NONE);
+    Decided(V,F,Verdict,TConstArrayView<FSoulChoice>(Choices,Count),INDEX_NONE,Rules->Surplus);
     Stats.Decisions++;
     if(!Verdict.HasPick)return;
     const int Pick=Verdict.Pick.Option;
