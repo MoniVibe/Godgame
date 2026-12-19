@@ -16,7 +16,9 @@
 #include "Genesis.generated.h"
 
 namespace Nursery {struct FSession;}
-namespace Biosphere {struct FPackHistory;struct FFolkMap;}
+namespace Biosphere {struct FPackHistory;struct FFolkMap;struct FFolkNear;}
+class UInstancedStaticMeshComponent;
+class UDirectionalLightComponent;
 namespace Coast {struct FPatch;}
 class ACameraActor;
 class UAudioComponent;
@@ -355,6 +357,19 @@ public:
     void NextPerson(int Step);
     const FFolkPanel& BuildVillagePanel();
     void DrawVillage(AHearthHUD& Hud,int W,int H);
+    // Folk up close (FolkNear.cpp): one circle per living person of the visited village.
+    TSharedPtr<Biosphere::FFolkNear> FolkNear;
+    UPROPERTY(Transient) TArray<TObjectPtr<UInstancedStaticMeshComponent>> FolkMarks; // one per colour group
+    UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> FolkPins;            // pole and head over the selected person
+    UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> FolkInks;
+    UPROPERTY(Transient) TObjectPtr<UDirectionalLightComponent> FolkLamp;
+    bool FolkClose=true,FolkCirclesOff=false; // close height or overview; circles hidden (frame-cost comparison)
+    uint8 FolkTint=0;                         // Biosphere::EFolkTint
+    int FolkInkMode=-1;
+    double FolkNearMs=0;                      // CPU time of the last close-view step
+    void TickFolkNear(float Dt);
+    void RenderFolkNear();
+    void DrawFolkNear(Illumination::FSheet& UI);
     bool WatchMigration(bool Next=false);
     void LeaveMigration();
     void TrackMigration(double Fraction);

@@ -1,5 +1,6 @@
 #include "FolkView.h"
 #include "Folk.h"
+#include "FolkNear.h"
 #include "Genesis.h"
 #include "Hearth.h"
 #include "Illumination.h"
@@ -101,9 +102,10 @@ bool AGenesis::VisitVillage(int Index)
     const bool First=FolkVisit<0;
     LeaveMigration();
     FolkVisit=Index;FolkPerson=-1;
+    if(FolkNear)FolkNear->Reset(); // a visit starts with everyone already at their spots
     if(First)FolkJournal=false;
     NextPerson(1);
-    if(First)Requested=Biosphere::FolkView.ViewHeightM;
+    if(First)Requested=FolkClose?Biosphere::FolkNearLaw.CloseHeightM:Biosphere::FolkView.ViewHeightM;
     Flying=Ascending=false;FilmTime=0;Summit=FVector::ZeroVector;
     UE_LOG(LogTemp,Display,TEXT("Folk visit village=%d living=%d habitat=%s"),Index,All[Index].Living,Biosphere::Rule(All[Index].Zone).Name);
     return true;
@@ -158,10 +160,14 @@ void AGenesis::TickVillage(float Dt)
     const FKey Digits[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine};
     const int Acts=FMath::Min<int>(UE_ARRAY_COUNT(Digits),Biosphere::FFolkRules::Shared().Acts.Num());
     for(int K=0;K<Acts;K++)if(Key(Digits[K]))GiveVillage(K);
+    // Close view and overview; what the circles' colour shows.
+    if(Key(EKeys::V)){FolkClose=!FolkClose;Requested=FolkClose?Biosphere::FolkNearLaw.CloseHeightM:Biosphere::FolkView.ViewHeightM;}
+    if(Key(EKeys::C))FolkTint=uint8((FolkTint+1)%int(Biosphere::EFolkTint::Count));
     ClockControls();
     TickDay(Dt);
+    TickFolkNear(Dt);
     const double Steps=int(Key(EKeys::MouseScrollDown))-int(Key(EKeys::MouseScrollUp))+(int(Down(EKeys::E))-int(Down(EKeys::R)))*Dt*5.2;
-    if(Steps)Requested=FMath::Clamp(Requested*FMath::Pow(double(WheelFactor),Steps),Biosphere::FolkView.MinHeightM,OrbitHeight());
+    if(Steps)Requested=FMath::Clamp(Requested*FMath::Pow(double(WheelFactor),Steps),FMath::Min(Biosphere::FolkView.MinHeightM,Biosphere::FolkNearLaw.MinHeightM),OrbitHeight());
     PlaceVillageCamera(1.-FMath::Exp(-FMath::Min(Dt,.1f)*Biosphere::FolkView.FlightRate));
     Refresh();
 }
@@ -315,7 +321,7 @@ void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
         const auto Cam=Camera->GetActorQuat();
         const double F=.5*W/FMath::Tan(FMath::DegreesToRadians(Camera->GetCameraComponent()->FieldOfView*.5));
         const auto P=Cam.UnrotateVector(V.Direction*(Radius()+FMath::Max(0.f,V.HeightM))-EyeMetres);
-        if(P.X>0){
+        if(P.X>0&&Altitude>FolkNearLaw.LabelAboveM){ // close up, the circles show the village
             const float X=float(.5*W+F*P.Y/P.X)/UI.U,Y=float(.5*H-F*P.Z/P.X)/UI.U;
             UI.Arc(X,Y,13,0,360,Ink,5);UI.Arc(X,Y,13,0,360,Rose,2.2f);
             UI.Rect(X+20,Y-15,132,30,Ink);
@@ -390,6 +396,8 @@ void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
     }
     if(FolkJournal&&!Panel.Name.IsEmpty())
         Card(UI.W-Theme.Margin-460,Top,460,Panel.Name,Panel.Who,TEXT("Tab next person    /    Shift Tab previous"),Panel.Journal,nullptr,Aqua,Dock-8);
+    DrawFolkNear(UI);
     UI.Dock({{TEXT("Up"),TEXT("Next village")},{TEXT("Down"),TEXT("Previous")},{TEXT("Tab"),FolkJournal?TEXT("Next person"):TEXT("Journal")},
-        {TEXT("Left"),TEXT("Person")},{TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},{TEXT("Esc"),FolkJournal?TEXT("Close journal"):TEXT("Leave")}});
+        {TEXT("Left"),TEXT("Person")},{TEXT("V"),FolkClose?TEXT("Overview"):TEXT("Close up")},{TEXT("C"),TEXT("Colour")},
+        {TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},{TEXT("Esc"),FolkJournal?TEXT("Close journal"):TEXT("Leave")}});
 }
