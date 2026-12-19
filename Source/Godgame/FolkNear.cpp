@@ -1207,10 +1207,11 @@ int PaintFolkNear(Illumination::FBrush& Brush,float U,FVector2D Size,const FFolk
             if(X>=Near.CloseAt){Brush.Fill(C,FVector2D(R),Rim,10);++Count.Extremes;}
             else if(X<=Near.ResentAt){Brush.Stroke(C-FVector2D(R*2.2f,0),C+FVector2D(R*2.2f,0),Rim,R*1.4f);++Count.Extremes;}
         }
-        if(Moody&&Near.Band(Near.Value[D.Slot])==0){ // the very low: a dark bar, so the end does not rest on hue alone
+        if(Moody&&Near.Band(Near.Value[D.Slot])==0){ // the very low: a light bar in a dark rim across the dark disc, so the end does not rest on hue alone
             const FVector2D C=D.C/U;
             const float R=FMath::Max(1.6f,float(D.WidthPx()/U)*.16f);
-            Brush.Stroke(C-FVector2D(R*2.2f,0),C+FVector2D(R*2.2f,0),Rim,R*1.4f);++Count.Extremes;
+            Brush.Stroke(C-FVector2D(R*2.4f,0),C+FVector2D(R*2.4f,0),Rim,R*1.4f+2.f);
+            Brush.Stroke(C-FVector2D(R*2.2f,0),C+FVector2D(R*2.2f,0),Illumination::Ivory,R*1.4f);++Count.Extremes;
         }
     }
     const int Selected=Family?Family->Slot:Regards?Regards->Slot:Tree?Tree->Slot:INDEX_NONE;
@@ -1549,7 +1550,7 @@ Biosphere::FFolkNearFit AGenesis::FitFolkNear() const
     const double DesignH=Illumination::Theme.DesignHeight,DesignW=DesignH*Aspect;
     const double X0=Illumination::Theme.Margin/DesignW,X1=FolkCardLeftU>0?(FolkCardLeftU-FolkNearLaw.FitGapU)/DesignW:1.-X0; // left of the person's card while it shows
     const double Y0=FolkOpenTop()/DesignH,Y1=FolkOpenBottom()/DesignH;
-    const double AimE=.5*(Lo.X+Hi.X);
+    double AimE=.5*(Lo.X+Hi.X); // east of the centre: moved so the picture centres in the open area (which the card narrows)
     auto Frame=[&](double H,double AimN,FVector2D& Min,FVector2D& Max){
         const auto E=FolkEye(H,FVector2D(AimE,AimN));
         Min=FVector2D(1e9);Max=FVector2D(-1e9);
@@ -1572,16 +1573,28 @@ Biosphere::FFolkNearFit AGenesis::FitFolkNear() const
         const double Aim=.5*(A+B);
         return Frame(H,Aim,Min,Max)?Aim:TNumericLimits<double>::Max();
     };
+    // Centred both ways: north by bisection, east by a few secant steps (the picture moves left as the aim moves east).
+    auto Place=[&](double H,FVector2D& Min,FVector2D& Max){
+        AimE=.5*(Lo.X+Hi.X);
+        double Aim=Centre(H,Min,Max);
+        for(int K=0;K<3&&Aim!=TNumericLimits<double>::Max();K++){
+            const double Span=Max.X-Min.X;
+            if(Span<=1e-6)break;
+            AimE+=(.5*(Min.X+Max.X)-.5*(X0+X1))*(Hi.X-Lo.X)/Span;
+            Aim=Centre(H,Min,Max);
+        }
+        return Aim;
+    };
     double A=FMath::Loge(L.NearMinHeightM),B=FMath::Loge(20000.);
     for(int I=0;I<30;I++){
         const double Mid=.5*(A+B);
         FVector2D Min,Max;
-        const double Aim=Centre(FMath::Exp(Mid),Min,Max);
+        const double Aim=Place(FMath::Exp(Mid),Min,Max);
         const bool Fits=Aim!=TNumericLimits<double>::Max()&&Max.X-Min.X<=X1-X0&&Max.Y-Min.Y<=Y1-Y0;
         if(Fits)B=Mid;else A=Mid;
     }
     FVector2D Min,Max;
-    Fit.HeightM=FMath::Exp(B);Fit.NorthM=Centre(Fit.HeightM,Min,Max);Fit.EastM=AimE;
+    Fit.HeightM=FMath::Exp(B);Fit.NorthM=Place(Fit.HeightM,Min,Max);Fit.EastM=AimE;
     if(Fit.NorthM==TNumericLimits<double>::Max())Fit.NorthM=0;
     // The near view, at the same aim: the narrowest adult disc on the ground seen along the open area's top edge (its
     // farthest ground) is NearAdultPx wide.
@@ -1711,7 +1724,9 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
             const auto& It=Recall.Felt[I];
             const auto* D=DiscOf(It.Slot);
             if(!D)continue;
-            const FString Far=FolkRemembers(R,V,It.Memory,TEXT("")).TrimEnd();
+            // With the name left out, a count reads "was given food by , 2 times": shown as "was given food by (2 times)".
+            FString Far=FolkRemembers(R,V,It.Memory,TEXT("")).TrimEnd();
+            {FString Head,Tail;if(Far.Split(TEXT(" , "),&Head,&Tail))Far=Head+TEXT(" (")+Tail+TEXT(")");}
             const FVector2D C=D->C/UI.U;
             const float Wd=UI.Measure(Far,L.RecallWordsU)+12,Hd=18,Below=float(FMath::Abs(D->A.Y)+FMath::Abs(D->B.Y))/UI.U+4;
             const FBox2D Box=FFolkNear::Clear(Placed,FBox2D(FVector2D(C.X-Wd*.5f,C.Y+Below),FVector2D(C.X+Wd*.5f,C.Y+Below+Hd)),Hd+2);

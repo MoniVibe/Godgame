@@ -1421,14 +1421,16 @@ public:
                         Tr.Standing,Tr.Rank,Tr.Houses,Tr.Warm,Tr.Cold,Tr.Resents.Num(),Tr.ResentedBy.Num(),Tr.Heirs.Num(),Tr.Ms,World->FolkDrawMs,Near->DrawParts[0],Near->DrawParts[1],Near->DrawParts[2],Near->DrawParts[3],Near->DrawParts[4],OnScreen,Under);
                 }
             }else if(Watch==TEXT("folkmind")){
-                // The mind on the circles: the first village after MindYears local years (the live clock path), in daylight.
-                // The adult whose still-felt memories sum lowest (with at least one memory line) is selected at the start:
+                // The mind on the circles: after MindYears local years (the live clock path), the village of the adult who still
+                // feels memories about the most living people (then whose felt memories sum lowest), in daylight; they are selected:
                 // the card shows mood, needs and what they remember. The lines cycle family, regard, both, memories (3, 5,
-                // 7 s); at 12 s the circles show mood; at 15 s the house opens and the wheel zooms the tree about the selected
-                // person (names under the nodes); at 21 s it closes and a whole local day passes (daylight to daylight), and
+                // 7 s); at 12 s the circles show mood; at 15 s the person in the village's deepest house is selected, the house
+                // opens and the wheel zooms the tree about them (names under the nodes); at 21 s the house closes, the first
+                // person is selected again and a whole local day passes (daylight to daylight), and
                 // again at 25 s, so the day turns' events come through the queue as named marks.
                 using namespace Biosphere;
                 constexpr int MindYears=20; // local years the village has lived before the take
+                static int MindVillage=0,MindPerson=-1;
                 const int Regard=Frames*3/30,Both=Frames*5/30,Memory=Frames*7/30,Mood=Frames*12/30,House=Frames*15/30,Zoom=Frames*16/30,Close=Frames*21/30,Day2=Frames*25/30;
                 if(Frame==-WarmupFrames){
                     World->LiveRanges=true;World->Refresh();
@@ -1444,7 +1446,17 @@ public:
                         UE_LOG(LogTemp,Display,TEXT("Folk mind aged years=%d day=%d living=%d seconds=%.1f"),MindYears,Map.Day,Map.Living(),FPlatformTime::Seconds()-T0);
                     }
                     const auto& Map=*World->Folk;
-                    const FVector Village=Map.Villages[0].Direction;
+                    {
+                        int Lined=-1,Lowest=MAX_int32;
+                        for(int Vi=0;Vi<Map.Villages.Num();Vi++)for(int I=0;I<Map.Villages[Vi].Folk.Num();I++){
+                            const auto& F=Map.Villages[Vi].Folk[I];
+                            if(!F.Alive()||!Map.Adult(F))continue;
+                            FFolkRecall R;FFolkNear::Recalls(Map,Vi,I,R);
+                            int Sum=0;for(const auto& It:R.Felt)Sum+=It.Felt;
+                            if(R.Lines.Num()>Lined||(R.Lines.Num()==Lined&&Sum<Lowest)){Lined=R.Lines.Num();Lowest=Sum;MindVillage=Vi;}
+                        }
+                    }
+                    const FVector Village=Map.Villages[MindVillage].Direction;
                     const double Rate=FMath::Abs(World->SolarWorlds[World->ActiveWorld].SpinHours)/(24.*World->RotationSeconds);
                     const double Ahead=31.*Rate; // no day turn of its own during the take; the two are jumps of a whole local day
                     int Best=1;double Miss=1e9;
@@ -1455,34 +1467,50 @@ public:
                     }
                     World->SetDay(Map.Epoch+(Map.Day+Best)*Map.LocalDay-Ahead);
                     World->AdvanceFolk(World->SystemDays);
-                    World->VisitVillage(0);
-                    UE_LOG(LogTemp,Display,TEXT("Folk mind start day=%d sun_height_sin=%.2f"),Map.Day,World->Poses[World->ActiveWorld].LocalSun|Village);
+                    World->VisitVillage(MindVillage);
+                    UE_LOG(LogTemp,Display,TEXT("Folk mind start day=%d village=%d sun_height_sin=%.2f"),Map.Day,MindVillage,World->Poses[World->ActiveWorld].LocalSun|Village);
                 }
                 if(Frame>0)World->TickVillageDay(1.f/FramesPerSecond);
-                if(Frame==Close||Frame==Day2){World->SetDay(World->SystemDays+World->Folk->LocalDay);if(Frame==Close)World->FolkHouseShown=false,World->EnterFolkClose(false);}
+                if(Frame==Close||Frame==Day2){
+                    World->SetDay(World->SystemDays+World->Folk->LocalDay);
+                    if(Frame==Close){World->FolkHouseShown=false;World->FolkPerson=MindPerson;World->EnterFolkClose(false);}
+                }
                 World->AdvanceFolk(World->SystemDays);
                 auto& Near=World->FolkNear;
                 if(Frame==-2){
                     const auto& Map=*World->Folk;
                     const auto& V=Map.Villages[World->FolkVisit];
-                    int Pick=INDEX_NONE,Lowest=MAX_int32,Most=0;
+                    int Pick=INDEX_NONE,Lowest=MAX_int32,Most=0,Lined=0;
                     for(int I=0;I<V.Folk.Num();I++){
                         const auto& F=V.Folk[I];
                         if(!F.Alive()||!Map.Adult(F))continue;
                         FFolkRecall R;FFolkNear::Recalls(Map,World->FolkVisit,I,R);
                         if(R.Lines.IsEmpty())continue;
                         int Sum=0;for(const auto& It:R.Felt)Sum+=It.Felt;
-                        if(Sum<Lowest||(Sum==Lowest&&R.Felt.Num()>Most)){Lowest=Sum;Most=R.Felt.Num();Pick=I;}
+                        if(R.Lines.Num()>Lined||(R.Lines.Num()==Lined&&Sum<Lowest)){Lined=R.Lines.Num();Lowest=Sum;Most=R.Felt.Num();Pick=I;}
                     }
                     if(Pick<0){Test->AddError(TEXT("No adult with a memory about someone living"));return true;}
-                    World->FolkPerson=Pick;World->FolkJournal=true;
-                    UE_LOG(LogTemp,Display,TEXT("Folk mind picks slot=%d %s felt_sum=%d remembered=%d"),Pick,*FolkLabel(Map,V,V.Folk[Pick].Life.Id),Lowest,Most);
+                    World->FolkPerson=Pick;World->FolkJournal=true;MindPerson=Pick;
+                    UE_LOG(LogTemp,Display,TEXT("Folk mind picks slot=%d %s memory_lines=%d felt_sum=%d remembered=%d"),Pick,*FolkLabel(Map,V,V.Folk[Pick].Life.Id),Lined,Lowest,Most);
                 }
                 if(Frame==Regard)World->FolkLines=uint8(EFolkLines::Regard);
                 if(Frame==Both)World->FolkLines=uint8(EFolkLines::Both);
                 if(Frame==Memory)World->FolkLines=uint8(EFolkLines::Memory);
                 if(Frame==Mood)World->FolkTint=uint8(EFolkTint::Mood);
-                if(Frame==House){World->FolkHouseShown=true;World->EnterFolkClose(false);}
+                if(Frame==House){
+                    // The adult in the village whose house is deepest, then largest.
+                    const auto& Map=*World->Folk;
+                    const auto& V=Map.Villages[World->FolkVisit];
+                    int Deep=INDEX_NONE,Gens=-1,Members=-1;
+                    for(int I=0;I<V.Folk.Num();I++){
+                        if(!V.Folk[I].Alive()||!Map.Adult(V.Folk[I]))continue;
+                        FFolkTree Tr;FFolkNear::Trees(Map,World->FolkVisit,I,Tr);
+                        if(Tr.Generations>Gens||(Tr.Generations==Gens&&Tr.Members>Members)){Gens=Tr.Generations;Members=Tr.Members;Deep=I;}
+                    }
+                    if(Deep>=0)World->FolkPerson=Deep;
+                    World->FolkHouseShown=true;World->EnterFolkClose(false);
+                    UE_LOG(LogTemp,Display,TEXT("Folk mind opens house of slot=%d generations=%d members=%d"),Deep,Gens,Members);
+                }
                 // The wheel over the tree panel, about the selected person's node, a notch every few frames.
                 if(Frame>=Zoom&&Frame<Zoom+40&&(Frame-Zoom)%4==0&&Near&&Near->TreeAt.Num()==Near->Tree.Nodes.Num()){
                     const int Me=Near->Tree.Find(Near->Tree.Id);
