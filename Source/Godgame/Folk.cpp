@@ -225,6 +225,8 @@ void FSettlement::Note(int Day,EFolkEvent Kind,int Who,int Detail,int Whom,float
     Events[EventNext]={Day,Who,Whom,Kind,uint8(Detail),Amount};
     EventNext=uint8((EventNext+1)%FFolkLaw::Events);
     EventCount=uint8(FMath::Min<int>(EventCount+1,FFolkLaw::Events));
+    if(Day!=DayEventsDay){DayEvents.Reset();DayEventsDay=Day;}
+    DayEvents.Add({Day,Who,Whom,Kind,uint8(Detail),Amount});
 }
 FArchive& operator<<(FArchive& Ar,FSettlement& S)
 {

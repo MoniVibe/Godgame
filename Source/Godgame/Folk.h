@@ -227,6 +227,11 @@ struct FSettlement
     int32 Made[FFolkLaw::MaxProducts]{}; // products finished here, by product row
     FFolkEvent Events[FFolkLaw::Events];
     uint8 EventNext=0,EventCount=0;
+    // Every event of the latest day that noted any (the saved ring above keeps only the last few). Not saved, read by
+    // nothing that decides; cleared when the next day's first event lands. For the view.
+    TArray<FFolkEvent> DayEvents;
+    int DayEventsDay=-1;
+    TConstArrayView<FFolkEvent> LatestDayEvents() const{return DayEvents;}
     void Note(int Day,EFolkEvent Kind,int Who,int Detail,int Whom=0,float Amount=0);
     bool Has(int Substance) const;
     double Supply(int Substance) const; // samples available at the site

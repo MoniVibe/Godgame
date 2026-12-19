@@ -1048,22 +1048,26 @@ bool FFolkMindCheck::RunTest(const FString& Params)
         FFolkMap A=Fresh,B=Fresh;
         A.Advance(Year);B.Advance(Year);
         TestTrue(TEXT("Same seed gives identical bytes"),MindBytes(A)==MindBytes(B)&&A.Valid());
-        // Diagnostic: which data folders continue identically after a save and restore, day by day (first diverging day, -1 none).
-        for(const TCHAR* Folder:{TEXT("SoulsLab/NoMind"),TEXT("SoulsLab/MindNoMemory"),TEXT("SoulsLab/MindNoVisit"),TEXT("SoulsLab/MindNoMood")}){
-            const auto& With=FFolkRules::From(Folder);
-            if(!With.Valid)continue;
-            FFolkMap X;X.Found(P,MindLab.Villages,MindLab.Members,0,&With);
-            X.Advance(Year/2);
-            X.File=FPaths::ProjectSavedDir()/TEXT("Automation")/FGuid::NewGuid().ToString()/TEXT("Folk.bin");
-            int Diverged=-2;
-            if(X.Save()){
-                FFolkMap Y;Y.Found(P,1,10,0,&With);Y.File=X.File; // a map restores under the rules it holds
-                if(Y.Restore()){
-                    Diverged=-1;
-                    for(int D=0;D<Year&&Diverged<0;D++){X.Advance(X.Day+1);Y.Advance(Y.Day+1);if(MindBytes(X)!=MindBytes(Y))Diverged=X.Day;}
-                }
+        // The latest day's events (for the view): every event noted that day, none saved.
+        {
+            FFolkMap E=Fresh;E.Advance(Year-1);
+            TMap<int,int> Told;int ToldDay=-1;
+            E.Told=[&](const FSettlement& V,const FFolkEvent& Ev){const int I=int(&V-E.Villages.GetData());if(Ev.Day!=ToldDay){Told.Reset();ToldDay=Ev.Day;}Told.FindOrAdd(I)++;};
+            E.Advance(Year);E.Told=nullptr;
+            int Kept=0,Ring=0,Lost=0,Most=0;bool All=true;
+            for(int I=0;I<E.Villages.Num();I++){
+                const auto& V=E.Villages[I];
+                const int N=V.DayEventsDay==ToldDay?V.LatestDayEvents().Num():0;
+                All&=N==Told.FindRef(I);
+                for(const auto& Ev:V.LatestDayEvents())All&=Ev.Day==ToldDay;
+                int InRing=0;for(int K=0;K<V.EventCount;K++)InRing+=V.Events[K].Day==ToldDay;
+                Kept+=N;Ring+=InRing;Lost+=N-InRing;Most=FMath::Max(Most,N);
             }
-            UE_LOG(LogTemp,Display,TEXT("Folk mind restore_split data=%s first_diverging_day=%d"),Folder,Diverged);
+            const TArray<uint8> Before=MindBytes(E);
+            for(auto& V:E.Villages){V.DayEvents.Reset();V.DayEventsDay=-1;}
+            const bool Unsaved=MindBytes(E)==Before;
+            UE_LOG(LogTemp,Display,TEXT("Folk mind day_events day=%d kept=%d in_ring=%d ring_missed=%d most_in_a_village=%d all_told=%d saved_bytes_unchanged=%d"),ToldDay,Kept,Ring,Lost,Most,All,Unsaved);
+            TestTrue(TEXT("The latest day's events are all kept, and none of them is saved"),All&&Unsaved&&Kept>0);
         }
         FFolkMap Before=Fresh;
         Before.Advance(Year/2);
@@ -1186,7 +1190,7 @@ bool FFolkMindCheck::RunTest(const FString& Params)
         UE_LOG(LogTemp,Display,TEXT("Folk mind cost best_ms_per_day=%.4f no_mind_best=%.4f added=%.4f goal=%.2f within_goal=%d guard=%.2f folk=%d"),
             Best,BestControl,Best-BestControl,MindLab.Target,Best<=MindLab.Target,FolkLaw.DayBudgetMs,Living);
         // Where the added cost goes: the same founding under what-if folders that each take one part away (diagnostic).
-        for(const TCHAR* Folder:{TEXT("SoulsLab/MindNoVisit"),TEXT("SoulsLab/MindNoMemory"),TEXT("SoulsLab/MindNoMood")}){
+        for(const TCHAR* Folder:{TEXT("SoulsLab/MindNoVisit"),TEXT("SoulsLab/MindNoMemory"),TEXT("SoulsLab/MindNoMood"),TEXT("SoulsLab/MindLean")}){
             const auto& Split=FFolkRules::From(Folder);
             if(!Split.Valid){UE_LOG(LogTemp,Display,TEXT("Folk mind cost split %s invalid: %s"),Folder,*Split.Error);continue;}
             FFolkMap Base;
