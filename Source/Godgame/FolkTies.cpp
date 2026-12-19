@@ -11,7 +11,8 @@ namespace
 const TCHAR* AxisNames[]={TEXT("war"),TEXT("auth"),TEXT("spirit"),TEXT("xeno"),TEXT("law"),TEXT("good"),TEXT("pure"),TEXT("bold"),TEXT("might"),TEXT("veng")};
 const TCHAR* TargetNames[]={TEXT("person"),TEXT("house"),TEXT("village"),TEXT("god")};
 static_assert(UE_ARRAY_COUNT(TargetNames)==int(ETieTarget::Count));
-const TCHAR* EventNames[]={TEXT("given"),TEXT("refused"),TEXT("taken"),TEXT("lesson"),TEXT("takenIn"),TEXT("partnered"),TEXT("born"),TEXT("shared"),TEXT("granary"),TEXT("act")};
+const TCHAR* EventNames[]={TEXT("given"),TEXT("refused"),TEXT("taken"),TEXT("lesson"),TEXT("takenIn"),TEXT("partnered"),TEXT("born"),TEXT("shared"),TEXT("granary"),TEXT("act"),
+    TEXT("bereaved"),TEXT("orphaned"),TEXT("injured"),TEXT("fellIll"),TEXT("recovered"),TEXT("unfed"),TEXT("discovered"),TEXT("parent"),TEXT("inherited"),TEXT("visited")};
 static_assert(UE_ARRAY_COUNT(EventNames)==int(ETieEvent::Count));
 const TCHAR* RoleNames[]={TEXT("doer"),TEXT("done")};
 const TCHAR* TowardNames[]={TEXT("other"),TEXT("house"),TEXT("village"),TEXT("god")};
@@ -37,6 +38,8 @@ struct FFail
 FString Range(double Lo,double Hi){return FString::Printf(TEXT("needs a number %g..%g"),Lo,Hi);}
 }
 int FFolkTies::AxisOf(const FString& Name){return Named(AxisNames,Name);}
+int FFolkTies::EventOf(const FString& Name){return Named(EventNames,Name);}
+const TCHAR* FFolkTies::EventName(ETieEvent Event){return uint8(Event)<uint8(ETieEvent::Count)?EventNames[int(Event)]:TEXT("?");}
 bool FFolkTies::Parse(const FString& Text,TFunctionRef<int(const FString&)> OptionOf,TFunctionRef<int(const FString&)> ActOf,
     TFunctionRef<int(const FString&)> GodActOf,FString& Error,const TCHAR* File)
 {
@@ -132,8 +135,11 @@ bool FFolkTies::Parse(const FString& Text,TFunctionRef<int(const FString&)> Opti
             E.Need=ETieNeed(K);
             if(!Num(*Row,E.Id,TEXT("low"),0,1,E.Low))return false;
         }else if(E.Toward==ETieToward::God)return Fail(E.Id,TEXT("toward"),TEXT("only an act row moves regard toward a god"));
-        // Events with no second person (shared, granary) can only move regard toward the village.
-        if((E.On==ETieEvent::Shared||E.On==ETieEvent::Granary)&&E.Toward!=ETieToward::Village)return Fail(E.Id,TEXT("toward"),TEXT("needs village for this event"));
+        // Events with no second person (shared, granary, injured, ...) can only move regard toward the village; events
+        // whose doer is leaving the living (bereaved, orphaned, inherited) cannot move regard toward that person.
+        if(TieAlone(E.On)&&E.Toward!=ETieToward::Village)return Fail(E.Id,TEXT("toward"),TEXT("needs village for this event"));
+        if(TieAlone(E.On)&&E.On!=ETieEvent::Shared&&E.Holder!=ETieRole::Done)return Fail(E.Id,TEXT("holder"),TEXT("needs done: this event has no doer"));
+        if(TieDying(E.On)&&(E.Toward==ETieToward::Other||E.Holder!=ETieRole::Done))return Fail(E.Id,TEXT("toward"),TEXT("needs house or village, held by the done: the other is dying"));
         if(!Num(*Row,E.Id,TEXT("amount"),-Max,Max,E.Amount)||!Axis(*Row,E.Id,TEXT("axis"),E.Axis))return false;
         if(E.Amount==0)return Fail(E.Id,TEXT("amount"),TEXT("needs a nonzero regard"));
         if(E.Axis>=0&&!Num(*Row,E.Id,TEXT("scale"),-1,1,E.Scale))return false;

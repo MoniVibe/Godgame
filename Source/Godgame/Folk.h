@@ -6,6 +6,8 @@
 #include "FolkGenes.h"
 #include "FolkBody.h"
 #include "FolkTies.h"
+#include "FolkMind.h"
+#include "FolkNames.h"
 
 class AGenesis;
 namespace Biosphere
@@ -61,17 +63,18 @@ struct FFolkLaw
     // Cost budget the tests hold: milliseconds for one local day of 10,000 folk, best of three. It was 3 until
     // ties landed at 2.95 (2026-12-19); it comes back down when the day is made cheaper.
     double DayBudgetMs=4;
-    // Decisions: urgency floor and constant urges in thousandths, sampled candidates per search.
-    int UrgencyFloorQ=300,CuriosityQ=450,KinUrgeQ=650,CareUrgeQ=600,Candidates=6;
-    int SearchWaitDays=6; // local days before asking around again after a failed teach, learn or court search
+    // Decisions: urgency floor in thousandths, sampled candidates per search. The urges that were constants
+    // (curiosity, longing, care) are need rows in folk-needs.json.
+    int UrgencyFloorQ=300,Candidates=6;
+    int SearchWaitDays=6; // local days before asking around again after a failed teach, learn, court or visit search
     double NeighbourGain=3,ExploreFind=.4;
     // Live clock: local days one map may advance in one frame; the rest waits for later frames.
     int DaysPerFrame=8;
 };
 inline constexpr FFolkLaw FolkLaw{};
-// Seize: take food from another's pantry without asking (Take is taking an orphan in).
-enum class EFolkAct:uint8 { None,Forage,Gather,Study,Make,Build,Teach,Learn,Rest,Court,Raise,Explore,Share,Keep,Ask,Give,Refuse,Take,Leave,Seize };
-enum class EFolkNeed:uint8 { None,Food,Rest,Warmth,Kin,Care,Craft,Knowledge,Neighbours,Asker }; // Asker: the food need of whoever asks
+// Seize: take food from another's pantry without asking (Take is taking an orphan in). Visit: keep someone company
+// for a day (whom: the ties file's visit seek row, else a sampled neighbour the visitor does not resent).
+enum class EFolkAct:uint8 { None,Forage,Gather,Study,Make,Build,Teach,Learn,Rest,Court,Raise,Explore,Share,Keep,Ask,Give,Refuse,Take,Leave,Seize,Visit };
 enum class EFolkEffect:uint8 { Tools,Baskets,Keep,Shelter };
 // Age and Mishap were dice causes; bodies replaced them and they stay zero. A body death names what landed
 // last: an injury, wear of age or a sickness; the ledger keeps the capacity and the part that failed.
@@ -110,10 +113,13 @@ struct FFolkRules
     FFolkHeredity Heredity;
     FFolkAnatomy Body;
     FFolkTies Ties;
-    uint8 Plan[FFolkCaps::Kinds]{}; // body plan of each kind
+    FFolkMind Mind;   // needs, mood and memories (folk-needs.json, folk-mind.json)
+    FFolkNames Names; // folk-names.json; read by the view only
+    uint8 Plan[FFolkCaps::Kinds]{};      // body plan of each kind
+    uint8 NameTable[FFolkCaps::Kinds]{}; // name table of each kind
     int Day=-1,Surplus=-1,Asked=-1,Orphan=-1; // situations
     TArray<EFolkAct> Act;
-    TArray<EFolkNeed> Need;
+    TArray<int8> Need; // the need row whose level scales each option's worth, -1 none (full urgency)
     TArray<int> Days,Tired;
     TArray<uint8> Work,Lead; // adults only; strongest tagged axis
     TArray<FFolkProduct> Products;
@@ -123,6 +129,7 @@ struct FFolkRules
     int Base[256]; // authored worth of each option in its situation, -1 if none
     double Bonus[4]; // strongest authored amount of each EFolkEffect
     uint32 Catalog=0; // CRC of the option, act, gene, trait and kind ids, stored in saves
+    uint32 Hangs=0;   // bit per ETieEvent: some tie, memory or meter row hangs on it
     bool Valid=false;
     FString Folder,Error; // data folder under Content/Seed, and why it failed to load
     static const FFolkRules& Shared(); // Content/Seed/Souls
@@ -146,6 +153,8 @@ struct FFolk
     int16 Partner=-1,Target=-1,Mother=-1,Sire=-1,Child=-1,Kept=-1; // village slots, checked against ids; Kept is the keeper's
     int16 Margin=0; // receipt of the last SoulSketcher decision: margin in thousandths
     int16 Standing=0; // what others' stored ties toward this person add up to, as of the village's last refresh (saved, so a restore continues exactly)
+    int16 Mood=0;     // mood points as derived when the person last took stock (a decision); saved, read by mood rule factors and answers
+    uint16 Meter[FMindCaps::Meters]{}; // need meters (folk-needs.json meter rows), ticks 0..255 x 256
     uint8 Trait[FFolkCaps::Traits]{};      // expressed trait bytes, derived from Genes at birth and read every day; not saved
     uint8 Skill[Matter::TradeCount]{};
     uint8 Handled[Matter::SubstanceCount]{};
@@ -156,6 +165,7 @@ struct FFolk
     uint8 Genes[FFolkCaps::Genes][2]{};    // copy 0 from the mother, copy 1 from the father; read only at conception
     static constexpr uint8 BodyFlag=16;    // in Flags: the person has marks in the village list (FFolkMap::Bodies holds what they can do)
     static constexpr uint8 TieFlag=32;     // in Flags: the person holds stored ties in the village list
+    static constexpr uint8 MemoryFlag=64;  // in Flags: the person holds memories in the village list
     bool Alive() const{return Life.Alive();}
     friend FArchive& operator<<(FArchive& Ar,FFolk& F);
 };
@@ -165,7 +175,8 @@ struct FFolkDeath
     int32 Id=0,Mother=0,Father=0,House=0,Born=0,Died=0; // ids and local days
     uint8 Kind=0,Cause=0;
     uint8 Failed=255,Part=255; // a body death: the fatal capacity at zero and the part that failed it; 255 otherwise
-    friend FArchive& operator<<(FArchive& Ar,FFolkDeath& D){return Ar<<D.Id<<D.Mother<<D.Father<<D.House<<D.Born<<D.Died<<D.Kind<<D.Cause<<D.Failed<<D.Part;}
+    uint8 Sex=0;               // so the dead keep their names (FolkNames.h)
+    friend FArchive& operator<<(FArchive& Ar,FFolkDeath& D){return Ar<<D.Id<<D.Mother<<D.Father<<D.House<<D.Born<<D.Died<<D.Kind<<D.Cause<<D.Failed<<D.Part<<D.Sex;}
 };
 // A village's recent history for the panel; a small ring, saved with the village.
 // Taken: Who took food from Whom. Bond, Grudge: Who's regard toward Whom (a packed tie target) crossed the close or
@@ -198,6 +209,7 @@ struct FSettlement
     TArray<FFolkDeath> Dead; // ledger of everyone who died here, sorted by id
     TArray<FFolkMark> Marks; // body marks of the living, sorted by person id; a healthy body has none
     TArray<FFolkTie> Ties;   // stored ties of the living, sorted by holder id then target; no history stores nothing
+    TArray<FFolkMemory> Memories; // memories of the living, sorted by holder id, oldest first within a holder; capped per person
     int32 StandingDay=0;     // local day standing was last refreshed
     uint8 TiesMoved=0;       // a tie moved since then
     TArray<int16> Leaders;   // the most regarded living slots, by standing; derived from Standing, not saved
@@ -206,6 +218,8 @@ struct FSettlement
     TArrayView<const FFolkMark> MarksOf(int32 Id) const;
     TArrayView<const FFolkTie> TiesOf(int32 Id) const;
     int TieRange(int32 Id,int& Last) const; // first index of the holder's ties; Last one past them
+    TArrayView<const FFolkMemory> MemoriesOf(int32 Id) const;
+    int MemoryRange(int32 Id,int& Last) const;
     int Founders=0,Living=0,Births=0;
     int Deaths[int(EDeath::Count)]{};
     float Hungry=0,Stored=0; // yesterday's unfed share and food held
@@ -225,6 +239,7 @@ struct FFolkStats
     int64 Injuries=0,Bleeds=0,Losses=0,Wears=0,Caught=0,Passed=0,Recovered=0,Mended=0;
     int64 Takes=0,TieMoves=0,TieInserts=0,TieEvictions=0,Bonds=0,Grudges=0,Inherited=0,ToGranary=0,Refreshes=0;
     int64 Happened[int(ETieEvent::Count)]{};
+    int64 Remembered=0,Refreshed=0,Forgotten=0,Dropped=0,Visits=0,Woken=0; // memories formed, refreshed, pushed out, not kept (full of stronger); visits begun; meter wakes
     TArray<int64> Chosen; // option * 3 + band of the option's lead axis (low, middle, high third)
     // What each trait-scaled rule gave each time it ran, by the person's kind: yield factor, tiredness
     // gained, ration, mishap chance, age risk, conceiving chance, handling per study, days per product, find chance.
@@ -255,6 +270,18 @@ struct FFolkMap
     TFunction<void(const FSettlement&,int Slot)> Born; // a child placed in its slot
     TFunction<void(const FSettlement&,const FFolkMark&,int32 From)> Marked; // a mark landed (From: who passed a sickness on)
     TFunction<void(const FSettlement&,const FFolkEvent&)> Told; // every event noted in a village, before what follows from it
+    // Every event the one dispatch carries (FolkTies.h), before its rows land; Detail as the event names it.
+    TFunction<void(const FSettlement&,ETieEvent,int Doer,int Done,int Detail)> Happened;
+    TFunction<void(const FSettlement&,const FFolkMemory&,bool Refreshed)> Remembered; // a memory formed or refreshed
+    // Mind (folk-needs.json, folk-mind.json). A need row's level in thousandths; the food need (the food source).
+    int Need(const FSettlement& V,const FFolk& F,int Row) const;
+    int Hunger(const FSettlement& V,const FFolk& F) const;
+    int MoodOf(const FSettlement& V,const FFolk& F) const;      // derived now: base, unmet needs, felt memories
+    int Felt(const FFolkMemory& M) const;                       // a memory's feeling faded to today
+    int Lived(const FFolkMemory& M) const{return Day-uint16(uint16(Day)-M.Day);} // the local day it formed
+    double MoodShare(const FFolk& F,bool High) const;           // how far the cached mood is toward full low or full high, 0..1
+    int Tilt(const FSettlement& V,const FFolk& F,int Option) const; // worth mood and felt memories add to an option now
+    void Remember(FSettlement& V,int Slot,int Row,int32 About,int Feeling);
     // Ties. Regard is the derived kinship base plus the stored event part, faded to today. Target is packed (TieTarget);
     // Hint is the target person's slot if known (-1 looks it up from the store or the ledger).
     int BaseRegard(const FSettlement& V,const FFolk& Holder,int32 Target,int Hint=-1) const;
@@ -265,7 +292,8 @@ struct FFolkMap
     void Tie(FSettlement& V,int Holder,int32 Target,double Delta,int Hint=-1);
     // Something happened between two people (or a god and a person): every row of the ties file naming it moves.
     // An act names its row in folk-acts.json and God; Eased is how much the act eased the done's body (0 or 1).
-    void Happen(FSettlement& V,ETieEvent Event,int Doer,int Done,int32 God=0,double Eased=0,int Act=-1);
+    // The same dispatch forms memories and eases need meters (folk-mind.json, folk-needs.json); Detail is the event's detail.
+    void Happen(FSettlement& V,ETieEvent Event,int Doer,int Done,int32 God=0,double Eased=0,int Act=-1,int Detail=-1);
     // Worth a tie adds to an option weighed by Holder about Target (a slot or -1), per the option's weight row.
     int Shift(const FSettlement& V,const FFolk& Holder,int Option,int Target) const{
         if(Option<0||Option>=256)return 0;
@@ -351,7 +379,10 @@ private:
     double Daily(const FFolk& F) const; // food units a day for the person and the dependants they fed
     int Urgency(const FSettlement& V,const FFolk& F,int Option) const;
     int Urgency(const FSettlement& V,const FFolk& F,int Option,int& Subject) const; // -1 when not possible now
-    int Need(const FSettlement& V,const FFolk& F,EFolkNeed Need) const;
+    void Meters(FSettlement& V,int Slot,bool& Event); // daily: meters rise and household eases land; a crossed wake wakes a decision
+    void Ease(FFolk& F,int Row,int Ease);
+    void Grieve(FSettlement& V,int Slot);              // the dying's close kin: bereaved and orphaned
+    bool Hangs(ETieEvent E) const{return Rules->Hangs>>int(E)&1;}
     int EffectNeed(const FSettlement& V,const FFolk& F,EFolkEffect Effect) const;
     int ChooseGather(const FSettlement& V,const FFolk& F,int& Urge) const;
     int ChooseStudy(const FSettlement& V,const FFolk& F) const;

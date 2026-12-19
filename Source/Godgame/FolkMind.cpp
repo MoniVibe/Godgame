@@ -1,0 +1,346 @@
+#include "FolkMind.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+
+namespace Biosphere
+{
+namespace
+{
+const TCHAR* SourceNames[]={TEXT("food"),TEXT("rest"),TEXT("warmth"),TEXT("craft"),TEXT("neighbours"),TEXT("asker"),TEXT("care"),TEXT("constant"),TEXT("meter")};
+static_assert(UE_ARRAY_COUNT(SourceNames)==int(ENeedSource::Count));
+const TCHAR* WhileNames[]={TEXT("unpartnered"),TEXT("childless"),TEXT("household"),TEXT("alone")};
+static_assert(UE_ARRAY_COUNT(WhileNames)==int(EMindWhile::Count));
+const TCHAR* RoleNames[]={TEXT("doer"),TEXT("done"),TEXT("any")};
+const TCHAR* HolderNames[]={TEXT("doer"),TEXT("done")};
+const TCHAR* AboutNames[]={TEXT("other"),TEXT("detail"),TEXT("god"),TEXT("none")};
+const TCHAR* MindKinNames[]={TEXT("partner"),TEXT("child"),TEXT("parent"),TEXT("sibling")};
+static_assert(UE_ARRAY_COUNT(MindKinNames)==int(EMindKin::Count));
+const TCHAR* ActNeedNames[]={TEXT("none"),TEXT("food"),TEXT("eased")};
+const TCHAR* ScaleNames[]={TEXT("yield"),TEXT("tiredness"),TEXT("rations"),TEXT("risk"),TEXT("ageing"),TEXT("fertility"),TEXT("learning"),TEXT("making"),TEXT("finding")};
+static_assert(UE_ARRAY_COUNT(ScaleNames)==int(EFolkScale::Count));
+const TCHAR* RuleNames[]={TEXT("foraging"),TEXT("gathering"),TEXT("building"),TEXT("making"),TEXT("finding"),TEXT("tiredness"),TEXT("rations"),
+    TEXT("learning"),TEXT("studying"),TEXT("teaching"),TEXT("courting"),TEXT("asking"),TEXT("conceiving")};
+static_assert(UE_ARRAY_COUNT(RuleNames)==int(EBodyRule::Count));
+template<int N> int Named(const TCHAR* (&Names)[N],const FString& Name)
+{
+    for(int I=0;I<N;I++)if(Name==Names[I])return I;
+    return INDEX_NONE;
+}
+struct FFail
+{
+    FString& Error;
+    const TCHAR* File;
+    bool operator()(const FString& Row,const FString& Field,const FString& Problem) const
+    {
+        Error=FString::Printf(TEXT("%s: %s: %s: %s"),File,*Row,*Field,*Problem);
+        return false;
+    }
+};
+FString Range(double Lo,double Hi){return FString::Printf(TEXT("needs a number %g..%g"),Lo,Hi);}
+// Fields a row may carry; anything else is a typo and fails.
+bool Known(const FJsonObject& O,std::initializer_list<const TCHAR*> Fields,FString& Unknown)
+{
+    for(const auto& Pair:O.Values){
+        const FString Key(Pair.Key);
+        if(Key.StartsWith(TEXT("$"))||Key==TEXT("label"))continue;
+        bool Ok=false;
+        for(const TCHAR* F:Fields)Ok|=Key==F;
+        if(!Ok){Unknown=Key;return false;}
+    }
+    return true;
+}
+}
+const TCHAR* FFolkMind::KinName(int Kin){return Kin>=0&&Kin<int(EMindKin::Count)?MindKinNames[Kin]:TEXT("?");}
+int FFolkMind::Need(const FString& Name) const
+{
+    for(int I=0;I<Needs.Num();I++)if(Needs[I].Id==Name||Needs[I].Also.Contains(Name))return I;
+    return INDEX_NONE;
+}
+bool FFolkMind::ParseNeeds(const FString& Text,TFunctionRef<int(const FString&)> ActOf,FString& Error,const TCHAR* File)
+{
+    const FFail Fail{Error,File};
+    Needs.Reset();Meters=0;CraftExplore=-1;Ids.Reset();
+    for(auto& L:EaseOn)L.Reset();
+    for(auto& L:EaseOfAct)L.Reset();
+    for(auto& L:EaseWhile)L.Reset();
+    TSharedPtr<FJsonObject> Root;
+    if(!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Root)||!Root)return Fail(TEXT("file"),TEXT("file"),TEXT("not JSON"));
+    const TArray<TSharedPtr<FJsonValue>>* List=nullptr;
+    if(!Root->TryGetArrayField(TEXT("needs"),List)||List->IsEmpty()||List->Num()>FMindCaps::Needs)
+        return Fail(TEXT("file"),TEXT("needs"),FString::Printf(TEXT("needs 1 to %d rows"),FMindCaps::Needs));
+    auto Num=[&](const FJsonObject& O,const FString& Row,const TCHAR* Field,double Lo,double Hi,double& Out){
+        if(!O.TryGetNumberField(Field,Out)||!FMath::IsFinite(Out)||Out<Lo||Out>Hi)return Fail(Row,Field,Range(Lo,Hi));
+        Ids+=FString::Printf(TEXT("%s.%s:%g|"),*Row,Field,Out);
+        return true;
+    };
+    TArray<FString> Explore; // craft rows' explore names, resolved once every row is known
+    for(int I=0;I<List->Num();I++){
+        const auto Row=(*List)[I]->AsObject();
+        FNeedRow N;
+        if(!Row||!Row->TryGetStringField(TEXT("id"),N.Id)||N.Id.IsEmpty())return Fail(FString::Printf(TEXT("need %d"),I),TEXT("id"),TEXT("missing"));
+        if(Need(N.Id)>=0)return Fail(N.Id,TEXT("id"),TEXT("duplicate"));
+        FString Unknown;
+        if(!Known(*Row,{TEXT("id"),TEXT("also"),TEXT("source"),TEXT("level"),TEXT("floor"),TEXT("young"),TEXT("explore"),TEXT("rise"),TEXT("axis"),TEXT("scale"),
+            TEXT("trait"),TEXT("traitPower"),TEXT("ages"),TEXT("risesWhile"),TEXT("eases"),TEXT("wake"),TEXT("start"),TEXT("born"),TEXT("mood")},Unknown))
+            return Fail(N.Id,Unknown,TEXT("unknown field"));
+        const TArray<TSharedPtr<FJsonValue>>* Also=nullptr;
+        if(Row->TryGetArrayField(TEXT("also"),Also))for(const auto& A:*Also){
+            const FString Name=A->AsString();
+            if(Name.IsEmpty()||Need(Name)>=0||Name==N.Id)return Fail(N.Id,TEXT("also"),TEXT("needs names no other row uses"));
+            N.Also.Add(Name);
+        }
+        FString Name;
+        int K=0;
+        if(!Row->TryGetStringField(TEXT("source"),Name)||(K=Named(SourceNames,Name))<0)
+            return Fail(N.Id,TEXT("source"),TEXT("needs food, rest, warmth, craft, neighbours, asker, care, constant or meter"));
+        N.Source=ENeedSource(K);
+        double V=0;
+        switch(N.Source){
+        case ENeedSource::Constant: if(!Num(*Row,N.Id,TEXT("level"),0,1000,V))return false;N.Level=int(V);break;
+        case ENeedSource::Care:
+            if(!Num(*Row,N.Id,TEXT("floor"),0,1000,V))return false;N.Floor=int(V);
+            if(!Num(*Row,N.Id,TEXT("young"),0,1000,V))return false;N.Young=int(V);
+            break;
+        case ENeedSource::Craft:
+            if(!Row->TryGetStringField(TEXT("explore"),Name)||Name.IsEmpty())return Fail(N.Id,TEXT("explore"),TEXT("missing: the need row that drives handling an unknown material"));
+            Explore.Add(Name);
+            break;
+        case ENeedSource::Meter:{
+            if(Meters>=FMindCaps::Meters)return Fail(N.Id,TEXT("source"),FString::Printf(TEXT("at most %d meters"),FMindCaps::Meters));
+            N.Meter=Meters;
+            MeterRow[Meters++]=I;
+            if(!Num(*Row,N.Id,TEXT("rise"),0,255,N.Rise))return false;
+            N.Rise256=FMath::RoundToInt(N.Rise*256);
+            if(Row->TryGetStringField(TEXT("axis"),Name)){
+                if((N.Axis=FFolkTies::AxisOf(Name))<0)return Fail(N.Id,TEXT("axis"),TEXT("unknown axis ")+Name);
+                if(!Num(*Row,N.Id,TEXT("scale"),-1,1,N.AxisScale))return false;
+            }
+            if(Row->TryGetStringField(TEXT("trait"),Name)){
+                if((N.Trait=Named(ScaleNames,Name))<0)return Fail(N.Id,TEXT("trait"),TEXT("unknown trait rule ")+Name);
+                N.TraitPower=1;
+                if(Row->HasField(TEXT("traitPower"))&&!Num(*Row,N.Id,TEXT("traitPower"),0,4,N.TraitPower))return false;
+            }
+            const TArray<TSharedPtr<FJsonValue>>* Ages=nullptr;
+            if(Row->TryGetArrayField(TEXT("ages"),Ages)){
+                if(Ages->IsEmpty()||Ages->Num()>FMindCaps::Bands)return Fail(N.Id,TEXT("ages"),FString::Printf(TEXT("needs 1 to %d bands"),FMindCaps::Bands));
+                for(int B=0;B<Ages->Num();B++){
+                    const auto Band=(*Ages)[B]->AsObject();
+                    const FString Id=FString::Printf(TEXT("%s ages %d"),*N.Id,B);
+                    if(!Band)return Fail(Id,TEXT("from"),TEXT("needs { from, factor }"));
+                    if(!Num(*Band,Id,TEXT("from"),0,1000,N.BandFrom[B])||!Num(*Band,Id,TEXT("factor"),0,10,N.BandFactor[B]))return false;
+                    if(B&&N.BandFrom[B]<=N.BandFrom[B-1])return Fail(Id,TEXT("from"),TEXT("bands must start in rising order"));
+                }
+                N.Bands=Ages->Num();
+            }
+            const TArray<TSharedPtr<FJsonValue>>* While=nullptr;
+            if(Row->TryGetArrayField(TEXT("risesWhile"),While))for(const auto& W:*While){
+                const int C=Named(WhileNames,W->AsString());
+                if(C<0)return Fail(N.Id,TEXT("risesWhile"),TEXT("unknown condition ")+W->AsString());
+                N.RisesWhile|=uint8(1u<<C);
+            }
+            const TArray<TSharedPtr<FJsonValue>>* Eases=nullptr;
+            if(Row->TryGetArrayField(TEXT("eases"),Eases)){
+                if(Eases->Num()>FMindCaps::Eases)return Fail(N.Id,TEXT("eases"),FString::Printf(TEXT("at most %d"),FMindCaps::Eases));
+                for(int E=0;E<Eases->Num();E++){
+                    const auto Ease=(*Eases)[E]->AsObject();
+                    const FString Id=FString::Printf(TEXT("%s eases %d"),*N.Id,E);
+                    if(!Ease)return Fail(Id,TEXT("amount"),TEXT("needs an object"));
+                    if(!Known(*Ease,{TEXT("on"),TEXT("role"),TEXT("act"),TEXT("while"),TEXT("amount")},Unknown))return Fail(Id,Unknown,TEXT("unknown field"));
+                    FNeedEase X;
+                    int Kinds=0;
+                    if(Ease->TryGetStringField(TEXT("on"),Name)){
+                        Kinds++;
+                        const int Ev=FFolkTies::EventOf(Name);
+                        if(Ev<0)return Fail(Id,TEXT("on"),TEXT("unknown event ")+Name);
+                        X.On=ETieEvent(Ev);
+                        if(Ease->TryGetStringField(TEXT("role"),Name)){
+                            const int R=Named(RoleNames,Name);
+                            if(R<0)return Fail(Id,TEXT("role"),TEXT("needs doer, done or any"));
+                            X.Role=EEaseRole(R);
+                        }
+                    }
+                    if(Ease->TryGetStringField(TEXT("act"),Name)){
+                        Kinds++;
+                        if((X.Act=ActOf(Name))<0||X.Act>=32)return Fail(Id,TEXT("act"),TEXT("unknown act ")+Name);
+                    }
+                    if(Ease->TryGetStringField(TEXT("while"),Name)){
+                        Kinds++;
+                        if((X.While=Named(WhileNames,Name))<0)return Fail(Id,TEXT("while"),TEXT("unknown condition ")+Name);
+                    }
+                    if(Kinds!=1)return Fail(Id,TEXT("on"),TEXT("needs exactly one of on, act or while"));
+                    if(!Num(*Ease,Id,TEXT("amount"),0,255,V))return false;
+                    if(V<=0)return Fail(Id,TEXT("amount"),TEXT("needs a positive number of ticks"));
+                    X.Amount=FMath::RoundToInt(V*256);
+                    const uint8 Pair[2]={uint8(I),uint8(N.Eases.Num())};
+                    if(X.On!=ETieEvent::Count)EaseOn[int(X.On)].Add({Pair[0],Pair[1]});
+                    else if(X.Act>=0)EaseOfAct[X.Act].Add({Pair[0],Pair[1]});
+                    else EaseWhile[N.Meter].Add({Pair[0],Pair[1]});
+                    Ids+=FString::Printf(TEXT("ease:%s:%d:%d:%d:%d|"),*Id,int(X.On),int(X.Role),X.Act,X.While);
+                    N.Eases.Add(X);
+                }
+            }
+            if(!Num(*Row,N.Id,TEXT("wake"),0,1000,V))return false;
+            N.Wake=int(V);N.Wake256=FMath::RoundToInt(V*255*256/1000.);
+            if(Row->HasField(TEXT("start"))){if(!Num(*Row,N.Id,TEXT("start"),0,1000,V))return false;N.Start=int(V);}
+            if(Row->HasField(TEXT("born"))){if(!Num(*Row,N.Id,TEXT("born"),0,1000,V))return false;N.Born=int(V);}
+            break;
+        }
+        default: break;
+        }
+        if(N.Source!=ENeedSource::Meter)
+            for(const TCHAR* F:{TEXT("rise"),TEXT("axis"),TEXT("trait"),TEXT("ages"),TEXT("risesWhile"),TEXT("eases"),TEXT("wake"),TEXT("start"),TEXT("born")})
+                if(Row->HasField(F))return Fail(N.Id,F,TEXT("only a meter row has this field"));
+        const TSharedPtr<FJsonObject>* Mood=nullptr;
+        if(Row->TryGetObjectField(TEXT("mood"),Mood)){
+            const FString Id=N.Id+TEXT(" mood");
+            if(!Num(**Mood,Id,TEXT("weight"),0,200,N.Mood)||!Num(**Mood,Id,TEXT("from"),0,999,V))return false;
+            N.MoodFrom=int(V);
+        }
+        Ids+=FString::Printf(TEXT("n:%s:%d|"),*N.Id,int(N.Source));
+        Needs.Add(MoveTemp(N));
+    }
+    int Craft=0;
+    for(auto& N:Needs)if(N.Source==ENeedSource::Craft){
+        if((N.Explore=Need(Explore[Craft++]))<0)return Fail(N.Id,TEXT("explore"),TEXT("unknown need ")+Explore[Craft-1]);
+        if(CraftExplore<0)CraftExplore=N.Explore;
+    }
+    return true;
+}
+bool FFolkMind::ParseMind(const FString& Text,TFunctionRef<int(const FString&)> OptionOf,TFunctionRef<int(const FString&)> GodActOf,FString& Error,const TCHAR* File)
+{
+    const FFail Fail{Error,File};
+    MoodBase=0;MoodScale=100;MoodTilts.Reset();MoodRules.Reset();MoodRuleBits=0;Memories.Reset();Cap=0;RegardUnit=500;
+    for(int& T:MoodTiltOf)T=INDEX_NONE;
+    for(int R=0;R<int(EBodyRule::Count);R++)RuleLow[R]=RuleHigh[R]=1.f;
+    for(auto& L:MemoryOn)L.Reset();
+    TSharedPtr<FJsonObject> Root;
+    if(!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Root)||!Root)return Fail(TEXT("file"),TEXT("file"),TEXT("not JSON"));
+    auto Num=[&](const FJsonObject& O,const FString& Row,const TCHAR* Field,double Lo,double Hi,double& Out){
+        if(!O.TryGetNumberField(Field,Out)||!FMath::IsFinite(Out)||Out<Lo||Out>Hi)return Fail(Row,Field,Range(Lo,Hi));
+        Ids+=FString::Printf(TEXT("%s.%s:%g|"),*Row,Field,Out);
+        return true;
+    };
+    FString Unknown,Name;
+    double V=0;
+    // Mood.
+    const TSharedPtr<FJsonObject>* Block=nullptr;
+    if(!Root->TryGetObjectField(TEXT("mood"),Block))return Fail(TEXT("mood"),TEXT("mood"),TEXT("missing"));
+    const FJsonObject& M=**Block;
+    if(!Num(M,TEXT("mood"),TEXT("base"),-100,100,MoodBase)||!Num(M,TEXT("mood"),TEXT("scale"),1,1000,MoodScale))return false;
+    const TArray<TSharedPtr<FJsonValue>>* List=nullptr;
+    if(!M.TryGetArrayField(TEXT("tilts"),List)||List->Num()>256)return Fail(TEXT("mood"),TEXT("tilts"),TEXT("missing"));
+    for(int I=0;I<List->Num();I++){
+        const auto Row=(*List)[I]->AsObject();
+        if(!Row||!Row->TryGetStringField(TEXT("option"),Name))return Fail(FString::Printf(TEXT("mood tilt %d"),I),TEXT("option"),TEXT("missing"));
+        const FString Id=TEXT("mood tilt ")+Name;
+        FMoodTilt T;
+        if((T.Option=OptionOf(Name))<0||T.Option>=256)return Fail(Id,TEXT("option"),TEXT("unknown option ")+Name);
+        if(MoodTiltOf[T.Option]>=0)return Fail(Id,TEXT("option"),TEXT("duplicate"));
+        if(!Known(*Row,{TEXT("option"),TEXT("low"),TEXT("high")},Unknown))return Fail(Id,Unknown,TEXT("unknown field"));
+        if(!Num(*Row,Id,TEXT("low"),-1000,1000,T.Low)||!Num(*Row,Id,TEXT("high"),-1000,1000,T.High))return false;
+        if(T.Low==0&&T.High==0)return Fail(Id,TEXT("low"),TEXT("a tilt that moves nothing is a defect"));
+        MoodTiltOf[T.Option]=MoodTilts.Add(T);
+    }
+    if(!M.TryGetArrayField(TEXT("rules"),List)||List->Num()>int(EBodyRule::Count))return Fail(TEXT("mood"),TEXT("rules"),TEXT("missing"));
+    for(int I=0;I<List->Num();I++){
+        const auto Row=(*List)[I]->AsObject();
+        if(!Row||!Row->TryGetStringField(TEXT("rule"),Name))return Fail(FString::Printf(TEXT("mood rule %d"),I),TEXT("rule"),TEXT("missing"));
+        const FString Id=TEXT("mood rule ")+Name;
+        FMoodRule R;
+        if((R.Rule=Named(RuleNames,Name))<0)return Fail(Id,TEXT("rule"),TEXT("unknown rule ")+Name);
+        if(MoodRuleBits>>R.Rule&1)return Fail(Id,TEXT("rule"),TEXT("duplicate"));
+        if(!Known(*Row,{TEXT("rule"),TEXT("low"),TEXT("high")},Unknown))return Fail(Id,Unknown,TEXT("unknown field"));
+        if(!Num(*Row,Id,TEXT("low"),.1,3,R.Low)||!Num(*Row,Id,TEXT("high"),.1,3,R.High))return false;
+        if(R.Low==1&&R.High==1)return Fail(Id,TEXT("low"),TEXT("a rule factor that moves nothing is a defect"));
+        MoodRuleBits|=1u<<R.Rule;RuleLow[R.Rule]=float(R.Low);RuleHigh[R.Rule]=float(R.High);
+        MoodRules.Add(R);
+    }
+    // Memory.
+    if(!Root->TryGetObjectField(TEXT("memory"),Block))return Fail(TEXT("memory"),TEXT("memory"),TEXT("missing"));
+    if(!Num(**Block,TEXT("memory"),TEXT("cap"),0,FMindCaps::Cap,V))return false;
+    Cap=int(V);
+    if(!Num(**Block,TEXT("memory"),TEXT("regardUnit"),1,1000,RegardUnit))return false;
+    if(!Root->TryGetArrayField(TEXT("memories"),List)||List->Num()>FMindCaps::Memories)
+        return Fail(TEXT("file"),TEXT("memories"),FString::Printf(TEXT("needs 0 to %d rows"),FMindCaps::Memories));
+    for(int I=0;I<List->Num();I++){
+        const auto Row=(*List)[I]->AsObject();
+        FMemoryRow R;
+        if(!Row||!Row->TryGetStringField(TEXT("id"),R.Id)||R.Id.IsEmpty())return Fail(FString::Printf(TEXT("memory %d"),I),TEXT("id"),TEXT("missing"));
+        if(Memories.ContainsByPredicate([&](const FMemoryRow& X){return X.Id==R.Id;}))return Fail(R.Id,TEXT("id"),TEXT("duplicate"));
+        if(!Known(*Row,{TEXT("id"),TEXT("text"),TEXT("on"),TEXT("holder"),TEXT("about"),TEXT("kin"),TEXT("act"),TEXT("need"),TEXT("low"),TEXT("feeling"),TEXT("lasts"),
+            TEXT("keep"),TEXT("axis"),TEXT("scale"),TEXT("byRegard"),TEXT("tilts")},Unknown))return Fail(R.Id,Unknown,TEXT("unknown field"));
+        if(!Row->TryGetStringField(TEXT("text"),R.Text)||R.Text.IsEmpty())return Fail(R.Id,TEXT("text"),TEXT("missing: the words the journal uses"));
+        int K=0;
+        if(!Row->TryGetStringField(TEXT("on"),Name)||(K=FFolkTies::EventOf(Name))<0)return Fail(R.Id,TEXT("on"),TEXT("unknown event ")+Name);
+        R.On=ETieEvent(K);
+        if(!Row->TryGetStringField(TEXT("holder"),Name)||(K=Named(HolderNames,Name))<0)return Fail(R.Id,TEXT("holder"),TEXT("needs doer or done"));
+        R.Holder=ETieRole(K);
+        if(!Row->TryGetStringField(TEXT("about"),Name)||(K=Named(AboutNames,Name))<0)return Fail(R.Id,TEXT("about"),TEXT("needs other, detail, god or none"));
+        R.About=EMemoryAbout(K);
+        const bool Alone=TieAlone(R.On),Dying=TieDying(R.On);
+        if((Alone||Dying)&&R.Holder!=ETieRole::Done)return Fail(R.Id,TEXT("holder"),TEXT("needs done for this event"));
+        if(Alone&&R.About==EMemoryAbout::Other)return Fail(R.Id,TEXT("about"),TEXT("this event has no other party"));
+        if(R.About==EMemoryAbout::God&&R.On!=ETieEvent::Act)return Fail(R.Id,TEXT("about"),TEXT("only an act has a god"));
+        const bool Detailed=R.On==ETieEvent::Injured||R.On==ETieEvent::FellIll||R.On==ETieEvent::Recovered||R.On==ETieEvent::Discovered;
+        if(R.About==EMemoryAbout::Detail&&!Detailed)return Fail(R.Id,TEXT("about"),TEXT("this event has no detail to remember"));
+        if(Row->TryGetStringField(TEXT("kin"),Name)){
+            if(R.On!=ETieEvent::Bereaved&&R.On!=ETieEvent::Orphaned)return Fail(R.Id,TEXT("kin"),TEXT("only bereaved and orphaned rows name kin"));
+            if((R.Kin=Named(MindKinNames,Name))<0)return Fail(R.Id,TEXT("kin"),TEXT("needs partner, child, parent or sibling"));
+        }
+        if(R.On==ETieEvent::Act){
+            if(Row->TryGetStringField(TEXT("act"),Name)&&(R.Act=GodActOf(Name))<0)return Fail(R.Id,TEXT("act"),TEXT("unknown god act ")+Name);
+            if(!Row->TryGetStringField(TEXT("need"),Name)||(K=Named(ActNeedNames,Name))<0)return Fail(R.Id,TEXT("need"),TEXT("needs none, food or eased"));
+            R.Need=ETieNeed(K);
+            if(!Num(*Row,R.Id,TEXT("low"),0,1,R.Low))return false;
+        }else if(Row->HasField(TEXT("act"))||Row->HasField(TEXT("need")))return Fail(R.Id,TEXT("act"),TEXT("only an act row names a god act or a need"));
+        if(!Num(*Row,R.Id,TEXT("feeling"),-127,127,R.Feeling))return false;
+        if(!Num(*Row,R.Id,TEXT("lasts"),1,10000,V))return false;
+        R.Lasts=int(V);
+        if(!Num(*Row,R.Id,TEXT("keep"),0,1000,V))return false;
+        R.Keep=int(V);
+        if(Row->TryGetStringField(TEXT("axis"),Name)){
+            if((R.Axis=FFolkTies::AxisOf(Name))<0)return Fail(R.Id,TEXT("axis"),TEXT("unknown axis ")+Name);
+            if(!Num(*Row,R.Id,TEXT("scale"),-1,1,R.Scale))return false;
+        }
+        Row->TryGetBoolField(TEXT("byRegard"),R.ByRegard);
+        if(R.ByRegard&&R.About!=EMemoryAbout::Other)return Fail(R.Id,TEXT("byRegard"),TEXT("needs about other"));
+        // The feeling must fit a memory's byte at its largest: no clamp hides an overflow.
+        const double Most=FMath::Abs(R.Feeling)*(R.Axis>=0?1.+FMath::Abs(R.Scale):1.)*(R.ByRegard?1000./RegardUnit:1.);
+        if(Most>127)return Fail(R.Id,TEXT("feeling"),FString::Printf(TEXT("can reach %.0f, beyond a memory's -127..127"),Most));
+        const TArray<TSharedPtr<FJsonValue>>* Tilts=nullptr;
+        if(Row->TryGetArrayField(TEXT("tilts"),Tilts)){
+            if(Tilts->Num()>FMindCaps::Tilts)return Fail(R.Id,TEXT("tilts"),FString::Printf(TEXT("at most %d"),FMindCaps::Tilts));
+            for(int T=0;T<Tilts->Num();T++){
+                const auto Tilt=(*Tilts)[T]->AsObject();
+                const FString Id=FString::Printf(TEXT("%s tilt %d"),*R.Id,T);
+                FMemoryTilt X;
+                if(!Tilt||!Tilt->TryGetStringField(TEXT("option"),Name))return Fail(Id,TEXT("option"),TEXT("missing"));
+                if(!Known(*Tilt,{TEXT("option"),TEXT("amount"),TEXT("axis"),TEXT("scale")},Unknown))return Fail(Id,Unknown,TEXT("unknown field"));
+                if(Name==TEXT("same")){
+                    if(R.On!=ETieEvent::Injured||R.About!=EMemoryAbout::Detail)return Fail(Id,TEXT("option"),TEXT("same needs an injured row about the detail (the task)"));
+                    X.Same=true;
+                }else if((X.Option=OptionOf(Name))<0||X.Option>=256)return Fail(Id,TEXT("option"),TEXT("unknown option ")+Name);
+                if(!Num(*Tilt,Id,TEXT("amount"),-1000,1000,X.Amount))return false;
+                if(X.Amount==0)return Fail(Id,TEXT("amount"),TEXT("a tilt that moves nothing is a defect"));
+                if(Tilt->TryGetStringField(TEXT("axis"),Name)){
+                    if((X.Axis=FFolkTies::AxisOf(Name))<0)return Fail(Id,TEXT("axis"),TEXT("unknown axis ")+Name);
+                    if(!Num(*Tilt,Id,TEXT("scale"),-1,1,X.Scale))return false;
+                }
+                Ids+=FString::Printf(TEXT("t:%s:%d:%d|"),*Id,X.Option,X.Same);
+                R.Tilts.Add(X);
+            }
+        }
+        Ids+=FString::Printf(TEXT("m:%s:%d:%d:%d:%d:%d|"),*R.Id,int(R.On),int(R.Holder),int(R.About),R.Kin,R.Act);
+        MemoryOn[int(R.On)].Add(uint8(Memories.Num()));
+        Memories.Add(MoveTemp(R));
+    }
+    if(Cap<=0&&!Memories.IsEmpty())return Fail(TEXT("memory"),TEXT("cap"),TEXT("needs at least 1 when any memory row exists"));
+    Active=Meters>0||!MoodTilts.IsEmpty()||!MoodRules.IsEmpty()||!Memories.IsEmpty();
+    Tilted=!MoodTilts.IsEmpty();
+    for(const auto& R:Memories)Tilted|=!R.Tilts.IsEmpty();
+    Bereaving=false;
+    for(const ETieEvent E:{ETieEvent::Bereaved,ETieEvent::Orphaned})Bereaving|=!MemoryOn[int(E)].IsEmpty()||!EaseOn[int(E)].IsEmpty();
+    return true;
+}
+}

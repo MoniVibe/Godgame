@@ -1,0 +1,16 @@
+{
+  "schemaKind": "GodgameFolkNeedsV1",
+  "schemaVersion": 1,
+  "$comment": "The NoTies control keeps the mind of its time (as SoulsLab/NoMind): the needs as they were before the mind (main dc42d98). Curiosity, longing and care are the constants the code held (450, 650, 600); no meters, no mood weights. With folk-mind.json empty and folk-situations.json as it was (no visit), history must equal main's exactly.",
+  "needs": [
+    { "id": "food", "source": "food" },
+    { "id": "rest", "source": "rest" },
+    { "id": "warmth", "source": "warmth" },
+    { "id": "craft", "source": "craft", "explore": "curiosity" },
+    { "id": "neighbours", "source": "neighbours" },
+    { "id": "asker", "source": "asker" },
+    { "id": "care", "source": "care", "floor": 600, "young": 0 },
+    { "id": "curiosity", "also": [ "knowledge" ], "source": "constant", "level": 450 },
+    { "id": "longing", "also": [ "kin" ], "source": "constant", "level": 650 }
+  ]
+}

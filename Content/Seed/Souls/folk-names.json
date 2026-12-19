@@ -1,0 +1,19 @@
+{
+  "schemaKind": "GodgameFolkNamesV1",
+  "schemaVersion": 1,
+  "$comment": "Names, derived and never stored: a person's given name from their id and sex, a house's name from its founder's id, by a seeded hash over these syllables. A name is a head, a middle with middleChance, and a tail (a tail may be empty). Every kind in folk-kinds.json names its table (names), so later kinds get their own sounds by data. No rule reads a name; the journal, the feed, the panel, the chronicle and the life story do.",
+  "tables": [
+    { "id": "folk",
+      "given": {
+        "male": { "head": [ "Al", "Bran", "Cor", "Dag", "Ed", "Fen", "Gar", "Hal", "Ivo", "Jor", "Kel", "Lor", "Mar", "Nob", "Os", "Per", "Rud", "Sev", "Tam", "Ulf", "Var", "Wen", "Yor", "Bor", "Tor", "Hen", "Ard", "Gel" ],
+                  "middle": [ "a", "e", "i", "o", "ar", "en" ], "middleChance": 0.25,
+                  "tail": [ "", "an", "ric", "dun", "mar", "ek", "ol", "wyn", "ald", "ost", "en", "is", "o", "um" ] },
+        "female": { "head": [ "Ae", "Bri", "Cal", "Del", "El", "Fia", "Gwen", "Hes", "Isa", "Jen", "Kea", "Lis", "Mira", "Nel", "Ora", "Pell", "Rhe", "Sel", "Tia", "Una", "Ves", "Wyn", "Ysa", "Ama", "Lune", "Sar", "Edi", "Ros" ],
+                    "middle": [ "a", "i", "e", "la", "ri" ], "middleChance": 0.25,
+                    "tail": [ "", "a", "ine", "wen", "ra", "lie", "na", "eth", "is", "ka", "elle", "y", "dra", "sa" ] }
+      },
+      "house": { "head": [ "Ash", "Birch", "Cold", "Deep", "Elm", "Fern", "Gray", "Hollow", "Iron", "Long", "Moss", "North", "Oak", "Pike", "Reed", "Stone", "Thorn", "Under", "Vale", "West", "Wolf", "Black", "Brook", "Hart" ],
+                 "middle": [ "en", "er" ], "middleChance": 0.1,
+                 "tail": [ "ford", "wick", "by", "ley", "holt", "mere", "dale", "barrow", "ridge", "well", "croft", "field", "stead", "wood" ] } }
+  ]
+}
