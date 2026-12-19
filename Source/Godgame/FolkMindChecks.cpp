@@ -384,11 +384,11 @@ void Attach(FLifeBook& B,FFolkMap& M)
         }
         case EFolkEvent::Lesson:
             if(E.Who==Me){B.Learned.FindOrAdd(E.Whom)++;B.Why.Add(E.Whom,TEXT("who had taught them"));
-                B.Line(Day()+FString::Printf(TEXT("learned what is %s from %s."),*FString(E.Detail<Matter::StudyCount?Matter::Studies[E.Detail]->Property:TEXT("?")).ToLower(),*Name(V,E.Whom)));}
+                B.Line(Day()+FString::Printf(TEXT("learned from %s which things are %s."),*Name(V,E.Whom),*FString(E.Detail<Matter::StudyCount?Matter::Studies[E.Detail]->Property:TEXT("?")).ToLower()));}
             else if(E.Whom==Me){B.Taught.FindOrAdd(E.Who)++;B.Why.Add(E.Who,TEXT("whom they had taught"));}
             break;
         case EFolkEvent::Discovery:
-            if(E.Who==Me)B.Line(Day()+FString::Printf(TEXT("found out on their own what is %s."),*FString(E.Detail<Matter::StudyCount?Matter::Studies[E.Detail]->Property:TEXT("?")).ToLower()));
+            if(E.Who==Me)B.Line(Day()+FString::Printf(TEXT("worked out on their own which things are %s."),*FString(E.Detail<Matter::StudyCount?Matter::Studies[E.Detail]->Property:TEXT("?")).ToLower()));
             break;
         case EFolkEvent::Made: if(E.Who==Me)B.Made++;break;
         case EFolkEvent::Given:
@@ -530,7 +530,14 @@ FString WriteLife(const AGenesis& P,const FFolkRules& Rules,int Salt,int Years,c
     const auto& V0=M.Villages[Village];
     if(const int S=MindSlot(V0,Id);S>=0){
         const auto& F=V0.Folk[S];
-        B.Line(FString::Printf(TEXT("  Day 0: among the founders of the village, aged %d."),M.Age(F)/FMath::Max(1,M.DaysPerYear)));
+        // Who they began with: a founder's partner and children are already there on day 0.
+        const auto& R=M.Catalogue();
+        TArray<FString> Kids;
+        for(const auto& C:V0.Folk)if(C.Alive()&&(C.Life.Parent==Id||C.Father==Id))Kids.Add(FolkName(R,V0,C.Life.Id));
+        FString With;
+        if(V0.Folk.IsValidIndex(F.Partner)&&V0.Folk[F.Partner].Alive())With+=TEXT(", with their partner ")+FolkName(R,V0,V0.Folk[F.Partner].Life.Id);
+        if(!Kids.IsEmpty())With+=(With.IsEmpty()?TEXT(", with "):TEXT(" and "))+FString(Kids.Num()==1?TEXT("their child "):TEXT("their children "))+FString::Join(Kids,TEXT(", "));
+        B.Line(FString::Printf(TEXT("  Day 0: among the founders of the village, aged %d%s."),M.Age(F)/FMath::Max(1,M.DaysPerYear),*With));
     }
     while(M.Day<Days){
         M.Advance(M.Day+1);

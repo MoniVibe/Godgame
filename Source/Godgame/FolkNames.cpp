@@ -17,6 +17,15 @@ FString Pick(const FFolkNamePart& P,uint32 Key)
     if(!P.Middle.IsEmpty()&&int(H%1000u)<P.MiddleQ)S+=P.Middle[(H>>10)%uint32(P.Middle.Num())];
     H=FolkMix(H^0x7461696cu);
     S+=P.Tail[H%uint32(P.Tail.Num())];
+    // Where syllables meet, a letter tripled or three vowels in a row are not sayable: drop the extra letter.
+    auto Vowel=[](TCHAR C){C=FChar::ToLower(C);return C=='a'||C=='e'||C=='i'||C=='o'||C=='u'||C=='y';};
+    FString Out;
+    for(const TCHAR C:S){
+        const int N=Out.Len();
+        if(N>=2&&((FChar::ToLower(C)==FChar::ToLower(Out[N-1])&&FChar::ToLower(C)==FChar::ToLower(Out[N-2]))||(Vowel(C)&&Vowel(Out[N-1])&&Vowel(Out[N-2]))))continue;
+        Out.AppendChar(C);
+    }
+    S=MoveTemp(Out);
     if(!S.IsEmpty())S[0]=FChar::ToUpper(S[0]);
     return S;
 }
