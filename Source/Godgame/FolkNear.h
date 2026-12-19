@@ -41,6 +41,7 @@ struct FFolkNearLaw
     // Camera and drawing.
     double CloseLookDeg=55;         // close view: camera tilt from straight down (the overview keeps FolkView.LookDeg)
     double MinHeightM=120,LabelAboveM=1500; // lowest zoom of the overview, the village label only above this
+    float RefitLegendU=4;           // design units: a legend taller or shorter by more than this refits the close view
     float BandU=150,FitGapU=10;     // folded panels and legend share a top band this tall; the fitted village keeps this gap from band and dock
     float DockU=82;                 // the dock's band at the bottom, in design units
     double FitMarginM=6;            // the fitted view reaches this far past the outermost person (start and goal of every walk)
@@ -183,6 +184,7 @@ struct FFolkTree
     struct FNode
     {
         int32 Id=0,House=0,Mother=0,Father=0;
+        bool ByFather=true; // the kind takes its house from the father (else the mother)
         int16 Slot=-1;      // living: village slot
         int32 Row=-1;       // dead: index in the village's ledger (V.Dead)
         bool Outside=false; // a living partner from another house

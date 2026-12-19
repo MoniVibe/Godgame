@@ -764,6 +764,9 @@ void FFolkNear::Trees(const FFolkMap& M,int InVillage,int Slot,FFolkTree& Out)
     const auto& F=V.Folk[Slot];
     const int32 H=F.House;
     Out.Id=F.Life.Id;Out.House=H;Out.Founder=H;
+    // A child takes the house of the parent its kind names (folk-kinds.json `house`); a founding pair share one house.
+    const auto& Kinds=M.Catalogue().Heredity.Kinds;
+    auto ByFather=[&](uint8 Kind){return !Kinds.IsValidIndex(Kind)||Kinds[Kind].House==EFolkLine::Father;};
     // Every member: the living whose House it is, and the ledger's dead whose House it is.
     TMap<int32,int16> SlotOf;SlotOf.Reserve(V.Living);
     TArray<FNode> All;
@@ -772,19 +775,19 @@ void FFolkNear::Trees(const FFolkMap& M,int InVillage,int Slot,FFolkTree& Out)
         if(!O.Alive())continue;
         SlotOf.Add(O.Life.Id,int16(S));
         if(O.House!=H)continue;
-        FNode N;N.Id=O.Life.Id;N.House=H;N.Mother=O.Life.Parent;N.Father=O.Father;N.Slot=int16(S);
+        FNode N;N.Id=O.Life.Id;N.House=H;N.Mother=O.Life.Parent;N.Father=O.Father;N.Slot=int16(S);N.ByFather=ByFather(O.Kind);
         All.Add(N);++Out.Living;
         if(N.Id==H)Out.FounderSlot=int16(S);
     }
     for(int R=0;R<V.Dead.Num();R++){
         const auto& D=V.Dead[R];
         if(D.House!=H)continue;
-        FNode N;N.Id=D.Id;N.House=H;N.Mother=D.Mother;N.Father=D.Father;N.Row=R;
+        FNode N;N.Id=D.Id;N.House=H;N.Mother=D.Mother;N.Father=D.Father;N.Row=R;N.ByFather=ByFather(D.Kind);
         All.Add(N);++Out.Dead;
         if(N.Id==H)Out.FounderRow=R;
     }
     Out.Members=All.Num();
-    // Generations down the tree parent (the mother if she is of the house, else the father). Ids do not order a line: the
+    // Generations down the tree parent: the parent the house came by (the father or the mother, as the kind says), else the other parent if of the house. Ids do not order a line: the
     // founding generation's parents were given ids after their children. A loop of stored parents (none is expected) is cut
     // where it closes, so every walk ends.
     All.Sort([](const FNode& A,const FNode& B){return A.Id<B.Id;});
@@ -793,8 +796,9 @@ void FFolkNear::Trees(const FFolkMap& M,int InVillage,int Slot,FFolkTree& Out)
     TArray<int32> Up;Up.Init(INDEX_NONE,All.Num());
     for(int I=0;I<All.Num();I++){
         const auto& N=All[I];
-        const int32* P=N.Mother?Index.Find(N.Mother):nullptr;
-        if(!P&&N.Father)P=Index.Find(N.Father);
+        const int32 First=N.ByFather?N.Father:N.Mother,Second=N.ByFather?N.Mother:N.Father;
+        const int32* P=First?Index.Find(First):nullptr;
+        if(!P&&Second)P=Index.Find(Second);
         if(P&&*P!=I)Up[I]=*P;
     }
     {
@@ -1724,7 +1728,8 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
         Lay(Items,ItemRows);Lay(Links,LinkRows);
         const int Head=Chosen?3:2;
         const float Height=Pad*2+Row*Head+(ItemRows.Num()+LinkRows.Num())*Row;
-        UI.Card(X,Y,Width,Height,Aqua);FolkCovers.Add(FBox2D(FVector2D(X,Y)*UI.U,FVector2D(X+Width,Y+Height)*UI.U));FolkLegendBottomU=Y+Height;
+        UI.Card(X,Y,Width,Height,Aqua);FolkCovers.Add(FBox2D(FVector2D(X,Y)*UI.U,FVector2D(X+Width,Y+Height)*UI.U));{const float Was=FolkLegendBottomU;FolkLegendBottomU=Y+Height; // a legend that grows or shrinks moves the open area: fit again unless steered or zoomed
+            if(FMath::Abs(FolkLegendBottomU-Was)>FolkNearLaw.RefitLegendU&&!FolkSteer&&!FolkFollow&&FMath::IsNearlyEqual(Requested,FolkFitHeight,1.))FolkRefit=true;}
         static const TCHAR* ShowNames[]={TEXT("family"),TEXT("regard"),TEXT("both")};
         static_assert(UE_ARRAY_COUNT(ShowNames)==int(EFolkLines::Count));
         UI.Text(FString::Printf(TEXT("%d circles, one per living person    /    colour: %s    /    lines: %s    /    days x%d"),Near.Living,TintNames[int(Near.Tint)],

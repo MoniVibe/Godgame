@@ -852,7 +852,13 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                     if(N.Outside)continue;
                     for(const int32 Pa:{N.Mother,N.Father})if(Pa&&NodeOf.Contains(Pa))MissingJoin+=!Joined.Contains(uint64(uint32(Pa))<<32|uint32(N.Id));
                     // Generation: one below the tree parent (the mother if of the house, else the father), when that parent is drawn.
-                    const int32 Up=N.Mother&&Member.Contains(N.Mother)?N.Mother:N.Father&&Member.Contains(N.Father)?N.Father:0;
+                    // The tree parent: the parent the kind takes its house from, else the other if of the house.
+                    const int* Own2=Member.Find(N.Id);
+                    const uint8 Kind=*Own2>=0?V.Folk[*Own2].Kind:V.Dead[-*Own2-1].Kind;
+                    const auto& Kinds=Aged.Catalogue().Heredity.Kinds;
+                    const bool Paternal=!Kinds.IsValidIndex(Kind)||Kinds[Kind].House==EFolkLine::Father;
+                    const int32 First=Paternal?N.Father:N.Mother,Second=Paternal?N.Mother:N.Father;
+                    const int32 Up=First&&Member.Contains(First)?First:Second&&Member.Contains(Second)?Second:0;
                     const int GenBefore=WrongGen;
                     if(Up&&NodeOf.Contains(Up))WrongGen+=N.Gen!=T.Nodes[NodeOf[Up]].Gen+1;
                     else if(!Up)WrongGen+=N.Gen!=0;
