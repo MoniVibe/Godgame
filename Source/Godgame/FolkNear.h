@@ -95,11 +95,29 @@ struct FFolkNearLaw
     // at 1).
     static constexpr int Rates=4;
     int DayRates[Rates]{1,4,16,64};
+    // The selection ring round the selected person, in design units, from their disc's width in design units.
+    float SelectRingU(float WidthU) const{return FMath::Max(11.f,WidthU*1.1f);}
+    // Houses. The selected person's house (line of descent) on the ground: a line from each living parent to each living
+    // child of the house, and a mark on its founder while alive. Its family tree in a panel along the bottom: generations
+    // from the founder down, the living filled in their circle's colour, the dead hollow.
+    FColor Descent{255,214,150};    // parent to child among the living of the house
+    float DescentU=1.7f;            // its width (with the link outline on each side)
+    FColor Founder{255,200,40};     // the founder's mark, a diamond beside the disc
+    float FounderU=6.5f;
+    int TreeNodes=120;              // house members drawn at most (partners from other houses beside them come on top); the rest are counted
+    float TreeU=236;                // the tree panel's height along the bottom, above the dock (the fitted village keeps clear of it)
+    float TreeCardU=380;            // the house card at the panel's left
+    float TreeHeadU=34;             // the tree's header row
+    float TreeGapU=24;              // gap between neighbours in a generation at most; a wider tree narrows it to fit
+    float TreeNodeU=7,TreeNodeMinU=2.6f; // node radius at the widest gap, and at least
+    FColor TreeLine{170,178,196};   // parent to child in the tree
+    FColor Outside{120,124,136};    // the ring of a partner from another house, drawn beside their partner
 };
 inline constexpr FFolkNearLaw FolkNearLaw{};
 // What the circle's colour shows: nothing, house (line of descent), what they are doing, unfed days.
-// Standing: how regarded each is in the village; Regard: how each regards the selected person (offered while one is).
-enum class EFolkTint:uint8 { None,House,Doing,Hunger,Standing,Regard,Count };
+// Standing: how regarded each is in the village; Regard: how each regards the selected person (offered while one is);
+// HouseRegard: how each who holds a stored tie toward the shown house regards it (offered while a house is shown).
+enum class EFolkTint:uint8 { None,House,Doing,Hunger,Standing,Regard,HouseRegard,Count };
 // What the lines from the selected person show.
 enum class EFolkLines:uint8 { Family,Regard,Both,Count };
 // The label of a person on screen. Ids now; names replace them here when the simulation stores them.
@@ -152,6 +170,43 @@ struct FFolkWeb
     int32 God=0;int Belief=0;   // the god they believe in (regard at least the ties file's Believe), 0 none
     double Ms=0;                // the rebuild's cost
 };
+// One house of a village as ranked: the sum of its living members' standing (FFolkMap::HouseStanding), its living, and its
+// most regarded living member (of equals, the lowest slot).
+struct FFolkHouseRow {int32 House=0;int64 Standing=0;int Living=0;int16 Top=-1;};
+// The selected person's house as a family tree, from stored links only: the living whose House it is, the dead of the
+// village's ledger whose House it is, and the living partners of its living members who belong to another house (Outside).
+// Each node's tree parent is its parent in the house (the mother if she is of the house, else the father); its row is its
+// generation below the founder (or below the oldest known member of a line whose parent is not of the house). Rebuilt
+// when the person, the day, the tie list or a god act changes.
+struct FFolkTree
+{
+    struct FNode
+    {
+        int32 Id=0,House=0,Mother=0,Father=0;
+        int16 Slot=-1;      // living: village slot
+        int32 Row=-1;       // dead: index in the village's ledger (V.Dead)
+        bool Outside=false; // a living partner from another house
+        int Gen=0,Parent=-1;// generation; the tree parent's node, -1 for none shown
+        int Beside=-1;      // Outside: the member's node they partner
+        double X=0;         // place in its row, in neighbour gaps from the tree's left
+    };
+    struct FJoin {int A=-1,B=-1;bool Partner=false;}; // A is a parent of B, or A and B are partners
+    const FFolkMap* Map=nullptr;
+    int Village=-1,Slot=-1,Day=-1,TieCount=-1,Applied=-1,StandingDay=-1;
+    int32 Id=0,House=0;
+    TArray<FNode> Nodes;
+    TArray<FJoin> Joins;
+    TArray<TPair<int16,int16>> Descent; // every living parent and living child of the house, by slot (the ground's lines)
+    int Members=0,Living=0,Dead=0,Hidden=0,Generations=0,Width=0; // members in all, living, dead in the ledger, members not drawn, rows, gaps across
+    int32 Founder=0;int16 FounderSlot=-1;int32 FounderRow=-1; // founder id; their slot if living or ledger row if dead
+    int64 Standing=0;int Rank=0,Houses=0; // the house's standing, its place among the village's houses (1 = most), houses with living
+    int Warm=0,Cold=0;                    // people holding warm, cold regard toward the house (through a stored tie)
+    TArray<TPair<int32,int>> Resents,ResentedBy; // houses its members resent and houses whose members resent it, with how many
+    TArray<int16,TInlineAllocator<16>> Heirs; // who inherits from the selected person now, by the simulation's own rule (FFolkMap::Heirs)
+    bool HeirRows=true;                   // the ties file has heir rows (none: everything goes to the granary)
+    double Ms=0;
+    int Find(int32 NodeId) const{return Nodes.IndexOfByPredicate([&](const FNode& N){return N.Id==NodeId&&!N.Outside;});}
+};
 // A village's ground plan, from its key and founding size. Positions are metres east and north of the centre.
 struct FFolkNearLayout
 {
@@ -201,10 +256,15 @@ struct FFolkNear
     TArray<int16> Provider;   // by village slot: the adult who feeds this child, -1 for none
     TArray<int16> Beside;     // by village slot: whom this person stands beside (provider, teacher or courting partner), -1 for none
     TArray<int32> Moved;      // slots whose circle moved in the last step
-    TArray<TPair<int32,int32>> Houses; // house colour groups in order: founder id, living members here
+    TArray<FFolkHouseRow> Houses;      // house colour groups, ranked by standing (the leading houses list)
     TArray<FFolkNearDisc> Discs; // the last drawn frame's discs, far first; a click picks from these
     FFolkFamily Kin;             // the selected person's family as last drawn
     FFolkWeb Web;                // the selected person's regard web as last drawn
+    FFolkTree Tree;              // the shown house as last drawn
+    // The tree panel as last drawn, in design units (Unit pixels each): the panel, each node's centre, the node radius.
+    FBox2D TreeBox=FBox2D(ForceInit);TArray<FVector2D> TreeAt;float TreeRadius=0,TreeUnit=1;
+    TArray<TPair<FBox2D,int32>> HouseRows; // the leading houses list's rows as last drawn (design units), by house
+    TArray<uint8> Holds;         // HouseRegard: by slot, whether they hold a stored tie toward the house
     // The colour modes' values by slot: standing, or regard toward the selected person (Shaded says for whom and when).
     TArray<int16> Value;
     int32 ShadedFor=-1;int ShadedDay=-1;EFolkTint ShadedTint=EFolkTint::None;int ShadedTies=-1;
@@ -238,6 +298,20 @@ struct FFolkNear
     int Edge(int K) const;
     // The selected person's regard web.
     static void Webs(const FFolkMap& M,int Village,int Slot,FFolkWeb& Out);
+    // Whether the colour shows a diverging regard (toward the selected person or the shown house).
+    bool Diverging() const{return ShadedTint==EFolkTint::Regard||ShadedTint==EFolkTint::HouseRegard;}
+    // The village's houses with living members, ranked by standing (then living, then founder id).
+    static void RankHouses(const FFolkMap& M,const FSettlement& V,TArray<FFolkHouseRow>& Out);
+    // The selected person's house as a tree, its ground lines and its card.
+    static void Trees(const FFolkMap& M,int Village,int Slot,FFolkTree& Out);
+    // Where each node of the tree stands in a panel (design units), and the node radius there.
+    static void PlaceTree(const FFolkTree& Tree,FBox2D Panel,TArray<FVector2D>& At,float& Radius);
+    // The node under a point of the panel, -1 for none.
+    static int PickTree(TConstArrayView<FVector2D> At,float Radius,FVector2D P);
+    // The words pointing at a node shows: for the dead, born, died and what they died of, from their ledger row.
+    static FString TreeWords(const FFolkMap& M,const FSettlement& V,const FFolkTree& Tree,int Node);
+    // A box moved down by Step until it overlaps none of Placed (at most Tries steps).
+    static FBox2D Clear(TConstArrayView<FBox2D> Placed,FBox2D Box,float Step,int Tries=12);
     // Who an event names, by id: up to two people. Birth names the child and its mother; Act none (it touches the village).
     static int Named(const FFolkEvent& E,int32 Ids[2]);
     // The few plain words a mark shows.
@@ -282,10 +356,18 @@ namespace Biosphere
 // The close view's picture from Near.Discs: discs, house rings, family lines and the hovered disc's outline, into one
 // brush in design units (Size: the screen in design units). Returns the family lines painted.
 // What one painting drew: lines from the selected person (family and regard), leader pips, close and resent marks.
-struct FFolkNearPainted {int Lines=0,Family=0,Regard=0,Pips=0,Extremes=0;};
-// Lines says what the selected person's lines show; Web is their regard web (lines and colour modes need it).
+// Descent: parent-to-child lines of the shown house; Founder: its founder's mark; SelectedPip: where the selected person's
+// leader pip went (above their selection ring), if they lead.
+struct FFolkNearPainted {int Lines=0,Family=0,Regard=0,Pips=0,Extremes=0,Descent=0,Founder=0,Rings=0;bool SelectedLeads=false;FVector2D SelectedPip=FVector2D::ZeroVector;};
+// Lines says what the selected person's lines show; Web is their regard web (lines and colour modes need it); Tree is the
+// shown house (its rings, descent lines and founder show whatever the lines show).
 int PaintFolkNear(Illumination::FBrush& Brush,float Unit,FVector2D Size,const FFolkNear& Near,const FFolkFamily* Family,int Hover,
-    EFolkLines Lines=EFolkLines::Family,const FFolkWeb* Web=nullptr,FFolkNearPainted* Out=nullptr);
+    EFolkLines Lines=EFolkLines::Family,const FFolkWeb* Web=nullptr,FFolkNearPainted* Out=nullptr,const FFolkTree* Tree=nullptr);
+// The colour a person's circle has now (the tree's living nodes wear it too).
+FColor FolkDiscColour(const FFolkNear& Near,int Slot);
+// The tree in its panel (design units): joins, then nodes; the selected person highlighted, the hovered node outlined.
+// Returns the nodes painted.
+int PaintFolkTree(Illumination::FBrush& Brush,const FFolkNear& Near,const FFolkTree& Tree,TConstArrayView<FVector2D> At,float Radius,int Hover);
 // The marks of things happening through this camera: a ring at each person, a line between two, fading out; Labels gets
 // where each mark's words go (design units). Returns the marks painted (a mark with someone behind the camera is not).
 struct FFolkNearLabel {FVector2D At;const FString* Text=nullptr;float Fade=1;};

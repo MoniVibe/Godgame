@@ -361,6 +361,7 @@ public:
     bool FolkPanels=false;                    // full panels in the close view (folded to slim strips otherwise)
     uint8 FolkTint=2;                         // Biosphere::EFolkTint; the close view opens on what people are doing
     uint8 FolkLines=2;                        // Biosphere::EFolkLines: what the selected person's lines show (L cycles)
+    bool FolkHouse=false;                     // the selected person's house shows: its tree panel, ground lines and card (B)
     uint8 FolkRate=0;                         // index into FolkNearLaw.DayRates: how fast local days pass in a village (- and =)
     FVector2D FolkAim{0,0};                   // close view aim, metres east and north of the village centre
     double FolkNearMs=0;                      // CPU time of the last close-view step
@@ -382,6 +383,8 @@ public:
     double FolkDrawMs=0;                      // CPU time of the last close-view drawing (discs, rings, lines, tags, legend)
     Biosphere::FFolkNearEye FolkEye(double HeightM,FVector2D Aim) const; // the close-view camera once settled at this height and aim
     FVector2D FolkOpenCentre() const;         // pixels: the middle of the screen's open area
+    float FolkOpenBottom() const;             // design units: the open area's lower edge
+    bool FolkPanelClick(FVector2D Px);        // a click on the tree panel or the leading houses list: true when it took it
     FVector2D FolkFollowAim() const;          // the aim that puts the selected person at the open area's centre
     void FolkShift(FVector2D Pixels);         // slide the close view so the ground moves by -Pixels
     bool WatchMigration(bool Next=false);

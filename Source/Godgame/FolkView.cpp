@@ -226,7 +226,9 @@ void AGenesis::TickVillage(float Dt)
         for(const auto& B:FolkCovers)Panel|=B.IsInsideOrOn(Mouse);
         const bool Ground=FolkClose&&!Panel;
         FolkPointer=Ground?Mouse:FVector2D(-1,-1);
-        if(Ground&&Key(EKeys::LeftMouseButton)){FolkPress=Mouse;FolkDragging=false;}
+        // The tree panel and the leading houses list take their own clicks; the ground takes the rest.
+        if(FolkClose&&Key(EKeys::LeftMouseButton)&&FolkPanelClick(Mouse)){}
+        else if(Ground&&Key(EKeys::LeftMouseButton)){FolkPress=Mouse;FolkDragging=false;}
         if(FolkPress.X>=0){
             if(Down(EKeys::LeftMouseButton)&&Mouse.X>=0){
                 if(!FolkDragging&&FVector2D::Distance(Mouse,FolkPress)>Law.DragPx*Px)FolkDragging=true;
@@ -266,9 +268,11 @@ void AGenesis::TickVillage(float Dt)
         // Colour by regard toward the selected person is offered only while someone is selected.
         const bool Someone=Folk->Villages[FolkVisit].Folk.IsValidIndex(FolkPerson)&&Folk->Villages[FolkVisit].Folk[FolkPerson].Alive();
         do FolkTint=uint8((FolkTint+1)%int(Biosphere::EFolkTint::Count));
-        while(!Someone&&FolkTint==uint8(Biosphere::EFolkTint::Regard));
+        while((!Someone&&FolkTint==uint8(Biosphere::EFolkTint::Regard))||(!(Someone&&FolkHouse)&&FolkTint==uint8(Biosphere::EFolkTint::HouseRegard)));
     }
     if(Key(EKeys::L))FolkLines=uint8((FolkLines+1)%int(Biosphere::EFolkLines::Count));
+    // The selected person's house: its tree panel along the bottom, its lines on the ground; the view fits above the panel.
+    if(Key(EKeys::B)){FolkHouse=!FolkHouse;if(FolkClose)EnterFolkClose(false);}
     // How fast local days pass here: - slower, = faster, through the law's fixed rates.
     if(Key(EKeys::Hyphen)&&FolkRate>0)--FolkRate;
     if(Key(EKeys::Equals)&&FolkRate+1<Biosphere::FFolkNearLaw::Rates)++FolkRate;
@@ -685,7 +689,7 @@ void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
     const FString Rate=FString::Printf(TEXT("Days x%d"),FolkNearLaw.DayRates[FMath::Clamp<int>(FolkRate,0,FFolkNearLaw::Rates-1)]);
     if(FolkClose)
         UI.Dock({{TEXT("Up"),TEXT("Village")},{TEXT("Click"),TEXT("Person")},{TEXT("Tab"),TEXT("Next")},{TEXT("F"),FolkFollow?TEXT("Let go"):TEXT("Follow")},
-            {TEXT("WASD"),TEXT("Pan")},{TEXT("V"),TEXT("Overview")},{TEXT("C"),TEXT("Colour")},{TEXT("L"),TEXT("Lines")},{TEXT("I"),FolkPanels?TEXT("Fold panels"):TEXT("Panels")},
+            {TEXT("WASD"),TEXT("Pan")},{TEXT("V"),TEXT("Overview")},{TEXT("C"),TEXT("Colour")},{TEXT("L"),TEXT("Lines")},{TEXT("B"),FolkHouse?TEXT("Hide house"):TEXT("House")},{TEXT("I"),FolkPanels?TEXT("Fold panels"):TEXT("Panels")},
             {TEXT("-  ="),*Rate},{TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},{TEXT("Esc"),Esc}});
     else // the overview has no folded panels and no discs to pick
         UI.Dock({{TEXT("Up"),TEXT("Next village")},{TEXT("Down"),TEXT("Previous")},{TEXT("Tab"),FolkJournal?TEXT("Next person"):TEXT("Journal")},
