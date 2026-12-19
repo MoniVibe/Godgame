@@ -172,6 +172,33 @@ EFaunaAct FFaunaSouls::Choose(const FSoul& Soul,TConstArrayView<FFaunaOffer> Off
 {
     if(Offers.IsEmpty())return EFaunaAct::Count;
     if(Offers.Num()==1||!Ready)return Offers[0].Act;
+    // The same pick as FSoulPolicy::Evaluate (score, rank tie-break, holding
+    // within the commitment margin) without building a verdict, for the
+    // common case: order-obeying options, a valid soul, no repeated option.
+    // Anything else goes through Evaluate itself.
+    bool Plain=Offers.Num()<=8;
+    for(int A=0;Plain&&A<SoulAxes;A++)Plain=FMath::Abs(int(Soul.Q[A]))<=Policy.Scale;
+    for(int I=0;Plain&&I<Offers.Num();I++){
+        Plain=Policy.Options[Option[int(Offers[I].Act)]].ObeysOrder;
+        for(int J=0;Plain&&J<I;J++)Plain=Offers[J].Act!=Offers[I].Act;
+    }
+    if(Plain){
+        int Best=-1,BestScore=0,BestRank=0,HeldScore=0;
+        bool HasHeld=false;
+        for(int I=0;I<Offers.Num();I++){
+            const auto& O=Policy.Options[Option[int(Offers[I].Act)]];
+            int Match=0;
+            for(int K=0;K<O.TagCount;K++){
+                const int A=O.Tagged[K];
+                Match+=Soul.Q[A]*O.Tags.Q[A]*Policy.Weights[A]/(Policy.Scale*Policy.Scale);
+            }
+            const int Score=FMath::Clamp(Offers[I].Worth,0,Policy.Scale)*(Policy.Scale+Match)/Policy.Scale;
+            if(Best<0||Score>BestScore||(Score==BestScore&&O.Rank<BestRank)){Best=I;BestScore=Score;BestRank=O.Rank;}
+            if(Offers[I].Act==Held){HasHeld=true;HeldScore=Score;}
+        }
+        if(HasHeld&&Offers[Best].Act!=Held&&BestScore-HeldScore<=Policy.CommitmentMargin)return Held;
+        return Offers[Best].Act;
+    }
     TArray<FSoulChoice,TInlineAllocator<8>> Choices;
     for(const auto& O:Offers)Choices.Add({Option[int(O.Act)],FMath::Clamp(O.Worth,0,Policy.Scale)});
     const auto Verdict=Policy.Evaluate(Soul,Choices,Held==EFaunaAct::Count?INDEX_NONE:Option[int(Held)]);

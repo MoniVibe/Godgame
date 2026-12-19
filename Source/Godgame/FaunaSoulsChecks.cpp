@@ -393,6 +393,32 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
         TestTrue(TEXT("Costs are measured"),FMath::IsFinite(Best)&&Best>0&&DayS>0);
     }
 
+    // g2. Choose's short path picks exactly what the contract's Evaluate picks.
+    {
+        FRandomStream Dice(0x63686f73);
+        const EFaunaAct Pool[]={EFaunaAct::Flee,EFaunaAct::Leave,EFaunaAct::Guard,EFaunaAct::Charge,EFaunaAct::Hide,EFaunaAct::Bolt,
+            EFaunaAct::Hunt,EFaunaAct::Rest,EFaunaAct::Press,EFaunaAct::Withdraw};
+        const int PoolN=UE_ARRAY_COUNT(Pool);
+        int Cases=0,Same=0;
+        for(int T=0;T<20000;T++){
+            FSoul S;
+            for(int A=0;A<SoulAxes;A++)S.Q[A]=int16(Dice.RandRange(-1000,1000));
+            TArray<FFaunaOffer,TInlineAllocator<4>> Offers;
+            const int N=Dice.RandRange(2,4);
+            int First=Dice.RandRange(0,PoolN-1);
+            for(int K=0;K<N;K++)Offers.Add({Pool[(First+K*3)%PoolN],Dice.RandRange(0,1000)});
+            if(T%7==0)Offers[1].Worth=Offers[0].Worth; // ties
+            const EFaunaAct Held=Dice.FRand()<.4f?Offers[Dice.RandRange(0,N-1)].Act:EFaunaAct::Count;
+            TArray<FSoulChoice,TInlineAllocator<4>> Choices;
+            for(const auto& O:Offers)Choices.Add({Souls.Option[int(O.Act)],O.Worth});
+            const auto V=Souls.Policy.Evaluate(S,Choices,Held==EFaunaAct::Count?INDEX_NONE:Souls.Option[int(Held)]);
+            EFaunaAct Want=Offers[0].Act;
+            if(V.HasPick)for(const auto& O:Offers)if(Souls.Option[int(O.Act)]==V.Pick.Option)Want=O.Act;
+            ++Cases;Same+=Souls.Choose(S,Offers,Held)==Want;
+        }
+        UE_LOG(LogTemp,Display,TEXT("FaunaSouls g2 choose cases=%d same_as_evaluate=%d"),Cases,Same);
+        TestEqual(TEXT("Choose picks exactly what Evaluate picks"),Same,Cases);
+    }
     // i. Bad data fails with file, row and field.
     {
         FString Text,Contract,Axes,Error;
