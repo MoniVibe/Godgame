@@ -2335,7 +2335,7 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
         }
     }
     // Stories to watch at the left, below the top band: built again when the village's day, memories, ties or a god act change.
-    Near.StoryRows.Reset();
+    Near.StoryRows.Reset();Near.StoryBox=FBox2D(ForceInit);
     {
         const float Was=FolkStoriesRightU;
         FolkStoriesRightU=0;
@@ -2352,11 +2352,12 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
             const int Rows=FMath::Min(St.List.Num(),Fit);
             const float SH=Pad*2+Head+FMath::Max(1,Rows)*RowH+(St.List.Num()>Rows?18:0);
             UI.Card(SX,SY,SW,SH,Gold);FolkCovers.Add(FBox2D(FVector2D(SX,SY)*UI.U,FVector2D(SX+SW,SY+SH)*UI.U));
-            FolkStoriesRightU=SX+SW;
+            FolkStoriesRightU=SX+SW;Near.StoryBox=FBox2D(FVector2D(SX,SY),FVector2D(SX+SW,SY+SH));
+            FolkStoryFirst=FMath::Clamp(FolkStoryFirst,0,FMath::Max(0,St.List.Num()-Rows));
             UI.Text(TEXT("stories to watch    /    click to follow"),SX+Pad,SY+Pad+9,L.StoryLineU,Slate,0,SW-Pad*2);
             if(St.List.IsEmpty())UI.Text(TEXT("nobody fits a story today"),SX+Pad,SY+Pad+Head+RowH*.4f,L.StoryHeadU,Ivory);
             for(int K=0;K<Rows;K++){
-                const auto& S=St.List[K];
+                const auto& S=St.List[FolkStoryFirst+K];
                 const float RY=SY+Pad+Head+K*RowH;
                 const bool On=S.Slot==FolkPerson;
                 if(On)UI.Rect(SX+4,RY,SW-8,RowH-2,Aqua.CopyWithNewOpacity(.18f));
@@ -2364,7 +2365,7 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
                 UI.Text(S.Line,SX+Pad,RY+29,L.StoryLineU,Slate.CopyWithNewOpacity(1.f)*1.25f,0,SW-Pad*2);
                 Near.StoryRows.Add({FBox2D(FVector2D(SX,RY),FVector2D(SX+SW,RY+RowH)),S.Slot});
             }
-            if(St.List.Num()>Rows)UI.Text(FString::Printf(TEXT("%d more stories"),St.List.Num()-Rows),SX+Pad,SY+SH-Pad-6,L.StoryLineU,Slate);
+            if(St.List.Num()>Rows)UI.Text(FString::Printf(TEXT("stories %d to %d of %d    /    wheel scrolls"),FolkStoryFirst+1,FolkStoryFirst+Rows,St.List.Num()),SX+Pad,SY+SH-Pad-6,L.StoryLineU,Slate);
         }
         // Circles (G), in the same place: one row each, largest first; a click fits the view to the circle, its hub's name follows them.
         Near.CircleRows.Reset();
@@ -2841,9 +2842,11 @@ bool AGenesis::FolkTreeWheel(FVector2D Px,int Notches)
 {
     // The wheel over the tree panel zooms the tree about the pointer: the part of the tree under it stays under it.
     using namespace Biosphere;
-    if(!FolkNear||!FolkHouseShown||Px.X<0||!Notches)return false;
+    if(!FolkNear||Px.X<0||!Notches)return false;
     auto& Near=*FolkNear;
     const FVector2D P=Px/FMath::Max(.01f,Near.TreeUnit);
+    if(Near.StoryBox.bIsValid&&Near.StoryBox.IsInsideOrOn(P)){FolkStoryFirst=FMath::Max(0,FolkStoryFirst-Notches);return true;} // over the stories: scroll (clamped when drawn)
+    if(!FolkHouseShown)return false;
     if(!Near.TreeBox.bIsValid||!Near.TreeBox.IsInsideOrOn(P)||Near.Tree.Width<=0)return false;
     const auto& L=FolkNearLaw;
     const double Wide=Near.TreeGap*Near.Tree.Width,Share=Wide>0?(P.X-Near.TreeLeft)/Wide:.5;

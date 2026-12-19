@@ -462,6 +462,7 @@ struct FFolkNear
     FFolkHeadline Headline;      // today in the village
     FFolkLog Log;                // the selected person's days since they were selected
     TArray<TPair<FBox2D,int16>> StoryRows; // the stories panel's rows as last drawn (design units), by slot
+    FBox2D StoryBox=FBox2D(ForceInit);     // the stories panel as last drawn (design units), invalid while closed
     // The tree panel as last drawn, in design units (Unit pixels each): the panel, each node's centre, the node radius.
     FBox2D TreeBox=FBox2D(ForceInit);TArray<FVector2D> TreeAt;float TreeRadius=0,TreeUnit=1;
     TArray<TPair<FBox2D,int32>> HouseRows; // the leading houses list's rows as last drawn (design units), by house

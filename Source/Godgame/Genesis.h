@@ -395,6 +395,7 @@ public:
     float FolkOpenBottom() const;             // design units: the open area's lower edge
     bool FolkPanelClick(FVector2D Px);
     bool FolkTreeWheel(FVector2D Px,int Notches); // the wheel over the tree panel zooms it (Notches > 0 in); true if it took the wheel
+    int FolkStoryFirst=0;                     // the stories panel's first row shown (the wheel over it scrolls)
     void FolkTreePan(FVector2D DeltaPx);          // a drag on the tree panel moves it sideways
     FVector2D FolkTreePress{-1,-1};               // where a drag on the tree panel began; negative for none        // a click on the tree panel or the leading houses list: true when it took it
     FVector2D FolkFollowAim() const;          // the aim that puts the selected person at the open area's centre

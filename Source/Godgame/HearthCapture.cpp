@@ -1742,10 +1742,11 @@ public:
                     for(int K=0;K<World->Folk->Catalogue().Sheet.Stats.Num();K++)if(World->Folk->Catalogue().Sheet.Stats[K].Id==TEXT("wits"))World->FolkStat=uint8(K);
                     World->FolkCaption=TEXT("Wits now: learning and memory, held back by any mark on thought");
                 }
-                if(Frame==Panel){World->FolkStories=true;World->EnterFolkClose(false);World->FolkCaption=TEXT("Stories (O) add the strongest, the sharpest, the most skilled and the most worn");}
+                if(Frame>=Panel&&Frame<Worn&&(Frame-Panel)%10==0)World->FolkStoryFirst=(Frame-Panel)/10; // scroll down a row at a time, as the wheel does
+                if(Frame==Panel){World->FolkStories=true;World->FolkStoryFirst=0;World->EnterFolkClose(false);World->FolkCaption=TEXT("Stories (O) add the strongest, the sharpest, the most skilled and the most worn");}
                 if(Frame==Worn&&Near){
                     const int16 Pick=StoryOf(EStoryRead::Worn);
-                    World->FolkStories=false;World->FolkPerson=Pick;World->FolkJournal=true;World->FolkTint=uint8(EFolkTint::Doing);World->FolkLines=uint8(EFolkLines::Family);
+                    World->FolkStories=false;World->FolkStoryFirst=0;World->FolkPerson=Pick;World->FolkJournal=true;World->FolkTint=uint8(EFolkTint::Doing);World->FolkLines=uint8(EFolkLines::Family);
                     World->FolkSteer=false;World->EnterFolkClose(false);
                     World->FolkCaption=TEXT("Their sheet: now, inborn where a mark holds it lower, and the mark in the simulation's words");
                     UE_LOG(LogTemp,Display,TEXT("Folk self worn slot=%d"),Pick);
