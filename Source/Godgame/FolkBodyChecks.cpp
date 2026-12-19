@@ -321,8 +321,8 @@ bool FFolkBodyCheck::RunTest(const FString& Params)
         int Marks=0;for(const auto& V:Fresh.Villages)Marks+=V.Marks.Num();
         int Flagged=0;for(const auto& V:Fresh.Villages)for(const auto& F:V.Folk)Flagged+=F.Alive()&&(F.Flags&FFolk::BodyFlag);
         UE_LOG(LogTemp,Display,TEXT("Folk body founding living=%d marks=%d marked_people=%d bodies=%d sizeof_folk=%d (180 before) bytes_per_mark=%d (disk 12) flag=Flags bit %d"),
-            Fresh.Living(),Marks,Flagged,Fresh.Bodies.Num(),int(sizeof(FFolk)),int(sizeof(FFolkMark)),FFolk::BodyFlag);
-        TestTrue(TEXT("Nobody has a mark at founding"),!Marks&&!Flagged&&!Fresh.Bodies.Num());
+            Fresh.Living(),Marks,Flagged,Fresh.BodyCount(),int(sizeof(FFolk)),int(sizeof(FFolkMark)),FFolk::BodyFlag);
+        TestTrue(TEXT("Nobody has a mark at founding"),!Marks&&!Flagged&&!Fresh.BodyCount());
         TestTrue(TEXT("The person record stays within 256 bytes (a body is one flag bit)"),sizeof(FFolk)<=256);
         TestTrue(TEXT("A mark is 12 bytes"),sizeof(FFolkMark)==12);
     }
@@ -389,7 +389,7 @@ bool FFolkBodyCheck::RunTest(const FString& Params)
             FolkFactors(A,Values,Forced);
             for(int K=0;K<FBodyCaps::Capacities;K++)Forced.Cap[K]=uint8(FMath::RoundToInt(Values[K]*255));
             Forced.Slot=int16(Slot);
-            B.Bodies.Add(Id,Forced);V.Folk[Slot].Flags|=FFolk::BodyFlag;
+            V.Bodies.Add(Id,Forced);V.Folk[Slot].Flags|=FFolk::BodyFlag;
             bool Ok=A.Capacities[C].Rules!=0;
             FString Moved;
             for(int R=0;R<int(EBodyRule::Count);R++){
@@ -400,7 +400,7 @@ bool FFolkBodyCheck::RunTest(const FString& Params)
                     Moved+=FString::Printf(TEXT("%s%s %.3f>%.3f"),Moved.IsEmpty()?TEXT(""):TEXT(","),RuleNames[R],Base[R],Now);
                 }else Ok&=Now==Base[R];
             }
-            B.Bodies.Remove(Id);V.Folk[Slot].Flags&=~FFolk::BodyFlag;
+            V.Bodies.Remove(Id);V.Folk[Slot].Flags&=~FFolk::BodyFlag;
             CapsRight+=Ok;
             UE_LOG(LogTemp,Display,TEXT("Folk body capacity=%s forced=%.2f rules=[%s] moves=%d"),*A.Capacities[C].Id,BodyLab.ForcedLow,*Moved,Ok);
         }
@@ -423,7 +423,7 @@ bool FFolkBodyCheck::RunTest(const FString& Params)
             FFolkBody Body;
             FolkFactors(A,Values,Body);
             for(int K=0;K<FBodyCaps::Capacities;K++)Body.Cap[K]=uint8(FMath::RoundToInt(Values[K]*255));
-            for(auto& V2:Forced.Villages)for(int I=0;I<V2.Folk.Num();I++)if(V2.Folk[I].Alive()){Body.Slot=int16(I);Forced.Bodies.Add(V2.Folk[I].Life.Id,Body);V2.Folk[I].Flags|=FFolk::BodyFlag;}
+            for(auto& V2:Forced.Villages)for(int I=0;I<V2.Folk.Num();I++)if(V2.Folk[I].Alive()){Body.Slot=int16(I);V2.Bodies.Add(V2.Folk[I].Life.Id,Body);V2.Folk[I].Flags|=FFolk::BodyFlag;}
             Forced.Advance(Year);
             bool Ok=true;FString Line;
             for(int S=0;S<int(EFolkScale::Count);S++)if(Expect[S]){
@@ -490,7 +490,7 @@ bool FFolkBodyCheck::RunTest(const FString& Params)
         const auto& S=Lived.Stats;
         int Marks=0,Marked=0;for(const auto& V:Lived.Villages){Marks+=V.Marks.Num();for(const auto& F:V.Folk)Marked+=F.Alive()&&(F.Flags&FFolk::BodyFlag);}
         UE_LOG(LogTemp,Display,TEXT("Folk body gate year injuries=%lld bleeds=%lld losses=%lld wear_steps=%lld caught=%lld passed_on=%lld recovered=%lld marks_at_end=%d marked_people=%d living=%d bytes_marks=%d bytes_bodies=%d"),
-            S.Injuries,S.Bleeds,S.Losses,S.Wears,S.Caught,S.Passed,S.Recovered,Marks,Marked,Lived.Living(),Marks*int(sizeof(FFolkMark)),int(Lived.Bodies.GetAllocatedSize()));
+            S.Injuries,S.Bleeds,S.Losses,S.Wears,S.Caught,S.Passed,S.Recovered,Marks,Marked,Lived.Living(),Marks*int(sizeof(FFolkMark)),[&]{int64 N=0;for(const auto& V:Lived.Villages)N+=V.Bodies.GetAllocatedSize();return int(N);}());
         TestTrue(TEXT("No dice deaths: age and mishap are zero"),!Book.Cause[int(EDeath::Age)]&&!Book.Cause[int(EDeath::Mishap)]);
         TestTrue(TEXT("Every body death names a fatal capacity and a part"),Book.Body>0&&Book.Named==Book.Body&&Book.NamedFatal==Book.Body);
         TestTrue(TEXT("Injuries, wear, sickness and recovery happen"),S.Injuries>0&&S.Wears>0&&S.Caught>0&&S.Recovered>0&&Lived.Valid());
@@ -545,10 +545,10 @@ bool FFolkBodyCheck::RunTest(const FString& Params)
             }
         }
         int Violations=0,Decisions=0;
-        U.Audit=[&](const FSettlement&,const FFolk& F,TConstArrayView<FSoulChoice>,int,int Situation){
+        U.Audit=[&](const FSettlement& At,const FFolk& F,TConstArrayView<FSoulChoice>,int,int Situation){
             if(Situation!=Rules.Day||!U.Unable(F)||!U.Adult(F))return;
-            Decisions++;
-            Violations+=F.Pick!=255&&Rules.Work[F.Pick];
+            const bool Bad=F.Pick!=255&&Rules.Work[F.Pick];
+            U.Later(At,[&,Bad]{Decisions++;Violations+=Bad;});
         };
         U.Advance(Year);
         U.Audit=nullptr;
@@ -645,7 +645,7 @@ bool FFolkBodyCheck::RunTest(const FString& Params)
         const bool Saved=Before.Save();
         FFolkMap After;After.File=Before.File;
         const bool Restored=Saved&&After.Restore();
-        TestTrue(TEXT("Save and restore bodies"),Marks>0&&Restored&&Bytes(After)==Bytes(Before)&&After.Valid()&&After.Bodies.Num()==Before.Bodies.Num());
+        TestTrue(TEXT("Save and restore bodies"),Marks>0&&Restored&&Bytes(After)==Bytes(Before)&&After.Valid()&&After.BodyCount()==Before.BodyCount());
         Before.Advance(2*Year);After.Advance(2*Year);
         TestTrue(TEXT("Restored timeline continues identically"),Restored&&Bytes(After)==Bytes(Before)&&After.Valid());
         TArray<uint8> File;
@@ -668,7 +668,7 @@ bool FFolkBodyCheck::RunTest(const FString& Params)
             Timed.Advance(Year);
             const double Ms=(FPlatformTime::Seconds()-T0)*1000./Year;
             Best=FMath::Min(Best,Ms);
-            Living=Timed.Living();MarksEnd=0;Marked=Timed.Bodies.Num();
+            Living=Timed.Living();MarksEnd=0;Marked=Timed.BodyCount();
             for(const auto& V:Timed.Villages)MarksEnd+=V.Marks.Num();
             UE_LOG(LogTemp,Display,TEXT("Folk body cost run=%d folk=%d ms_per_day=%.4f"),Run+1,Living,Ms);
         }

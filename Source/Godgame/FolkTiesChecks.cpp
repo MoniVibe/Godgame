@@ -323,9 +323,10 @@ void RunLab(FFolkMap& M,int Goal,FTiesRun& R,FVillageBook* Chronicle,bool Watch=
     TMap<int64,FHeld> Held; // village << 32 | id
     TMap<TPair<int32,int32>,FWrong> First; // unordered house pair, smaller first
     TSet<int64> Heirs; // village << 32 | id of every person heir
-    int TopDay=-1;TArray<int> Top; // per village: the least standing in the top tenth today
+    // Per village (villages live at the same time): the least standing in the top tenth, as of the day it was taken.
+    TArray<int> Top,TopDay;Top.Init(INT32_MAX,M.Villages.Num());TopDay.Init(-1,M.Villages.Num());
     auto TopOf=[&](const FSettlement& V,int Index){
-        if(TopDay!=M.Day){TopDay=M.Day;Top.Init(INT32_MAX,M.Villages.Num());}
+        if(TopDay[Index]!=M.Day){TopDay[Index]=M.Day;Top[Index]=INT32_MAX;}
         if(Top[Index]==INT32_MAX){
             TArray<int16> S;for(const auto& F:V.Folk)if(F.Alive())S.Add(F.Standing);
             S.Sort([](int16 A,int16 B){return A>B;});
@@ -341,47 +342,54 @@ void RunLab(FFolkMap& M,int Goal,FTiesRun& R,FVillageBook* Chronicle,bool Watch=
         return G<0?3:4;
     };
     if(Watch){
+        // What an event shows is read now; the lab's own records move in the ordered part (FFolkMap::Later), since
+        // villages live at the same time. The chronicle follows one village, so it is written as it happens.
         M.Dying=[&](const FSettlement& V,int Slot,EDeath){
             const auto& F=V.Folk[Slot];
             if(F.Food<=0&&!F.Tools&&!F.Baskets)return;
-            Held.Add(int64(&V-M.Villages.GetData())<<32|F.Life.Id,FHeld{F.Food,F.Tools,F.Baskets});
+            M.Later(V,[&,K=int64(&V-M.Villages.GetData())<<32|F.Life.Id,H=FHeld{F.Food,F.Tools,F.Baskets}]{Held.Add(K,H);});
         };
         M.Told=[&](const FSettlement& V,const FFolkEvent& E){
             const int Index=int(&V-M.Villages.GetData());
             if(Chronicle&&Chronicle->Village==Index)Tell(*Chronicle,M,V,E);
+            auto Wronged=[&](int32 HA,int32 HB){
+                if(HA!=HB)M.Later(V,[&,HA,HB,W=FWrong{E.Day,E.Who,E.Whom,E.Kind}]{if(!First.Contains({FMath::Min(HA,HB),FMath::Max(HA,HB)}))First.Add({FMath::Min(HA,HB),FMath::Max(HA,HB)},W);});
+            };
             switch(E.Kind){
             case EFolkEvent::Given: case EFolkEvent::Refused:{
                 const int S=SlotOf(V,E.Who),A=SlotOf(V,E.Whom);
-                if(S>=0)R.Asked[Category(V,V.Folk[S],E.Whom,A)][E.Kind==EFolkEvent::Refused]++;
-                if(E.Kind==EFolkEvent::Refused){
-                    const int32 HA=HouseOf(V,E.Who),HB=HouseOf(V,E.Whom);
-                    if(HA!=HB&&!First.Contains({FMath::Min(HA,HB),FMath::Max(HA,HB)}))First.Add({FMath::Min(HA,HB),FMath::Max(HA,HB)},FWrong{E.Day,E.Who,E.Whom,E.Kind});
-                }
+                if(S>=0)M.Later(V,[&,C=Category(V,V.Folk[S],E.Whom,A),Refused=E.Kind==EFolkEvent::Refused]{R.Asked[C][Refused]++;});
+                if(E.Kind==EFolkEvent::Refused)Wronged(HouseOf(V,E.Who),HouseOf(V,E.Whom));
                 break;
             }
             case EFolkEvent::Lesson:{
                 const int T=SlotOf(V,E.Whom);
-                R.Lessons++;
-                if(T>=0){const int Least=TopOf(V,Index);R.FromTop+=Least>0&&V.Folk[T].Standing>=Least;}
+                bool Top_=false;
+                if(T>=0){const int Least=TopOf(V,Index);Top_=Least>0&&V.Folk[T].Standing>=Least;}
+                M.Later(V,[&,Top_]{R.Lessons++;R.FromTop+=Top_;});
                 break;
             }
             case EFolkEvent::Taken:{
                 const int S=SlotOf(V,E.Who),A=SlotOf(V,E.Whom);
                 if(S<0||A<0)break;
                 const auto& T=V.Folk[S];
-                R.Takes++;R.Villages[Index].Takes++;
                 auto Third=[](int Q){return Q<-TiesLab.Third?0:Q>TiesLab.Third?2:1;};
-                R.TakerLaw[Third(T.Soul[ESoulAxis::Law])]++;R.TakerGood[Third(T.Soul[ESoulAxis::Good])]++;
-                R.VictimBy[Category(V,T,E.Whom,A)]++;
-                R.VictimRank+=Rank(V,V.Folk[A].Standing);R.VictimFood+=V.Folk[A].Food;R.TakerFood+=T.Food;
-                const int32 HA=T.House,HB=V.Folk[A].House;
-                if(HA!=HB&&!First.Contains({FMath::Min(HA,HB),FMath::Max(HA,HB)}))First.Add({FMath::Min(HA,HB),FMath::Max(HA,HB)},FWrong{E.Day,E.Who,E.Whom,E.Kind});
+                M.Later(V,[&,Index,Law=Third(T.Soul[ESoulAxis::Law]),Good=Third(T.Soul[ESoulAxis::Good]),By=Category(V,T,E.Whom,A),
+                    VRank=Rank(V,V.Folk[A].Standing),VFood=V.Folk[A].Food,TFood=T.Food]{
+                    R.Takes++;R.Villages[Index].Takes++;
+                    R.TakerLaw[Law]++;R.TakerGood[Good]++;
+                    R.VictimBy[By]++;
+                    R.VictimRank+=VRank;R.VictimFood+=VFood;R.TakerFood+=TFood;
+                });
+                Wronged(T.House,V.Folk[A].House);
                 break;
             }
-            case EFolkEvent::Grudge: R.Villages[Index].Grudges++;break;
+            case EFolkEvent::Grudge: M.Later(V,[&,Index]{R.Villages[Index].Grudges++;});break;
             case EFolkEvent::Inherited:
-                if(auto* H=Held.Find(int64(Index)<<32|E.Whom)){H->Notes++;H->FoodGot+=E.Amount;H->ToolsGot+=(E.Detail&15)+(E.Detail>>4);}
-                if(E.Who)Heirs.Add(int64(Index)<<32|E.Who);
+                M.Later(V,[&,Index,Whom=E.Whom,Who=E.Who,Amount=E.Amount,Detail=E.Detail]{
+                    if(auto* H=Held.Find(int64(Index)<<32|Whom)){H->Notes++;H->FoodGot+=Amount;H->ToolsGot+=(Detail&15)+(Detail>>4);}
+                    if(Who)Heirs.Add(int64(Index)<<32|Who);
+                });
                 break;
             default: break;
             }

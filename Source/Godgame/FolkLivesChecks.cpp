@@ -96,19 +96,24 @@ void FolkLabAttach(FFolkMap& Map,FFolkCohort& C)
         Take=Find(TEXT("take-in")),Leave=Find(TEXT("leave-be")),Explore=Find(TEXT("explore"));
     Map.Audit=[&Map,&C,Share,Keep,Give,Refuse,Take,Leave,Explore](const FSettlement& V,const FFolk& F,TConstArrayView<FSoulChoice> Choices,int,int Situation){
         if(Situation<0)return; // a reply to someone's offer is that offer's business
-        const auto& P=FFolkRules::Shared().Policy;
-        C.Decisions[Situation]++;
-        for(const auto& Choice:Choices){
-            const int Bin=FMath::Clamp(P.Match(F.Soul,P.Options[Choice.Option].Tags)+FFolkCohort::Span,0,FFolkCohort::Bins-1);
-            C.Offered[Choice.Option*FFolkCohort::Bins+Bin]++;if(Choices.Num()>1)C.Contested[Choice.Option*FFolkCohort::Bins+Bin]++;
-            if(F.Pick==Choice.Option){C.Chosen[Choice.Option*FFolkCohort::Bins+Bin]++;if(Choices.Num()>1)C.ContestedChosen[Choice.Option*FFolkCohort::Bins+Bin]++;}
-            if(Choices.Num()==1)C.Only[Choice.Option]++;
-        }
-        if(F.Pick==255)return;
-        C.Picked[F.Pick]++;
-        auto& W=C.Villages[int(&V-Map.Villages.GetData())];
-        const int K=F.Pick;
-        W.Shares+=K==Share;W.Keeps+=K==Keep;W.Given+=K==Give;W.Refused+=K==Refuse;W.TakenIn+=K==Take;W.Left+=K==Leave;W.Explores+=K==Explore;
+        // Read now, tallied in the ordered part (FFolkMap::Later): villages live at the same time.
+        TArray<FSoulChoice,TInlineAllocator<16>> Seen(Choices);
+        const FSoul Soul=F.Soul;const uint8 Pick=F.Pick;const int Village=int(&V-Map.Villages.GetData());
+        Map.Later(V,[&C,Share,Keep,Give,Refuse,Take,Leave,Explore,Seen=MoveTemp(Seen),Soul,Pick,Village,Situation]{
+            const auto& P=FFolkRules::Shared().Policy;
+            C.Decisions[Situation]++;
+            for(const auto& Choice:Seen){
+                const int Bin=FMath::Clamp(P.Match(Soul,P.Options[Choice.Option].Tags)+FFolkCohort::Span,0,FFolkCohort::Bins-1);
+                C.Offered[Choice.Option*FFolkCohort::Bins+Bin]++;if(Seen.Num()>1)C.Contested[Choice.Option*FFolkCohort::Bins+Bin]++;
+                if(Pick==Choice.Option){C.Chosen[Choice.Option*FFolkCohort::Bins+Bin]++;if(Seen.Num()>1)C.ContestedChosen[Choice.Option*FFolkCohort::Bins+Bin]++;}
+                if(Seen.Num()==1)C.Only[Choice.Option]++;
+            }
+            if(Pick==255)return;
+            C.Picked[Pick]++;
+            auto& W=C.Villages[Village];
+            const int K=Pick;
+            W.Shares+=K==Share;W.Keeps+=K==Keep;W.Given+=K==Give;W.Refused+=K==Refuse;W.TakenIn+=K==Take;W.Left+=K==Leave;W.Explores+=K==Explore;
+        });
     };
     const int Forage=R.OptionOf[int(EFolkAct::Forage)];
     Map.Dying=[&Map,&C,Forage,Options](const FSettlement& V,int Slot,EDeath Cause){
@@ -117,7 +122,7 @@ void FolkLabAttach(FFolkMap& Map,FFolkCohort& C)
         const auto& F=V.Folk[Slot];
         const bool Grown=Map.Adult(F);
         const double Years=double(Map.Age(F))/Map.DaysPerYear;
-        C.StarveAge[Years<6?0:Years<L.AdultYears?1:Years<45?2:3]++;
+        const int AgeBand=Years<6?0:Years<L.AdultYears?1:Years<45?2:3;
         // Who answers for this person's food: the person if grown, otherwise each living parent.
         const FFolk* Providers[3];int N=0;
         double Household=F.Food;
@@ -130,31 +135,36 @@ void FolkLabAttach(FFolkMap& Map,FFolkCohort& C)
         }
         if(V.Folk.IsValidIndex(F.Partner)&&V.Folk[F.Partner].Alive()&&V.Folk[F.Partner].Partner==Slot){Kin=true;Household+=V.Folk[F.Partner].Food;}
         if(Grown)Providers[N++]=&F;
-        C.StarveKin+=Kin;
         double Pantries=0;
         for(const auto& O:V.Folk)if(O.Alive())Pantries+=O.Food;
         const double Reach=V.ForageCap>0?FMath::Clamp(V.Forage/(V.ForageCap*L.DepletionCover),0.,1.):0.;
         const double Stores=V.Granary+Pantries,PerHead=V.Living*L.RationUnits;
-        C.StarveStocked+=Stores-Household>=PerHead;C.StarveHolding+=F.Food>=L.RationUnits;
+        const bool Stocked=Stores-Household>=PerHead,Holding=F.Food>=L.RationUnits;
         bool Gathering=false;
         for(int K=0;K<N;K++)Gathering|=Providers[K]->Pick==Forage;
         const EStarveCase Case=Reach<Lab.FamineReach&&Stores<PerHead?EStarveCase::Famine:
             !Grown&&!N?EStarveCase::Orphan:
             Reach>=Lab.ReachableReach?(Gathering?EStarveCase::ForagingShort:EStarveCase::NotGathered):
             Stores-Household>=PerHead?EStarveCase::HouseholdEmpty:EStarveCase::Scarce;
-        C.Starve[int(Case)]++;
-        if(!N){C.StarvePick[Options]++;C.StarveRunner[Options]++;}
+        uint8 Picks[3],Runners[3];
+        FString Receipts;
         for(int K=0;K<N;K++){
-            const auto& P=*Providers[K];
-            C.StarvePick[P.Pick<Options?P.Pick:Options]++;C.StarveRunner[P.Runner<Options?P.Runner:Options]++;
+            Picks[K]=Providers[K]->Pick;Runners[K]=Providers[K]->Runner;
+            Receipts+=FString::Printf(TEXT(" %s>%s"),Id(Providers[K]->Pick),Id(Providers[K]->Runner));
         }
-        if(C.Kept[int(Case)]++<Lab.Records){
-            FString Picks;
-            for(int K=0;K<N;K++)Picks+=FString::Printf(TEXT(" %s>%s"),Id(Providers[K]->Pick),Id(Providers[K]->Runner));
-            C.Records.Add(FString::Printf(TEXT("day=%d village=%d age_years=%.1f own_pick=%s own_wait=%d kin=%d own_food=%.2f household_food=%.2f forage_cover=%.3f reach=%.3f granary=%.1f pantries=%.1f living=%d case=%s receipts=%s"),
-                Map.Day,int(&V-Map.Villages.GetData()),Years,Id(F.Pick),F.Wait,Kin,F.Food,Household,V.ForageCap>0?V.Forage/V.ForageCap:0.,Reach,V.Granary,Pantries,V.Living,
-                CaseNames[int(Case)],Picks.IsEmpty()?TEXT(" none"):*Picks));
-        }
+        FString Record=FString::Printf(TEXT("day=%d village=%d age_years=%.1f own_pick=%s own_wait=%d kin=%d own_food=%.2f household_food=%.2f forage_cover=%.3f reach=%.3f granary=%.1f pantries=%.1f living=%d case=%s receipts=%s"),
+            Map.Day,int(&V-Map.Villages.GetData()),Years,Id(F.Pick),F.Wait,Kin,F.Food,Household,V.ForageCap>0?V.Forage/V.ForageCap:0.,Reach,V.Granary,Pantries,V.Living,
+            CaseNames[int(Case)],Receipts.IsEmpty()?TEXT(" none"):*Receipts);
+        // Read now, tallied in the ordered part (FFolkMap::Later): villages live at the same time.
+        Map.Later(V,[&C,Options,AgeBand,Kin,Stocked,Holding,Case,N,Picks,Runners,Record=MoveTemp(Record)]() mutable{
+            C.StarveAge[AgeBand]++;
+            C.StarveKin+=Kin;
+            C.StarveStocked+=Stocked;C.StarveHolding+=Holding;
+            C.Starve[int(Case)]++;
+            if(!N){C.StarvePick[Options]++;C.StarveRunner[Options]++;}
+            for(int K=0;K<N;K++){C.StarvePick[Picks[K]<Options?Picks[K]:Options]++;C.StarveRunner[Runners[K]<Options?Runners[K]:Options]++;}
+            if(C.Kept[int(Case)]++<FolkLabLaw.Records)C.Records.Add(MoveTemp(Record));
+        });
     };
 }
 void FolkLabAdvance(FFolkMap& Map,int Goal,FFolkCohort& C)
