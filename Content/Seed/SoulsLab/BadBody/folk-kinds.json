@@ -1,0 +1,9 @@
+{
+  "schemaKind": "GodgameFolkKindsV1",
+  "schemaVersion": 1,
+  "$comment": "Deliberately malformed (Godgame.Genesis.FolkBody, check k): the kind names a body plan folk-bodies.json does not hold, so loading SoulsLab/BadBody must fail naming the file, the kind and the field.",
+  "kinds": [
+    { "id": "folk", "label": "Folk", "founders": 1, "houseFrom": "father", "kinBar": 2, "plan": "quadruped", "poolSpread": 8, "default": { "mean": 128, "spread": 40 } }
+  ],
+  "pairs": []
+}

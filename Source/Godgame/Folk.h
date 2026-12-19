@@ -4,6 +4,7 @@
 #include "Habitats.h"
 #include "Soul.h"
 #include "FolkGenes.h"
+#include "FolkBody.h"
 
 class AGenesis;
 namespace Biosphere
@@ -53,9 +54,9 @@ struct FFolkLaw
     // Family.
     double BirthsPerYear=.38,BirthSpacingYears=1.6;
     int MutationQ=60,CareDays=3;
-    // Death, per local year.
-    double AgeTableYears=130; // ages with a precomputed daily risk
-    double MishapPerYear=.004,AgeRiskPerYear=.0025,OldAgeYears=45,AgeScaleYears=8,ChildRiskPerYear=.025,CaredChildRisk=.3,ExhaustedRisk=3;
+    // Bodies (folk-bodies.json holds the rows): body ages with a precomputed daily wear chance; injury
+    // chance multipliers for a child someone tends and for an exhausted person.
+    double AgeTableYears=130,CaredChildRisk=.3,ExhaustedRisk=3;
     // Decisions: urgency floor and constant urges in thousandths, sampled candidates per search.
     int UrgencyFloorQ=300,CuriosityQ=450,KinUrgeQ=650,CareUrgeQ=600,Candidates=6;
     int SearchWaitDays=6; // local days before asking around again after a failed teach, learn or court search
@@ -67,7 +68,9 @@ inline constexpr FFolkLaw FolkLaw{};
 enum class EFolkAct:uint8 { None,Forage,Gather,Study,Make,Build,Teach,Learn,Rest,Court,Raise,Explore,Share,Keep,Ask,Give,Refuse,Take,Leave };
 enum class EFolkNeed:uint8 { None,Food,Rest,Warmth,Kin,Care,Craft,Knowledge,Neighbours,Asker }; // Asker: the food need of whoever asks
 enum class EFolkEffect:uint8 { Tools,Baskets,Keep,Shelter };
-enum class EDeath:uint8 { Starved,Exposure,Age,Mishap,Taken,Count };
+// Age and Mishap were dice causes; bodies replaced them and they stay zero. A body death names what landed
+// last: an injury, wear of age or a sickness; the ledger keeps the capacity and the part that failed.
+enum class EDeath:uint8 { Starved,Exposure,Age,Mishap,Taken,Injury,Wear,Sickness,Count };
 struct FFolkProduct
 {
     int Study=-1; // Matter::Studies index
@@ -77,13 +80,13 @@ struct FFolkProduct
     uint32 Materials=0; // bit per substance whose study list holds Study
 };
 // A god act from folk-acts.json: which stock of a village it changes and by how much.
-enum class EFolkGift:uint8 { Ground,Granary };
+enum class EFolkGift:uint8 { Ground,Granary,Mend };
 struct FFolkActRow
 {
     FString Id,Label,Unit;
     EFolkGift Effect=EFolkGift::Ground;
     int Substance=-1; // Matter::Substances index for ground
-    double Amount=0;  // samples for ground, food units for granary
+    double Amount=0;  // samples for ground, food units for granary, percent of every wound, bleed and sickness eased for mend
 };
 // One logged act. The log replays: the same seed with the same log gives the same history.
 struct FGodAct
@@ -99,6 +102,8 @@ struct FFolkRules
 {
     FSoulPolicy Policy;
     FFolkHeredity Heredity;
+    FFolkAnatomy Body;
+    uint8 Plan[FFolkCaps::Kinds]{}; // body plan of each kind
     int Day=-1,Surplus=-1,Asked=-1,Orphan=-1; // situations
     TArray<EFolkAct> Act;
     TArray<EFolkNeed> Need;
@@ -118,6 +123,7 @@ struct FFolkRules
     // so a what-if folder holds only the files it changes.
     static const FFolkRules& From(const FString& Folder);
     static bool Load(const FString& Folder,FFolkRules& Out);
+    static int ActIndex(const FString& Name); // EFolkAct by its data name, -1 if none
 };
 // FResident is the far-level individual. Folk keep its meaning: Id, mother
 // (Parent), Born (local day), Lean (unfed days) and Damage.
@@ -140,6 +146,7 @@ struct FFolk
     uint8 Mouths=0,Feeding=0; // dependants' rations drawn on this pantry yesterday and today, in tenths of a ration
     uint8 Kind=0;                          // folk-kinds.json row
     uint8 Genes[FFolkCaps::Genes][2]{};    // copy 0 from the mother, copy 1 from the father; read only at conception
+    static constexpr uint8 BodyFlag=16;    // in Flags: the person has marks in the village list (FFolkMap::Bodies holds what they can do)
     bool Alive() const{return Life.Alive();}
     friend FArchive& operator<<(FArchive& Ar,FFolk& F);
 };
@@ -148,15 +155,16 @@ struct FFolkDeath
 {
     int32 Id=0,Mother=0,Father=0,House=0,Born=0,Died=0; // ids and local days
     uint8 Kind=0,Cause=0;
-    friend FArchive& operator<<(FArchive& Ar,FFolkDeath& D){return Ar<<D.Id<<D.Mother<<D.Father<<D.House<<D.Born<<D.Died<<D.Kind<<D.Cause;}
+    uint8 Failed=255,Part=255; // a body death: the fatal capacity at zero and the part that failed it; 255 otherwise
+    friend FArchive& operator<<(FArchive& Ar,FFolkDeath& D){return Ar<<D.Id<<D.Mother<<D.Father<<D.House<<D.Born<<D.Died<<D.Kind<<D.Cause<<D.Failed<<D.Part;}
 };
 // A village's recent history for the panel; a small ring, saved with the village.
-enum class EFolkEvent:uint8 { Birth,Death,Discovery,Lesson,Made,Act,Given,Refused,TakenIn };
+enum class EFolkEvent:uint8 { Birth,Death,Discovery,Lesson,Made,Act,Given,Refused,TakenIn,Injured,Caught,Recovered };
 struct FFolkEvent
 {
     int32 Day=0,Who=0,Whom=0; // local day; person id, or the act's log index; the other person, if any
     EFolkEvent Kind=EFolkEvent::Birth;
-    uint8 Detail=0;    // death cause, study, product row or act row
+    uint8 Detail=0;    // death cause, study, product row, act row, the injured part, illness row or recovered part
 };
 struct FSettlement
 {
@@ -176,7 +184,9 @@ struct FSettlement
     TArray<FFolk> Folk;
     TArray<int16> Vacant;
     TArray<FFolkDeath> Dead; // ledger of everyone who died here, sorted by id
+    TArray<FFolkMark> Marks; // body marks of the living, sorted by person id; a healthy body has none
     const FFolkDeath* Buried(int32 Id) const;
+    TArrayView<const FFolkMark> MarksOf(int32 Id) const;
     int Founders=0,Living=0,Births=0;
     int Deaths[int(EDeath::Count)]{};
     float Hungry=0,Stored=0; // yesterday's unfed share and food held
@@ -193,6 +203,7 @@ struct FFolkStats
 {
     int64 Decisions=0,Offers=0,Lessons=0,Discoveries=0,Shares=0,Keeps=0,Courtships=0,Finds=0,Days=0,Asks=0,Gifts=0,Refusals=0,TakenIn=0;
     int64 Made[FFolkLaw::MaxProducts]{};
+    int64 Injuries=0,Bleeds=0,Losses=0,Wears=0,Caught=0,Passed=0,Recovered=0,Mended=0;
     TArray<int64> Chosen; // option * 3 + band of the option's lead axis (low, middle, high third)
     // What each trait-scaled rule gave each time it ran, by the person's kind: yield factor, tiredness
     // gained, ration, mishap chance, age risk, conceiving chance, handling per study, days per product, find chance.
@@ -220,6 +231,9 @@ struct FFolkMap
     TFunction<void(const FSettlement&,const FFolk&,TConstArrayView<FSoulChoice>,int Standing,int Situation)> Audit;
     TFunction<void(const FSettlement&,int Slot,EDeath Cause)> Dying;
     TFunction<void(const FSettlement&,int Slot)> Born; // a child placed in its slot
+    TFunction<void(const FSettlement&,const FFolkMark&,int32 From)> Marked; // a mark landed (From: who passed a sickness on)
+    // What each person with marks can do now, by id; derived from the village marks, rebuilt on restore, not saved.
+    TMap<int32,FFolkBody> Bodies;
     // Founds Count villages of Members on habitable sites of the active world. Salt picks another
     // founding draw on the same planet; 0 is the canonical one. With picks another data folder's rules.
     // Returns how many distinct sites were found; the rest reuse them with new keys.
@@ -235,6 +249,17 @@ struct FFolkMap
         for(uint32 Bits=H.Rules[int(Rule)];Bits;Bits&=Bits-1)M*=Trait(F,FMath::CountTrailingZeros(Bits));
         return M;
     }
+    // The one read a body-fed rule makes: the trait factor beside it times the capacity factor from the body.
+    double Scale(const FFolk& F,EBodyRule Rule) const;
+    const FFolkBody* BodyOf(const FFolk& F) const{return F.Flags&FFolk::BodyFlag?Bodies.Find(F.Life.Id):nullptr;}
+    bool Unable(const FFolk& F) const{const auto* B=BodyOf(F);return B&&B->Unable;}
+    int Plan(const FFolk& F) const{return Catalogue().Plan[F.Kind];}
+    // A mark lands on a person: merged with their marks, their body re-evaluated; a fatal capacity at zero
+    // kills them with Cause. True when they died. Injuries, wear and sickness all land through here.
+    bool Hurt(FSettlement& V,int Slot,const FFolkMark& Mark,EDeath Cause,int32 From=0);
+    // Local days a healing mark needs at the person's present rate; -1 for marks that stay.
+    int HealDays(const FFolk& F,const FFolkMark& Mark) const;
+    void Rebuild(); // every body from the village marks (after a restore)
     // A child of these parents: genes, kind, traits and house. The one birth path, used by Live.
     void Conceive(const FFolk& Mother,const FFolk& Father,int MotherHouse,int FatherHouse,FFolk& Child,FRandomStream& Genes) const;
     // Self, parents and grandparents by id (0 unknown), from living slots and the ledger; bounded lookups.
@@ -245,7 +270,7 @@ struct FFolkMap
     int Living() const;
     bool CanMake(const FSettlement& V,int Product) const;
     static bool Learn(FFolk& F,int Study); // true when the study is new to this head
-    void Remove(FSettlement& V,int Slot,EDeath Cause);
+    void Remove(FSettlement& V,int Slot,EDeath Cause,int Failed=-1,int Part=-1);
     void Write(FArchive& Ar);
     bool Save();
     bool Restore();
@@ -278,12 +303,23 @@ private:
     int ChooseMake(const FSettlement& V,const FFolk& F,int& Urge) const;
     void Reveal(FSettlement& V,FFolk& F,int Substance);
     void Decided(const FSettlement& V,FFolk& F,const FSoulVerdict& Verdict,TConstArrayView<FSoulChoice> Choices,int Standing,int Situation) const;
-    double Output(const FFolk& F,int Trade) const;
+    double Output(const FFolk& F,int Trade,EBodyRule Rule) const;
+    // Bodies.
+    void Heal(FSettlement& V,FRandomStream& Dice); // daily: wounds, bleeds and sickness heal; wounds fester; sickness passes on
+    bool AddMark(FSettlement& V,const FFolkMark& Mark); // merge into the list; false when it changes nothing
+    bool Settle(FSettlement& V,int Slot,EDeath Cause);  // re-evaluate one body; true when a fatal capacity killed them
+    void Refresh(FSettlement& V,int Slot);
+    bool Catch(FSettlement& V,int Slot,int Illness,int32 From,FRandomStream* Dice=nullptr); // true when they died of it
+    bool Injure(FSettlement& V,int Slot,bool Grown,FRandomStream& Dice);
+    bool WearDown(FSettlement& V,int Slot,int Lived,FRandomStream& Dice);
+    void Mend(FSettlement& V,double Share);
+    double InjuryChance(const FFolk& F,bool Grown) const;
+    double WearAt(int Lived,int Row) const; // daily wear steps of one row at a body age in days
+    bool Resting(const FFolk& F) const;
     void Practice(FFolk& F,int Trade,double Gain=1) const;
     void Ran(const FFolk& F,EFolkScale Rule,double Value){Stats.Rule[int(Rule)][F.Kind]+=Value;Stats.Ran[int(Rule)][F.Kind]++;}
     bool Busy(const FFolk& F) const;
-    double AgeRiskAt(int Lived) const;
-    TArray<double> AgeRisk; // derived from the law, not saved
+    TArray<double> WearRisk; // daily chance of any wear step by body age in days; derived from the rows, not saved
     const FFolkRules* Rules=nullptr;
 };
 }
