@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Vitality.h"
+#include "Fauna.h"
 
 class AGenesis;
 struct FSurfaceSample;
@@ -86,32 +87,91 @@ struct FPastureLaw
 {
     int StepsPerYear=12,LeanSteps=3,AdultSteps=18;
     double StorageSteps=5.,SeedBank=.025,Regrowth=.97,AnnualCalves=.34;
-    double CalfRation=.6,KillPerWolf=.48,PackRation=.42,AnnualPups=.18;
+    double CalfRation=.6,PackRation=.42,AnnualPups=.18;
     double AdultMortality=.045,PackMortality=.14,CalfLoss=.1;
     int MaxSlots=8192;
 };
 inline constexpr FPastureLaw Pasture{};
+// One elk or wolf of a range: id, parents (Parent is the mother, Sire the
+// father; 0 for founders), birth step, unfed steps, wound fraction and its
+// stored soul, founded from its kind row and inherited from both parents.
 struct FResident
 {
-    int Id=0,Parent=0,Born=0,Lean=0;
+    int Id=0,Parent=0,Sire=0,Born=0,Lean=0;
     float Damage=0;
+    FSoul Soul;
     bool Alive()const{return Id>0;}
     friend FArchive& operator<<(FArchive& Ar,FResident& A){
-        return Ar<<A.Id<<A.Parent<<A.Born<<A.Lean<<A.Damage;
+        return Ar<<A.Id<<A.Parent<<A.Sire<<A.Born<<A.Lean<<A.Damage<<A.Soul;
     }
+};
+// Far-away hunts: a hungry wolf that chooses to hunt meets a few elk, goes for
+// the most exposed and the outcome comes from both bodies and both souls'
+// choices. Steps are the range's monthly steps; exposure is dimensionless.
+struct FHuntLaw
+{
+    int MeetSample=6;              // elk a hunting wolf comes across in one step
+    int AssistMax=1;               // hunting packmates that join one wolf's hunt
+    double AssistShare=.5;         // strength a joining packmate adds, per unit of its condition
+    double KillRate=.174;          // kill hazard per unit of party strength and victim exposure
+    double YoungExposure=1.5;      // added exposure of a newborn, falling to 0 at adulthood
+    double OldExposure=1.2;        // added exposure per OldSteps of age beyond OldSteps
+    int OldSteps=120;              // age in steps after which an elk counts as old (ten years)
+    double WoundExposure=2.;       // added exposure per unit of damage or lost leg function
+    double LeanExposure=.5;        // added exposure at LeanSteps unfed steps
+    double CautionCover=.6;        // exposure is divided by 1 + this x caution (the cautious notice sooner)
+    float BraceDamage=.5f;         // a wound beyond this keeps an elk from bracing its antlers
+    // Exposure factor of the victim's chosen act; a young's factor also takes its mother's.
+    double FleeExposure=1.,ChargeExposure=.55,HideExposure=.7,BoltExposure=1.1,GuardExposure=.6,LeaveExposure=1.3;
+    double ChargeWoundChance=.35,GuardWoundChance=.25; // an escape by charge or guard wounds the lead hunter
+    float HunterWound=.35f;        // damage dealt to that hunter
+    double EscapeWoundChance=.3;   // an escaping victim is bitten
+    float VictimWound=.3f;         // damage dealt to it
+    float HealPerStep=.08f;        // damage healed per step
+    double HungerPerLean=.25;      // hunger per unfed step, on top of the share of the pack's food missing
+    int LedgerSize=128;            // deaths kept per range, newest last
+};
+inline constexpr FHuntLaw HuntLaw{};
+// One death in a range's ledger. By is the killer's id: a wolf of the range
+// for Predation, an outside hunter's own id for Taken, 0 when nothing killed it.
+struct FRangeDeath
+{
+    int Id=0,By=0,Step=0;
+    ELoss Cause=ELoss::None;
+    bool Wolf=false;
+    friend FArchive& operator<<(FArchive& Ar,FRangeDeath& D){return Ar<<D.Id<<D.By<<D.Step<<D.Cause<<D.Wolf;}
+};
+// A note of one far-away decision or hunt, for checks. Not saved.
+struct FHuntNote
+{
+    int Step=0,Hunter=0,Victim=0;
+    bool Hunted=false,Found=false,Killed=false,HunterWounded=false,VictimWounded=false;
+    float Hunger=0,Exposure=0,Damage=0;
+    int Age=0;               // victim age in steps
+    FSoul HunterSoul,VictimSoul;
+    EFaunaAct Act=EFaunaAct::Count,Guard=EFaunaAct::Count;
 };
 struct FRangeLife
 {
     TArray<FResident> Elk,Wolves;
-    int Founders=0,Step=0,Next=1,Calves=0,Pups=0,Hunted=0,Starved=0,Lost=0,PackLost=0;
+    int Founders=0,Step=0,Next=1,Calves=0,Pups=0,Hunted=0,Starved=0,Lost=0,PackLost=0,Taken=0,PackTaken=0;
     double Grass=0,Rations=0,LocalFood=0;
+    TArray<FRangeDeath> Dead; // the latest HuntLaw.LedgerSize deaths
+    TArray<FHuntNote>* Notes=nullptr; // a check's listener; never saved
     bool Active()const{return Founders>0;}
     double Cover()const{return Active()?Grass/(Founders*Pasture.StorageSteps):1.;}
     int Living(bool Pack=false)const;
-    void Start(int Count);
+    // Founders' souls come from the kind rows on a stream keyed by the route.
+    void Start(int Count,uint32 Key);
     void Advance(int Goal,struct FCrossing& Route,double Origin,double Year);
     void RemovePack();
     bool Valid()const;
+    // How hungry a wolf is, 0..1: the share of its ration the pack's food
+    // cannot cover this step, plus its unfed steps.
+    double Hunger(const FResident& Wolf)const;
+    // A wolf's choice to hunt, through the same soul rows near and far.
+    bool WillHunt(const FResident& Wolf)const;
+    int Index(bool Wolf,int Id)const;
     friend FArchive& operator<<(FArchive& Ar,FRangeLife& L);
 };
 struct FCrossing
@@ -163,6 +223,16 @@ struct FTraveller
     bool Wolf;
     float Thrift=0;
 };
+// An individual a village could reach: where it is in the range records and
+// how far from the asking place, in metres along the chord.
+struct FRangeContact
+{
+    int Track=-1,Slot=-1,Id=0;
+    bool Wolf=false;
+    double DistanceM=0;
+    int AgeSteps=0;
+    float Damage=0,Hunger=0;
+};
 struct FRangeMap
 {
     static bool Passable(const FSurfaceSample& S);
@@ -182,5 +252,13 @@ struct FRangeMap
     TSharedPtr<struct FRangeDraft> Draft;
     void Build(const AGenesis& P,bool Incremental=false);
     FPassage Locate(const AGenesis& P,int Index) const;
+    // The door for villages. Place is a position in the frame of
+    // FTraveller::Position. Reads only; nearest first.
+    void Within(const AGenesis& P,FVector Place,double RadiusM,bool Wolves,TArray<FRangeContact>& Out) const;
+    // Wolves in reach that would hunt now (their own hunger and soul), hungriest first.
+    void Threats(const AGenesis& P,FVector Place,double RadiusM,TArray<FRangeContact>& Out) const;
+    // An outside hunter (its own id, its own id space) takes one living
+    // individual. Recorded like any other death, cause Taken. False if it is gone.
+    bool Take(int Track,bool Wolf,int Id,int Hunter);
 };
 }

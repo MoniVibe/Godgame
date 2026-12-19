@@ -3,6 +3,7 @@
 #include "AnimalFocus.h"
 #include "AxialRig.h"
 #include "Vitality.h"
+#include "Fauna.h"
 
 class AGenesis;
 namespace Biosphere
@@ -77,12 +78,15 @@ struct FAnimal
     // Independent inherited markings and disposition. Activity and alarm
     // are transient, and travel with the animal through the rewind ring.
     uint8 Marks=uint8((Id*2246822519u+3266489917u)>>21);
-    uint8 Temper=uint8((Id*3266489917u+668265263u)>>20);
+    // The animal's stored soul. Founders draw it on a stream keyed by their
+    // id; young inherit it from the parent (Ecology.cpp, births).
+    FSoul Soul=FFaunaSouls::Settled(Hunter,Id);
     uint8 Alarm=0;
     int8 Bend=0;
     EActivity Activity=EActivity::Rest;
-    float Bold()const{return float(Temper&15)/15.f;}
-    float Social()const{return float(Temper>>4)/15.f;}
+    // Views of the soul in 0..1: boldness, and order (keeping company).
+    float Bold()const{return float(Soul[ESoulAxis::Bold]+1000)/2000.f;}
+    float Social()const{return float(Soul[ESoulAxis::Law]+1000)/2000.f;}
     bool Aquatic()const{return Mode==ELocomotion::Swimmer||Mode==ELocomotion::Amphibian;}
     double Maturity()const{return .51+.49*FMath::Min(1.f,Age/Web.MatureSeconds);}
     float BuildScale()const{return FMath::Lerp(Habit.Small,Habit.Large,Variation());}

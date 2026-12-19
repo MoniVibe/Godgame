@@ -1,0 +1,56 @@
+{
+  "schemaKind": "GodgameFaunaSoulsV1",
+  "schemaVersion": 1,
+  "$comment": "Animal souls and choices in the SoulPolicyV1 option/situation shape. Weights, scale and commitment margin come from soul-policy-v1.json only. kinds: soulQ = the kind's centre on the ten axes (axes.json), founderSpreadQ = half-width of a founder's uniform spread around it, inheritSpreadQ = half-width of the uniform spread a child gets around its two parents' mean (it stands for the shuffle of inheritance; without it a herd's souls would collapse to one in a few generations). small-prey and small-hunter are the hares, fish and birds and the foxes of a local ecology plot. options: act = the mechanic the option runs (flee, leave, guard, charge, hide, bolt, hunt, rest, press, withdraw); each act has one option and one worth. Which options are on offer comes from the animal's state (its age, a dependent young, its body); the code adds named state modifiers (FFaunaLaw, FDayRules) to these worths. The same rows decide near the camera and in the far-away range.",
+  "kinds": [
+    { "id": "elk", "soulQ": { "bold": -150, "law": 150, "good": 200 }, "founderSpreadQ": 1000, "inheritSpreadQ": 700 },
+    { "id": "wolf", "soulQ": { "bold": 200, "war": 300 }, "founderSpreadQ": 1000, "inheritSpreadQ": 700 },
+    { "id": "small-prey", "soulQ": {}, "founderSpreadQ": 1000, "inheritSpreadQ": 700 },
+    { "id": "small-hunter", "soulQ": {}, "founderSpreadQ": 1000, "inheritSpreadQ": 700 }
+  ],
+  "options": [
+    { "id": "elk-flee", "label": "Run from the danger", "obeysOrder": true, "tagsQ": { "bold": -1000 }, "act": "flee" },
+    { "id": "elk-leave", "label": "Run and leave the young", "obeysOrder": true, "tagsQ": { "bold": -1000, "good": -1000 }, "act": "leave" },
+    { "id": "elk-guard", "label": "Stand over the young", "obeysOrder": true, "tagsQ": { "bold": 1000, "good": 1000 }, "act": "guard" },
+    { "id": "elk-charge", "label": "Charge the hunter", "obeysOrder": true, "tagsQ": { "bold": 1000 }, "act": "charge" },
+    { "id": "elk-hide", "label": "Hide behind the mother", "obeysOrder": true, "tagsQ": { "bold": -1000, "law": 1000 }, "act": "hide" },
+    { "id": "elk-bolt", "label": "Bolt alone", "obeysOrder": true, "tagsQ": { "bold": 1000, "law": -1000 }, "act": "bolt" },
+    { "id": "wolf-hunt", "label": "Go hunting", "obeysOrder": true, "tagsQ": { "bold": 600, "war": 500 }, "act": "hunt" },
+    { "id": "wolf-rest", "label": "Rest and wait", "obeysOrder": true, "tagsQ": { "bold": -300, "war": -500 }, "act": "rest" },
+    { "id": "wolf-press", "label": "Press the attack", "obeysOrder": true, "tagsQ": { "bold": 1000 }, "act": "press" },
+    { "id": "wolf-withdraw", "label": "Back off from the defenders", "obeysOrder": true, "tagsQ": { "bold": -1000 }, "act": "withdraw" }
+  ],
+  "situations": [
+    {
+      "id": "elk-alarm",
+      "label": "A hunter threatens",
+      "description": "Offered by state: a dependent young chooses hide or bolt; an elk with a young in reach chooses guard or leave; any other elk flees; a crowned elk able to brace may also charge.",
+      "options": [
+        { "id": "elk-flee", "worthQ": 500 },
+        { "id": "elk-charge", "worthQ": 463 },
+        { "id": "elk-leave", "worthQ": 460 },
+        { "id": "elk-guard", "worthQ": 560 },
+        { "id": "elk-hide", "worthQ": 545 },
+        { "id": "elk-bolt", "worthQ": 535 }
+      ]
+    },
+    {
+      "id": "wolf-hunger",
+      "label": "Hunger against rest",
+      "description": "hunt gains FFaunaLaw.HungerQ per unit of hunger, rest the same per unit of fullness.",
+      "options": [
+        { "id": "wolf-hunt", "worthQ": 300 },
+        { "id": "wolf-rest", "worthQ": 108 }
+      ]
+    },
+    {
+      "id": "wolf-crowd",
+      "label": "Defenders gather round the quarry",
+      "description": "press gains FFaunaLaw.NerveQ per unit of jaw nerve, withdraw per unit of the defenders' power.",
+      "options": [
+        { "id": "wolf-press", "worthQ": 0 },
+        { "id": "wolf-withdraw", "worthQ": 0 }
+      ]
+    }
+  ]
+}

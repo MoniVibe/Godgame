@@ -1,4 +1,5 @@
 #include "FirstDay.h"
+#include "FaunaTestKit.h"
 #include "FirstTide.h"
 #include "AnimalFamilies.h"
 #if WITH_DEV_AUTOMATION_TESTS
@@ -180,26 +181,26 @@ bool FAnatomyActions::RunTest(const FString& Parameters)
         D=Day.Life[1];D.Slot=RangeRules.CrownInterval;D.At={0,0};D.Facing={1,0};
         D.Crown=RangeRules.AdultCrown(D.Slot,D.Scale);
         // Let both sides keep moving and making decisions during windup.
-        // Vary the initial approach and all temperaments, keeping the ground fixed.
+        // Vary the initial approach and all souls (as other herds would carry), keeping the ground fixed.
         constexpr int Samples=96;
         int Landed=0,Fled=0;
         for(int I=0;I<Samples;I++){
             auto Field=Day;
-            Field.Souls(I);
+            FaunaTest::Reseed(Field,I);
             auto& Adult=Field.Life[Defender];
             Adult.Facing=Adult.Facing.GetRotated(I*360./Samples);
-            for(int Step=0;Step<40;Step++)Field.Step(1.,{});
+            for(int Step=0;Step<40;Step++)Field.Step(1.);
             Landed+=Field.Charges>0;
             Fled+=Adult.Act==EAct::Run;
         }
         UE_LOG(LogTemp,Display,TEXT("Affordance trials=%d landed=%d runningAt2s=%d"),Samples,Landed,Fled);
         TestTrue(TEXT("Live pursuits can resolve as either flight or a charge"),Landed>0&&Landed<Samples&&Fled>0);
-        D.Soul.Bold=900;
+        D.Soul[ESoulAxis::Bold]=900;
         auto Bare=Day;
         Bare.Life[Defender].Crown=0;
         auto Replay=Day;
         auto Approach=[](FFirstDay& Trial){
-            for(int I=0;I<40&&Trial.Life[Defender].Opponent<0;I++)Trial.Step(1.,{});
+            for(int I=0;I<40&&Trial.Life[Defender].Opponent<0;I++)Trial.Step(1.);
         };
         Approach(Day);Approach(Bare);Approach(Replay);
         UE_LOG(LogTemp,Display,TEXT("Affordance crossing tick=%u crown=%.2f action=%s speed=%.3f gap=%.2f bareTravel=%.3f"),

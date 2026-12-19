@@ -696,7 +696,11 @@ void FPlot::Advance(const AGenesis& P)
                 Child.DepthM=NewDepth;
                 // Keep the family palette and marking type, vary the detail.
                 Child.Marks=(A.Marks&0xfc)|(Child.Marks&3);
-                Child.Temper=uint8((A.Temper&0xcc)|(Child.Temper&0x33));
+                {
+                    // One parent in a plot: the young inherits its soul with the kind's mutation.
+                    FRandomStream Dice(int32(Id*0x9e3779b9u^0x51ed270bu));
+                    Child.Soul=FFaunaSouls::Shared().Child(A.Hunter?EFaunaKind::SmallHunter:EFaunaKind::SmallPrey,A.Soul,A.Soul,Dice);
+                }
                 const int Spread=FlightLaw.MutationSteps;
                 const int Mutation=FMath::RoundToInt((2*Child.Variation()-1)*Spread);
                 Child.Trait=uint8(FMath::Clamp(int(A.Trait)+Mutation,0,255));

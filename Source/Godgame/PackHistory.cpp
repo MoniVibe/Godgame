@@ -24,7 +24,10 @@ void FPackHistory::Found(const AGenesis& P)
     const auto& D=*P.DayWatch;
     Root.Route=D.Key;Root.Variant=D.Variant;Root.Tick=D.Tick;
     Root.World=P.ActiveWorld;Root.Seed=P.Seed;Root.Date=P.SystemDays;
-    const auto Origin=D.Pose(P,FFirstDay::Pack);
+    // The day's first two range wolves found the history.
+    int Wolves[2]={INDEX_NONE,INDEX_NONE};
+    for(int I=0,N=0;I<D.Now.Count&&N<2;I++)if(D.Now.PackMember(I))Wolves[N++]=I;
+    const auto Origin=D.Pose(P,Wolves[0]!=INDEX_NONE?Wolves[0]:FFirstDay::FirstHunter);
     Root.Ground=Origin.Position.GetSafeNormal();
     Root.Forward=D.Along;
     const auto& Climate=P.States[Root.World];
@@ -36,11 +39,13 @@ void FPackHistory::Found(const AGenesis& P)
         Alive+=D.Now.Life[I].Act!=EAct::Dead;
     }
     Root.Game=Food?float(Alive)/Food:0;
-    Root.Cover=FMath::Max(float(D.Now.DeepestCover),float(D.Now.CoverAt(D.Now.Life[FFirstDay::Pack].At)));
+    Root.Cover=FMath::Max(float(D.Now.DeepestCover),float(D.Now.CoverAt(D.Now.Life[Wolves[0]!=INDEX_NONE?Wolves[0]:FFirstDay::FirstHunter].At)));
     for(int I=0;I<2;I++){
-        const auto& A=D.Now.Life[FFirstDay::Pack+I];
+        // A missing wolf founds nothing: no blood, no line.
+        if(Wolves[I]==INDEX_NONE){Root.Pair[I]=FFounder{};continue;}
+        const auto& A=D.Now.Life[Wolves[I]];
         Root.Pair[I]={A.Focus,float(A.Food),float(A.Body.Walk),float(A.Trauma.Blood),float(A.Trauma.Bleed),
-            float(A.MeatEaten),A.Soul.Bold,A.Slot};
+            float(A.MeatEaten),A.Soul,A.Slot};
     }
     Start();
 }
@@ -106,7 +111,7 @@ void FPackHistory::Start()
             Animal.Blood=FMath::Max(0.f,Animal.Blood-Animal.Bleed*float(NurseryLaw.SafeS));
             Animal.Bleed=0;
             const float Return=ForageYear(Animal.Mind,Stock.Ledger[I].Body,Root,Range.Range,
-                Animal.Food,Animal.Walk,(Animal.Bold+1000)*.0005f,Dice);
+                Animal.Food,Animal.Walk,(Animal.Soul[ESoulAxis::Bold]+1000)*.0005f,Dice);
             Animal.Food=FMath::Clamp(Animal.Food+Return-L.Upkeep,0.f,1.f);
             const float AgeRisk=L.Senescence*FMath::Square(float(Age-L.StartAge)/(L.LastAge-L.StartAge));
             if(Age==L.LastAge||Animal.Blood<L.VitalFloor||Animal.Food<=0||Dice.FRand()<L.Accident+AgeRisk)
@@ -289,14 +294,14 @@ FTraveller FPackHistory::Pose(const AGenesis& P,int Index) const
 
 // Versioned replay seed. Fixed-width inputs only. Rebuild the rolling population
 // using the same census code, never deserialize a live actor or a pointer.
-static constexpr uint32 DenVersion=0x44454e01;
+static constexpr uint32 DenVersion=0x44454e02; // 2: the founders carry whole souls
 static constexpr int MaxBookBytes=1024;
 static void Archive(FArchive& Out,FFamilySeed& Root,float& Cursor,int& Chosen,int& Furthest)
 {
     Out<<Root.Route<<Root.World<<Root.Seed<<Root.Variant<<Root.Tick<<Root.Date<<Root.Rain<<Root.Heat
         <<Root.Cover<<Root.Game<<Root.Ground<<Root.Forward;
     for(auto& Wolf:Root.Pair){
-        Out<<Wolf.Slot<<Wolf.Bold<<Wolf.Food<<Wolf.Walk<<Wolf.Blood<<Wolf.Bleed<<Wolf.Meals;
+        Out<<Wolf.Slot<<Wolf.Soul<<Wolf.Food<<Wolf.Walk<<Wolf.Blood<<Wolf.Bleed<<Wolf.Meals;
         auto& F=Wolf.Mind;
         Out<<F.Ready<<F.Core<<F.Spent;
         for(int I=0;I<FAnimalFocus::Channels;I++)Out<<F.Practice[I]<<F.Aptitude[I];
@@ -338,7 +343,8 @@ bool FPackHistory::Decode(const TArray<uint8>& Bytes,int World,int Seed)
         const auto& F=Wolf.Mind;
         if(!Unit(Wolf.Blood)||!Unit(Wolf.Walk)||!(Wolf.Food>=0&&Wolf.Food<=2)||!FMath::IsFinite(Wolf.Bleed)||
             !FMath::IsFinite(Wolf.Meals)||!(F.Spent>=0)||!FMath::IsFinite(F.Spent)||!(F.Ready>=0&&F.Ready<=F.MaxReady())||
-            !(F.Core>=0&&F.Core<=F.MaxCore())||Wolf.Bold< -1000||Wolf.Bold>1000)return false;
+            !(F.Core>=0&&F.Core<=F.MaxCore()))return false;
+        for(int Q:Wolf.Soul.Q)if(Q<-1000||Q>1000)return false;
         for(int I=0;I<FAnimalFocus::Channels;I++)if(!(F.Practice[I]>=0&&F.Practice[I]<=F.Spent)||
             FMath::Abs(int(F.Aptitude[I]))>100*FocusLaw.AptitudeLimit)return false;
     }

@@ -127,7 +127,23 @@ struct FTrauma
     void Advance(double Dt);
     double Receive(FVitalBody& Body,int Part,EImpact Type,double Force,double Hide,double Bone,FVector2D Direction=FVector2D(1,0),double Site=.5,double Side=1);
 };
-enum class ELoss:uint8 {None,Predation,Drought};
+// Why an animal died. Starved, Natural (age and accident), Wounds, Taken (by
+// a hunter from outside the range) and Removed (a god's act) are written by
+// the live range; Drought by the older family model.
+enum class ELoss:uint8 {None,Predation,Drought,Starved,Natural,Wounds,Taken,Removed,Count};
+inline const TCHAR* LossName(ELoss Cause)
+{
+    switch(Cause){
+    case ELoss::Predation:return TEXT("Predators");
+    case ELoss::Drought:return TEXT("Drought");
+    case ELoss::Starved:return TEXT("Hunger");
+    case ELoss::Natural:return TEXT("Age and illness");
+    case ELoss::Wounds:return TEXT("Wounds");
+    case ELoss::Taken:return TEXT("Hunters");
+    case ELoss::Removed:return TEXT("A god");
+    default:return TEXT("Death");
+    }
+}
 struct FPatient
 {
     int Slot=-1;
