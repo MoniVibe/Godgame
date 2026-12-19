@@ -1709,6 +1709,21 @@ public:
                     for(const auto& S:St.List)if(FolkNearLaw.Stories[S.Row].Read==Read)return S.Slot;
                     return -1;
                 };
+                // The time of day whose sun stays highest over the next 15 s at the village, set on the folk map's next day.
+                auto Daylight=[&](){
+                    auto& Map=*World->Folk;
+                    const FVector Village=Map.Villages[SoulVillage].Direction;
+                    const double Rate=FMath::Abs(World->SolarWorlds[World->ActiveWorld].SpinHours)/(24.*World->RotationSeconds);
+                    double High=-2;
+                    for(int K=0;K<96;K++){
+                        const double B=K*Map.LocalDay/96.;
+                        double Low=2;
+                        for(const double S:{0.,7.5,15.}){World->SetDay(Map.Epoch+(Map.Day+1)*Map.LocalDay-B+S*Rate);Low=FMath::Min(Low,double(World->Poses[World->ActiveWorld].LocalSun|Village));}
+                        if(Low>High){High=Low;SoulBack=B;}
+                    }
+                    World->SetDay(Map.Epoch+(Map.Day+1)*Map.LocalDay-SoulBack);
+                    World->AdvanceFolk(World->SystemDays);
+                };
                 if(Frame==-WarmupFrames){
                     World->LiveRanges=true;World->Refresh();
                     World->FolkClose=true;World->FolkPanels=false;World->ClockPaused=false;World->FolkRate=0;World->FolkHouseShown=false;World->FolkStories=false;World->FolkCirclesShown=false;
@@ -1727,17 +1742,7 @@ public:
                         for(const auto& S:St.List)if(FolkNearLaw.Stories[S.Row].Read==EStoryRead::Unlike&&S.Value>Most){Most=S.Value;SoulVillage=Vi;}
                     }
                     UE_LOG(LogTemp,Display,TEXT("Folk soul village=%d furthest_from_mean=%lld days_per_year=%d"),SoulVillage,Most,Map.DaysPerYear);
-                    const FVector Village=Map.Villages[SoulVillage].Direction;
-                    const double Rate=FMath::Abs(World->SolarWorlds[World->ActiveWorld].SpinHours)/(24.*World->RotationSeconds);
-                    double High=-2;
-                    for(int K=0;K<96;K++){
-                        const double B=K*Map.LocalDay/96.;
-                        double Low=2;
-                        for(const double S:{0.,15.,30.}){World->SetDay(Map.Epoch+(Map.Day+1)*Map.LocalDay-B+S*Rate);Low=FMath::Min(Low,double(World->Poses[World->ActiveWorld].LocalSun|Village));}
-                        if(Low>High){High=Low;SoulBack=B;}
-                    }
-                    World->SetDay(Map.Epoch+(Map.Day+1)*Map.LocalDay-SoulBack);
-                    World->AdvanceFolk(World->SystemDays);
+                    Daylight();
                     World->VisitVillage(SoulVillage);World->FolkPerson=INDEX_NONE;World->FolkJournal=false;World->FolkTint=uint8(EFolkTint::Soul);
                     World->FolkCaption=TEXT("Colour by a soul axis (K steps): Warlike green, Peaceful purple, pale between");
                 }
@@ -1752,6 +1757,8 @@ public:
                 auto& Near=World->FolkNear;
                 if(Frame==Panel){World->FolkSoulShown=true;World->EnterFolkClose(false);World->FolkCaption=TEXT("The village's souls (M), and a year passing: each trace is its mean by day since watching began");}
                 if(Frame==Pick&&Near){
+                    for(int K=0;K<64&&World->Folk->Day+1<int((World->SystemDays-World->Folk->Epoch)/World->Folk->LocalDay);K++)World->AdvanceFolk(World->SystemDays); // the folk map catches up with the clock
+                    Daylight();World->TickFolkNear(0);
                     const int16 Who=StoryOf(EStoryRead::Unlike);
                     World->FolkPerson=Who;World->FolkJournal=true;World->FolkCardSoul=true;World->FolkLines=uint8(EFolkLines::Family);
                     World->FolkSteer=false;World->EnterFolkClose(false);

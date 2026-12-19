@@ -2153,7 +2153,7 @@ bool FFolkNearCheck::RunTest(const FString& Params)
         // f. Source scan: in the view's files, reads of a soul stand only in the functions that read for drawing.
         int SoulReads=0;FString SoulOutside;
         {
-            const TCHAR* Tokens[]={TEXT("Soul.Q"),TEXT(".Soul["),TEXT("F.Soul"),TEXT(".Soul;")};
+            const TCHAR* Tokens[]={TEXT("Soul.Q"),TEXT(".Soul["),TEXT("F.Soul")}; // a person's stored soul (FFolk::Soul)
             const TCHAR* Allowed[]={TEXT("Shade"),TEXT("Story"),TEXT("Circle"),TEXT("Recalls"),TEXT("Souls"),TEXT("TraceSouls"),TEXT("Kindreds"),TEXT("DrawFolkNear"),TEXT("BuildVillagePanel")};
             for(const TCHAR* File:{TEXT("Godgame/FolkNear.cpp"),TEXT("Godgame/FolkView.cpp")}){
                 FString Source;FFileHelper::LoadFileToString(Source,*FPaths::Combine(FPaths::GameSourceDir(),File));

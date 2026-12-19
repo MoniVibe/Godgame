@@ -2760,7 +2760,7 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
                     Y+=L.SoulRowU;
                     if(!Row.Moved.IsEmpty()){UI.Text(Row.Moved,BX,Y,11,Slate*1.25f,0,CX+CW-Pad-BX);Y+=14;}
                 }
-                if(!Drifts){UI.Text(TEXT("souls do not change on this build: no inborn mark, nothing moved them"),CX+Pad,Y,11,Slate,0,CW-Pad*2);Y+=15;}
+                if(!Drifts){UI.Text(TEXT("souls do not change yet: no inborn mark"),CX+Pad,Y,11,Slate,0,CW-Pad*2);Y+=15;}
             }
             // The stat sheet: now, and inborn when a mark holds it lower (orange); under it the costliest marks in the sim's words.
             if(!SoulSheet)for(int K=0;K<Recall.Sheet.Num();K++){
