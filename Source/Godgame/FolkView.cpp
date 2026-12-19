@@ -1,4 +1,5 @@
 #include "FolkView.h"
+#include "FolkWords.h"
 #include "Folk.h"
 #include "FolkNear.h"
 #include "Genesis.h"
@@ -54,93 +55,20 @@ const TCHAR* TradeName(int Trade)
     for(int I=0;I<Matter::StudyCount;I++)if(Matter::StudyTable.Trade[I]==Trade)return Matter::Studies[I]->Trade;
     return TEXT("?");
 }
-const TCHAR* DeathNames[]={TEXT("starved"),TEXT("cold"),TEXT("old age"),TEXT("mishap"),TEXT("taken"),TEXT("injury"),TEXT("worn out"),TEXT("sickness")};
-static_assert(UE_ARRAY_COUNT(DeathNames)==int(EDeath::Count));
 const TCHAR* MarkWords[]={TEXT("wounded"),TEXT("scarred"),TEXT("lost"),TEXT("bleeding"),TEXT("worn"),TEXT("sick"),TEXT("immune")};
 static_assert(UE_ARRAY_COUNT(MarkWords)==int(EMark::Count));
-// The plan of a person by id: the living, else the ledger; the first plan if neither knows them.
-int PlanOf(const FFolkRules& R,const FSettlement& V,int32 Id)
-{
-    for(const auto& F:V.Folk)if(F.Alive()&&F.Life.Id==Id)return R.Plan[F.Kind];
-    if(const auto* D=V.Buried(Id))return R.Plan[D->Kind];
-    return 0;
-}
-FString PartName(const FFolkRules& R,int Plan,int Part)
-{
-    const auto& P=R.Body.Plans[Plan].Parts;
-    return P.IsValidIndex(Part)?P[Part].Label:FString(TEXT("?"));
-}
 const TCHAR* ReasonNames[]={TEXT("utility"),TEXT("commitment"),TEXT("tie"),TEXT("only option"),TEXT("no options"),TEXT("invalid")};
-FString Whole(double V){return FString::FormatAsNumber(FMath::RoundToInt(V));}
 FString OptionName(const FFolkRules& R,int Option)
 {
     if(Option==255||!R.Policy.Options.IsValidIndex(Option))return TEXT("none");
     const auto& O=R.Policy.Options[Option];
     return O.Label.IsEmpty()?O.Id:O.Label;
 }
-// A tie's target in words: a person, a house, the village or a god (names: FolkNames.h, words only).
-FString TieName(const FFolkRules& R,const FSettlement& V,int32 Target)
-{
-    const int32 Id=TieId(Target);
-    switch(TieKind(Target)){
-    case ETieTarget::House: return FString::Printf(TEXT("house %s"),*FolkHouse(R,V,Id));
-    case ETieTarget::Village: return TEXT("the village");
-    case ETieTarget::God: return FString::Printf(TEXT("god %d"),Id);
-    default: return FolkName(R,V,Id);
-    }
-}
 // What the view calls a regard; words only (the ties file's words), no rule reads them.
 const TCHAR* RegardWord(const FFolkTies& X,int Regard,bool God)
 {
     if(God)return Regard>=X.Believe?TEXT("believes in"):Regard>0?TEXT("leans to"):TEXT("doubts");
     return Regard>=X.Close?TEXT("close to"):Regard<=X.Resent?TEXT("resents"):Regard>=0?TEXT("warm to"):TEXT("cool to");
-}
-FString Event(const FFolkMap& M,const FSettlement& V,const FFolkEvent& E)
-{
-    const auto& R=M.Catalogue();
-    auto N=[&](int32 Id){return FolkName(R,V,Id);};
-    const FString Who=E.Kind==EFolkEvent::Act||(E.Kind==EFolkEvent::Inherited&&!E.Who)?FString():N(E.Who),Whom=N(E.Whom);
-    switch(E.Kind){
-    case EFolkEvent::Birth: return FString::Printf(TEXT("%s born, a %s"),*Who,E.Detail?TEXT("girl"):TEXT("boy"));
-    case EFolkEvent::Death:{
-        FString Line=FString::Printf(TEXT("%s died: %s"),*Who,E.Detail<UE_ARRAY_COUNT(DeathNames)?DeathNames[E.Detail]:TEXT("?"));
-        // A body death names what failed, from the ledger.
-        if(const auto* D=V.Buried(E.Who);D&&D->Failed!=255&&R.Body.Capacities.IsValidIndex(D->Failed))
-            Line+=FString::Printf(TEXT(", %s failed (%s)"),*R.Body.Capacities[D->Failed].Label.ToLower(),*PartName(R,R.Plan[D->Kind],D->Part).ToLower());
-        return Line;
-    }
-    case EFolkEvent::Injured: return FString::Printf(TEXT("%s hurt: %s %d%%"),*Who,*PartName(R,PlanOf(R,V,E.Who),E.Detail).ToLower(),E.Whom*100/255);
-    case EFolkEvent::Caught:{
-        const FString Name=R.Body.Illnesses.IsValidIndex(E.Detail)?R.Body.Illnesses[E.Detail].Label.ToLower():FString(TEXT("?"));
-        return E.Whom?FString::Printf(TEXT("%s caught %s from %s"),*Who,*Name,*Whom):FString::Printf(TEXT("%s fell ill: %s"),*Who,*Name);
-    }
-    case EFolkEvent::Recovered:
-        if(E.Whom)return FString::Printf(TEXT("%s recovered from %s"),*Who,R.Body.Illnesses.IsValidIndex(E.Detail)?*R.Body.Illnesses[E.Detail].Label.ToLower():TEXT("?"));
-        return FString::Printf(TEXT("%s healed: %s"),*Who,*PartName(R,PlanOf(R,V,E.Who),E.Detail).ToLower());
-    case EFolkEvent::Discovery: return FString::Printf(TEXT("%s discovered %s"),*Who,E.Detail<Matter::StudyCount?Matter::Studies[E.Detail]->Property:TEXT("?"));
-    case EFolkEvent::Lesson: return FString::Printf(TEXT("%s learned %s"),*Who,E.Detail<Matter::StudyCount?Matter::Studies[E.Detail]->Property:TEXT("?"));
-    case EFolkEvent::Made: return FString::Printf(TEXT("%s made %s"),*Who,R.Products.IsValidIndex(E.Detail)?Matter::Studies[R.Products[E.Detail].Study]->Product:TEXT("?"));
-    case EFolkEvent::Given: return FString::Printf(TEXT("%s gave food to %s"),*Who,*Whom);
-    case EFolkEvent::Refused: return FString::Printf(TEXT("%s refused %s food"),*Who,*Whom);
-    case EFolkEvent::TakenIn: return FString::Printf(TEXT("%s took in orphan %s"),*Who,*Whom);
-    case EFolkEvent::Taken: return FString::Printf(TEXT("%s took food from %s"),*Who,*Whom);
-    case EFolkEvent::Paired: return FString::Printf(TEXT("%s and %s paired"),*Who,*Whom);
-    case EFolkEvent::Bond: case EFolkEvent::Grudge:
-        return FString::Printf(TEXT("%s %s %s"),*Who,E.Kind==EFolkEvent::Bond?TEXT("grew close to"):TEXT("began to resent"),*TieName(R,V,E.Whom));
-    case EFolkEvent::Inherited:{
-        const FString What=FString::Printf(TEXT("%s food%s%s"),*Whole(E.Amount),E.Detail&15?*FString::Printf(TEXT(", %d tools"),E.Detail&15):TEXT(""),
-            E.Detail>>4?*FString::Printf(TEXT(", %d baskets"),E.Detail>>4):TEXT(""));
-        return E.Who?FString::Printf(TEXT("%s inherited from %s: %s"),*Who,*Whom,*What):FString::Printf(TEXT("granary inherited from %s: %s"),*Whom,*What);
-    }
-    case EFolkEvent::Act:{
-        if(!R.Acts.IsValidIndex(E.Detail))return TEXT("A god acted");
-        const auto& Row=R.Acts[E.Detail];
-        const double Amount=M.Acts.IsValidIndex(E.Who)?M.Acts[E.Who].Amount:Row.Amount;
-        return FString::Printf(TEXT("%s: %s %s%s%s"),*Row.Label,*Whole(Amount),*Row.Unit,Row.Substance>=0?TEXT(" of "):TEXT(""),
-            Row.Substance>=0?Matter::Substances[Row.Substance]->Name:TEXT(""));
-    }
-    }
-    return FString();
 }
 }
 
@@ -277,6 +205,8 @@ void AGenesis::TickVillage(float Dt)
         while((!Someone&&FolkTint==uint8(Biosphere::EFolkTint::Regard))||(!(Someone&&FolkHouseShown)&&FolkTint==uint8(Biosphere::EFolkTint::HouseRegard)));
     }
     if(Key(EKeys::L))FolkLines=uint8((FolkLines+1)%int(Biosphere::EFolkLines::Count));
+    // Stories to watch: a list of people worth following now, each clickable.
+    if(Key(EKeys::O)){FolkStories=!FolkStories;if(FolkClose)EnterFolkClose(false);}
     // The selected person's house: its tree panel along the bottom, its lines on the ground; the view fits above the panel.
     if(Key(EKeys::B)){FolkHouseShown=!FolkHouseShown;if(FolkClose)EnterFolkClose(false);}
     // How fast local days pass here: - slower, = faster, through the law's fixed rates.
@@ -344,7 +274,7 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
         for(uint32 Bits=F.Known;Bits;Bits&=Bits-1)Known[FMath::CountTrailingZeros(Bits)]++;
     }
     auto Row=[&](const TCHAR* Label)->TArray<FString>&{return Out.Rows.Add_GetRef({Label,{}}).Items;};
-    Row(TEXT("Living"))={Whole(V.Living),FString::Printf(TEXT("%d founders"),V.Founders),FString::Printf(TEXT("%d born"),V.Births)};
+    Row(TEXT("Living"))={FolkWhole(V.Living),FString::Printf(TEXT("%d founders"),V.Founders),FString::Printf(TEXT("%d born"),V.Births)};
     auto& Lines=Row(TEXT("Houses"));
     Lines.Add(FString::Printf(TEXT("%d houses"),Houses.Num()));
     Houses.ValueSort([](int A,int B){return A>B;});
@@ -405,17 +335,17 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
         if(Faith.IsEmpty())Faith.Add(TEXT("nobody believes"));
     }
     auto& Deaths=Row(TEXT("Deaths"));
-    for(int D=0;D<int(EDeath::Count);D++)if(V.Deaths[D])Deaths.Add(FString::Printf(TEXT("%s %d"),DeathNames[D],V.Deaths[D]));
+    for(int D=0;D<int(EDeath::Count);D++)if(V.Deaths[D])Deaths.Add(FString::Printf(TEXT("%s %d"),FolkDeathWord(D),V.Deaths[D]));
     if(Deaths.IsEmpty())Deaths.Add(TEXT("none"));
     Row(TEXT("Health"))={FString::Printf(TEXT("%d hurt"),Hurt),FString::Printf(TEXT("%d sick"),Sick),FString::Printf(TEXT("%d unable to work"),Unable)};
-    Row(TEXT("Food"))={FString::Printf(TEXT("granary %s"),*Whole(V.Granary)),FString::Printf(TEXT("pantries %s"),*Whole(Pantries)),
-        FString::Printf(TEXT("forage %s of %s"),*Whole(V.Forage),*Whole(V.ForageCap)),TEXT("food units")};
-    Row(TEXT("Shelter"))={FString::Printf(TEXT("%s beds for %d"),*Whole(V.Beds),V.Living),FString::Printf(TEXT("store keeps %s food units"),*Whole(V.Keep))};
+    Row(TEXT("Food"))={FString::Printf(TEXT("granary %s"),*FolkWhole(V.Granary)),FString::Printf(TEXT("pantries %s"),*FolkWhole(Pantries)),
+        FString::Printf(TEXT("forage %s of %s"),*FolkWhole(V.Forage),*FolkWhole(V.ForageCap)),TEXT("food units")};
+    Row(TEXT("Shelter"))={FString::Printf(TEXT("%s beds for %d"),*FolkWhole(V.Beds),V.Living),FString::Printf(TEXT("store keeps %s food units"),*FolkWhole(V.Keep))};
     auto& Hand=Row(TEXT("On hand"));
     auto& Ground=Row(TEXT("Ground"));
     for(int S=0;S<Matter::SubstanceCount;S++){
-        if(V.Goods[S]>=1)Hand.Add(FString::Printf(TEXT("%s %s"),Matter::Substances[S]->Name,*Whole(V.Goods[S])));
-        if(V.Ground[S]>=1)Ground.Add(FString::Printf(TEXT("%s %s"),Matter::Substances[S]->Name,*Whole(V.Ground[S])));
+        if(V.Goods[S]>=1)Hand.Add(FString::Printf(TEXT("%s %s"),Matter::Substances[S]->Name,*FolkWhole(V.Goods[S])));
+        if(V.Ground[S]>=1)Ground.Add(FString::Printf(TEXT("%s %s"),Matter::Substances[S]->Name,*FolkWhole(V.Ground[S])));
     }
     if(Hand.IsEmpty())Hand.Add(TEXT("nothing gathered"));
     if(Ground.IsEmpty())Ground.Add(TEXT("nothing exposed"));
@@ -431,7 +361,7 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
     if(Made.IsEmpty())Made.Add(TEXT("nothing yet"));
     for(int K=0;K<FMath::Min<int>(V.EventCount,FolkView.FeedLines);K++){
         const auto& E=V.Events[(V.EventNext-1-K+FFolkLaw::Events*2)%FFolkLaw::Events];
-        Out.Feed.Add(FString::Printf(TEXT("Day %d    %s"),E.Day,*Event(M,V,E)));
+        Out.Feed.Add(FString::Printf(TEXT("Day %d    %s"),E.Day,*FolkEventWords(M,V,E)));
     }
     if(Person>=0&&V.Folk.IsValidIndex(Person)&&V.Folk[Person].Alive()){
         const auto& F=V.Folk[Person];
@@ -492,7 +422,7 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
                         break;
                     }
                 }
-                Ties.Add(FString::Printf(TEXT("%s %s%s"),RegardWord(X,Held[K].Key,TieKind(Target)==ETieTarget::God),*TieName(R,V,Target),*Kin));
+                Ties.Add(FString::Printf(TEXT("%s %s%s"),RegardWord(X,Held[K].Key,TieKind(Target)==ETieTarget::God),*FolkTieName(R,V,Target),*Kin));
             }
             if(Ties.IsEmpty())Ties.Add(TEXT("none yet"));
             int Rank=1,Count=0;
@@ -570,13 +500,13 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
             const FString Heal=Days>0?FString::Printf(TEXT(", %d %s"),Days,Days==1?TEXT("day"):TEXT("days")):FString();
             switch(K.Kind){
             case EMark::Sick:
-                Body.Add(FString::Printf(TEXT("%s %s %d%%%s"),*PartName(R,Plan,K.Part),R.Body.Illnesses.IsValidIndex(K.Row)?*R.Body.Illnesses[K.Row].Label.ToLower():TEXT("sick"),K.Severity*100/255,*Heal));break;
+                Body.Add(FString::Printf(TEXT("%s %s %d%%%s"),*FolkPartName(R,Plan,K.Part),R.Body.Illnesses.IsValidIndex(K.Row)?*R.Body.Illnesses[K.Row].Label.ToLower():TEXT("sick"),K.Severity*100/255,*Heal));break;
             case EMark::Immune:
                 Body.Add(FString::Printf(TEXT("immune to %s%s"),R.Body.Illnesses.IsValidIndex(K.Row)?*R.Body.Illnesses[K.Row].Label.ToLower():TEXT("?"),*Heal));break;
-            case EMark::Loss: Body.Add(FString::Printf(TEXT("%s lost"),*PartName(R,Plan,K.Part)));break;
+            case EMark::Loss: Body.Add(FString::Printf(TEXT("%s lost"),*FolkPartName(R,Plan,K.Part)));break;
             case EMark::Bleed:
-                Body.Add(FString::Printf(TEXT("%s %d%% (from %s)%s"),MarkWords[int(K.Kind)],K.Severity*100/255,*PartName(R,Plan,K.Row).ToLower(),*Heal));break;
-            default: Body.Add(FString::Printf(TEXT("%s %s %d%%%s"),*PartName(R,Plan,K.Part),MarkWords[int(K.Kind)],K.Severity*100/255,*Heal));break;
+                Body.Add(FString::Printf(TEXT("%s %d%% (from %s)%s"),MarkWords[int(K.Kind)],K.Severity*100/255,*FolkPartName(R,Plan,K.Row).ToLower(),*Heal));break;
+            default: Body.Add(FString::Printf(TEXT("%s %s %d%%%s"),*FolkPartName(R,Plan,K.Part),MarkWords[int(K.Kind)],K.Severity*100/255,*Heal));break;
             }
         }
         if(const auto* B=M.BodyOf(F)){
@@ -711,7 +641,7 @@ void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
         const float Y=Base+10;
         for(int K=0;K<FMath::Min(Acts.Num(),9);K++){
             const auto& A=Acts[K];
-            const FString Label=FString::Printf(TEXT("%s  (%s %s)"),*A.Label,*Whole(A.Amount),A.Substance>=0?Matter::Substances[A.Substance]->Name:*A.Unit);
+            const FString Label=FString::Printf(TEXT("%s  (%s %s)"),*A.Label,*FolkWhole(A.Amount),A.Substance>=0?Matter::Substances[A.Substance]->Name:*A.Unit);
             const float Width=FMath::Min(PanelW,UI.Measure(Label,Theme.Small)+62);
             if(X+Width>Left+PanelW+260)break;
             const FKey Digit=CommandFor(FString::FromInt(K+1));
@@ -730,7 +660,7 @@ void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
     const FString Rate=FString::Printf(TEXT("Days x%d"),FolkNearLaw.DayRates[FMath::Clamp<int>(FolkRate,0,FFolkNearLaw::Rates-1)]);
     if(FolkClose)
         UI.Dock({{TEXT("Up"),TEXT("Village")},{TEXT("Click"),TEXT("Person")},{TEXT("Tab"),TEXT("Next")},{TEXT("F"),FolkFollow?TEXT("Let go"):TEXT("Follow")},
-            {TEXT("WASD"),TEXT("Pan")},{TEXT("V"),TEXT("Overview")},{TEXT("C"),TEXT("Colour")},{TEXT("L"),TEXT("Lines")},{TEXT("B"),FolkHouseShown?TEXT("Hide house"):TEXT("House")},{TEXT("I"),FolkPanels?TEXT("Fold panels"):TEXT("Panels")},
+            {TEXT("WASD"),TEXT("Pan")},{TEXT("V"),TEXT("Overview")},{TEXT("C"),TEXT("Colour")},{TEXT("L"),TEXT("Lines")},{TEXT("B"),FolkHouseShown?TEXT("Hide house"):TEXT("House")},{TEXT("O"),TEXT("Stories")},{TEXT("I"),FolkPanels?TEXT("Fold panels"):TEXT("Panels")},
             {TEXT("-  ="),*Rate},{TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},{TEXT("Esc"),Esc}});
     else // the overview has no folded panels and no discs to pick
         UI.Dock({{TEXT("Up"),TEXT("Next village")},{TEXT("Down"),TEXT("Previous")},{TEXT("Tab"),FolkJournal?TEXT("Next person"):TEXT("Journal")},

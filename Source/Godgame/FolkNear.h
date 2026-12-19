@@ -8,6 +8,10 @@
 // spread uses a hash of the village key and the person's id.
 namespace Biosphere
 {
+// Stories to watch: what a row reads from stored state; a row of the table below says which and in what words.
+enum class EStoryRead:uint8 { Mood,Grief,Regarded,Resented,Hungry,Orphaned,NewParent,NewPair,Ties,Lonely,Oldest,HouseHead };
+// Highest: the largest value fits best (else the smallest). Need: a need row by id (folk-needs.json) the row also reads.
+struct FStoryRow { const TCHAR* Id;EStoryRead Read;bool Highest;const TCHAR* Head;const TCHAR* Need=nullptr; };
 // Ground distances in metres, rates in metres per real second, heights in metres. First pass.
 struct FFolkNearLaw
 {
@@ -130,6 +134,30 @@ struct FFolkNearLaw
     // The selected person's card at the right, below the top band: mood, every need row as a bar, what they remember.
     float CardU=300;                // width, design units
     int CardMemories=6;             // memories listed at most, strongest first; the rest are counted
+    int CardLog=6;                  // lines of a watched person's days on the card, newest first
+    // Stories to watch (O): one person per row, the best fit not already listed. Adding a story is a row.
+    static constexpr int StoryRows=13;
+    FStoryRow Stories[StoryRows]{
+        {TEXT("lowest-mood"),EStoryRead::Mood,false,TEXT("lowest mood")},
+        {TEXT("highest-mood"),EStoryRead::Mood,true,TEXT("highest mood")},
+        {TEXT("grief"),EStoryRead::Grief,true,TEXT("freshest grief")},          // the strongest felt bereavement memory
+        {TEXT("most-regarded"),EStoryRead::Regarded,true,TEXT("most regarded")}, // standing
+        {TEXT("most-resented"),EStoryRead::Resented,true,TEXT("most resented")}, // stored ties toward them with cold regard
+        {TEXT("hungriest-household"),EStoryRead::Hungry,true,TEXT("hungriest household")}, // unfed days summed over the household
+        {TEXT("orphaned"),EStoryRead::Orphaned,true,TEXT("lost their provider")}, // a child's strongest felt orphaned memory
+        {TEXT("newest-parent"),EStoryRead::NewParent,true,TEXT("newest parent")}, // the parent of the youngest living child
+        {TEXT("newest-pair"),EStoryRead::NewPair,true,TEXT("newest pair")},       // the latest pairing memory of a living pair
+        {TEXT("best-connected"),EStoryRead::Ties,true,TEXT("best connected")},    // stored ties held plus held toward them
+        {TEXT("loneliest"),EStoryRead::Lonely,true,TEXT("loneliest adult"),TEXT("company")}, // fewest ties, then the need fullest
+        {TEXT("oldest"),EStoryRead::Oldest,true,TEXT("oldest living")},
+        {TEXT("house-head"),EStoryRead::HouseHead,true,TEXT("head of the leading house")}}; // its founder if living, else its most regarded
+    float StoriesU=330;             // the stories panel's width, design units
+    // Today in the village: the latest day's events counted by kind, in HappeningOrder, in these words (EFolkEvent order).
+    const TCHAR* KindWords[EventKinds]{TEXT("born"),TEXT("died"),TEXT("discoveries"),TEXT("lessons"),TEXT("things made"),TEXT("god acts"),
+        TEXT("gifts"),TEXT("refusals"),TEXT("taken in"),TEXT("injuries"),TEXT("fell ill"),TEXT("recovered"),TEXT("thefts"),TEXT("bonds"),
+        TEXT("grudges"),TEXT("inheritances"),TEXT("pairs")};
+    int HeadlineDeaths=2;           // deaths named (name, age, cause) at most
+    float CaptionU=17;              // a film's caption line, text height
     FColor NeedBar{150,160,180},NeedPressing{255,170,60},WakeTick{255,255,255};
 };
 inline constexpr FFolkNearLaw FolkNearLaw{};
@@ -170,7 +198,7 @@ struct FFolkNearDisc
 // still feel, strongest first. Lines: one per living person a felt memory is about (the strongest about them).
 struct FFolkRecall
 {
-    struct FNeed{int Row=-1,Level=0,Wake=0;bool Pressing=false;};
+    struct FNeed{int Row=-1,Level=0,Wake=0;bool Pressing=false,Shown=false;}; // Shown: the row weighs on mood or is a stored meter
     struct FItem{FFolkMemory Memory;int Felt=0;int16 Slot=-1;bool Person=false;}; // Person: about a person (living if Slot >= 0)
     const FFolkMap* Map=nullptr;
     int Village=-1,Slot=-1,Day=-1,Stored=-1;
@@ -180,7 +208,40 @@ struct FFolkRecall
     TArray<FItem> Felt;
     TArray<int> Lines;  // indices into Felt
     int AboutDead=0;    // felt memories about someone who has died: listed, no line
+    int Hidden=0;       // need rows not shown (neither a mood weight nor a stored meter: context that options read)
     double Ms=0;
+};
+// Stories to watch: one person per row of FolkNearLaw.Stories that someone fits, with the fact in words. Rebuilt when the
+// village, its day, its memories, its ties or a god act change, not every frame.
+struct FFolkStory {int Row=-1;int16 Slot=-1;int32 Id=0;int64 Value=0;bool Again=false;FString Line;}; // Again: listed above too (nobody else fit)
+struct FFolkStories
+{
+    const FFolkMap* Map=nullptr;
+    int Village=-1,Day=-1,Memories=-1,Ties=-1,Applied=-1,Living=-1;
+    TArray<FFolkStory> List;
+    int Builds=0;double Ms=0;
+};
+// Today in the village: the latest day's events by kind, the first deaths named, and a running total since the day rate was
+// raised (the days added while the rate stayed above the slowest).
+struct FFolkHeadline
+{
+    const FFolkMap* Map=nullptr;
+    int Village=-1,Day=-1;
+    int Count[FFolkNearLaw::EventKinds]{};
+    TArray<FFolkEvent> Deaths;     // the day's first HeadlineDeaths deaths
+    int64 Run[FFolkNearLaw::EventKinds]{};
+    int RunFrom=-1,RunDays=0;      // the first day counted in the run (-1: no run), days counted
+    int Taken=0;bool InRun=false;  // events of the day already counted; whether the day belongs to the run
+    uint8 RunRate=0;               // the rate the run was raised to
+};
+// A watched person's days: every event of each latest day that names them, from the day they were selected, newest first.
+// Kept by the view, not saved; it starts again when another person is selected.
+struct FFolkLog
+{
+    const FFolkMap* Map=nullptr;
+    int Village=-1,Since=-1,LastDay=-1,Missed=0,Taken=0; // the first day watched, the latest read, days that turned unread, events of the latest read
+    int32 Id=0;
+    TArray<FFolkEvent> Events;
 };
 // The selected person's family, read from stored links only; rebuilt when the person or the day changes.
 struct FFolkFamily
@@ -302,6 +363,10 @@ struct FFolkNear
     FFolkWeb Web;                // the selected person's regard web as last drawn
     FFolkTree Tree;              // the shown house as last drawn
     FFolkRecall Recall;          // the selected person's mind as last read
+    FFolkStories Stories;        // stories to watch as last built
+    FFolkHeadline Headline;      // today in the village
+    FFolkLog Log;                // the selected person's days since they were selected
+    TArray<TPair<FBox2D,int16>> StoryRows; // the stories panel's rows as last drawn (design units), by slot
     // The tree panel as last drawn, in design units (Unit pixels each): the panel, each node's centre, the node radius.
     FBox2D TreeBox=FBox2D(ForceInit);TArray<FVector2D> TreeAt;float TreeRadius=0,TreeUnit=1;
     TArray<TPair<FBox2D,int32>> HouseRows; // the leading houses list's rows as last drawn (design units), by house
@@ -364,11 +429,18 @@ struct FFolkNear
     static FString TreeWords(const FFolkMap& M,const FSettlement& V,const FFolkTree& Tree,int Node);
     // A box moved down by Step until it overlaps none of Placed (at most Tries steps).
     static FBox2D Clear(TConstArrayView<FBox2D> Placed,FBox2D Box,float Step,int Tries=12);
+    // A box moved up or down in Step rows, nearest first, until it overlaps none of Placed; always ends clear.
+    static FBox2D Settle(TConstArrayView<FBox2D> Placed,FBox2D Box,float Step);
+    // Stories to watch for a village (Household: the view's household key by slot; empty for one each).
+    static void Story(const FFolkMap& M,int Village,TConstArrayView<int32> Household,FFolkStories& Out);
+    // Today in the village, read again when the day list changes; Rate: the village's day rate step (0 slowest).
+    static void Headlines(const FFolkMap& M,int Village,uint8 Rate,FFolkHeadline& H);
+    static FString HeadlineWords(const FFolkMap& M,const FSettlement& V,const FFolkHeadline& H,bool Running);
+    // The watched person's days: read the latest day list when it changes; a new person starts again.
+    static void Logs(const FFolkMap& M,int Village,int Slot,FFolkLog& Log);
+    static bool Involves(const FFolkEvent& E,int32 Id); // the event names this person (Named)
     // Who an event names, by id: up to two people. Birth names the child and its mother; Act none (it touches the village).
     static int Named(const FFolkEvent& E,int32 Ids[2]);
-    // The few plain words a mark shows.
-    static FString Words(const FFolkMap& M,const FSettlement& V,const FFolkEvent& E);
-    static FString Happened(const FFolkMap& M,const FSettlement& V,const FFolkEvent& E); // the words without the names
     // One step: plans goals when the village, its day, night or the colour key changes, then walks.
     void Tick(const FFolkMap& M,int Village,bool Night,EFolkTint Tint,double Seconds);
     void Reset(){*this=FFolkNear();}
