@@ -109,6 +109,69 @@ Without `-FolkLab` the test reports that it was skipped and passes (it is in `To
 
 Still weak: rest is 43% of choices, close to the 45% bar; raise-child (1.17) and forage (1.23) lean less than the 1.25 aimed for; exploring (0.15%) and building shelter (0.26%) are rare because every village finds its four nearby sources within about two weeks and beds are rarely short; sharing into the granary is now nearly unused because asking replaced it. Some founders with an empty pantry start a product in their first week and starve (most of the remaining "not gathered" deaths). Founding salt 2 grows one village past what its forage carries, and it starves in year 5 even with blank souls. Souls cost lives: with every soul set to zero, 0 to 4 people starve per salt instead of 14 to 37, because hard souls refuse and proud souls ask less. SoulSketcher V1 weighs might, pure and xeno at 45, spirit and veng at 55 and war at 90, against 240 for bold; at a full soul and a full tag those axes move a 500-point option by 22 to 45 points, about the 35-point commitment margin (bold moves it by 120), so they shade choices only alongside stronger axes. Making them matter on their own is a SoulSketcher weight decision, not a Godgame one.
 
+### Heredity, kinds and houses (2026-12-19)
+
+**What a person inherits.** Every person carries two copies of every gene, one byte each: one copy drawn at random from the mother's pair and one from the father's, and each copy has a 1% chance to step by up to ±8 (integer steps from a seeded stream, so it is exact on every build). Each gene is expressed from its two copies by its dominance (`blend` averages, `high` or `low` wins), and each trait is the weighted sum of its genes, mapped to a multiplier. The nine traits each scale a rule that already existed: **strength** the yield of forage, gather and build; **stamina** tiredness per working day; **appetite** rations per day; **hardiness** cold and mishap risk; **ageing** the body's age (so adulthood, fertility years and the age-risk curve); **fertility** the chance of conceiving (mother's and father's multiply); **learning** lesson length and handling per study day; **deftness** days per product and skill gained making; **senses** the chance exploring finds a source. Rules read every trait through one function, `FFolkMap::Scale(person, rule)`. Trait bytes are expressed once at birth (and on restore) and stored on the person: 16 bytes each, one table lookup per read, against summing up to 10 genes per read. Founders draw each gene from their kind's mean and spread plus a per-village pool offset, as souls get a village culture. Every person also stores a **kind** and a **house**; each village keeps a ledger of its dead.
+
+**The data files** (in `Content/Seed/Souls/`):
+
+- `folk-genes.json`: `traits` rows (id, label, `high`/`low` words, `scales` = the rule it feeds, `min`/`max` of the multiplier; 1.0 is the baseline) and `genes` rows (id, label, `dominance`, `mutation` chance, `step`, and `weights` onto one or more traits, signed). The brawn gene feeds strength and appetite, so strength is not free. To add a trait, add a row naming a rule from the list above and give at least one gene a weight onto it; to add a gene, add a row with weights. Up to 16 of each.
+- `folk-kinds.json`: `kinds` rows (id, label, `founders` = share of founders, `houseFrom` `father` or `mother`, `kinBar` 1 or 2, `poolSpread`, a `default` mean and spread and per-gene overrides) and `pairs` rows (`a`, `b`, `chance` of conceiving, `child` kind). A pair of different kinds that is not listed cannot conceive; the child's genes always mix gene by gene, whatever its kind. Production has one kind, Folk (kin bar 2: no parent, child, sibling, half-sibling, grandparent, aunt, uncle or first cousin is courted).
+
+A bad row fails the load with the file, row and field, for example `folk-kinds.json: folk+orc: b: unknown kind orc`; nothing is clamped or skipped.
+
+**What-if folders.** `FFolkRules::From("<folder>")` loads any folder under `Content/Seed` (a file the folder lacks comes from `Souls`), and the cohort lab takes `-FolkData=<folder>`. A "what if they were hardier" question is a data edit and no rebuild: copy `folk-kinds.json` into `Content/Seed/SoulsLab/Hardy/`, raise `frost` and `vigour`, and run:
+
+```powershell
+& 'C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe' 'C:\dev\Godgame\Godgame\Godgame.uproject' /Game/Hearth/Genesis -game -unattended -nullrhi -nosound -nop4 '-abslog=C:\dev\Godgame\Godgame\Saved\Automation\folklives-hardy.log' '-ExecCmds=Automation RunTests Godgame.Genesis.FolkLives' '-TestExit=Automation Test Queue Empty' -FolkLab '-FolkLabSalts=0,1,2' '-FolkLabYears=5' '-FolkData=SoulsLab/Hardy'
+```
+
+Lab folders already there: `SoulsLab` (two extra kinds, **stout**: strong, hungry, hardy, short-lived; **fey**: slight, frugal, frail, long-lived; a **mixed** child kind; folk+stout conceive at 0.8 with mixed children, stout+fey never), `SoulsLab/Wide` (founder spread 64 instead of 40), `SoulsLab/Flat` (every copy 128, no mutation: heredity inert) and `SoulsLab/Bad` (malformed on purpose).
+
+**Houses.** Each founder starts a house named by their own id; a founding couple shares the house of the partner the woman's kind names. A child takes the house of the parent its kind's `houseFrom` names. The journal shows kind, house (founder id and living members) and the three most extreme traits by their words; the village panel shows the number of houses and the three largest. The ledger of the dead keeps id, mother, father, house, kind, born, died and cause, sorted by id: 26 bytes per death on disk (28 in memory), about 3.5 KB per year for a 10,000-person map. Courting checks the kin bar by comparing the two people's lineage (self, parents, grandparents: at most 7 × 7 ids), read from the living or the ledger by binary search. Save format is now FOL5; FOL4 files are refused and left untouched. `sizeof(FFolk)` is 180 bytes.
+
+Run **Godgame.Genesis.FolkHeredity** (in `Tools/Verify.ps1`). Measured 2026-12-19, same machine:
+
+- Mendel, through the production birth function: two parents each carrying one hidden copy of a dominance gene, 4,000 children per gene: the hidden expression shows in 25.6%, 24.7%, 26.2% and 24.8% (bounds 22% to 28%, about ±4 standard errors). In a living cohort where every founder carries one hidden copy: 22.5% of 773 children of two carriers (bounds 20% to 30%).
+- Children resemble parents: child against mid-parent strength over a 5-year cohort, correlation 0.725 (1,984 children).
+- Houses: 11,311 living trace to a founder through parents and the ledger with 0 bad steps; 2,970 partnerships, 0 within the kin bar; the courting check agrees with a full ancestor check on 15,896 sampled pairs.
+- No dead trait: forcing each trait's genes low against high moves its rule in the right direction for all nine rows (one loop over the rows).
+- Bad data: the `SoulsLab/Bad` folder and six in-memory mistakes each fail with the expected message.
+- Same seed gives identical bytes; save, restore and continue is identical; `Valid()` holds; cost 2.05 ms per local day at 10,270 folk (best of three).
+
+The lab section runs with `-FolkLab` (`-FolkLabSalts`, `-FolkLabColdShift`, default 10 °C colder, `-FolkLabKindYears`, default 30). Numbers were looked at on salts 0 to 2; this table is the held-out salts 3 to 6, which ran once:
+
+| Held-out salts 3-6 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|
+| Child against mid-parent strength (5 years) | 0.731 | 0.718 | 0.708 | 0.730 |
+| Hardiness after 60 years, cold minus mild | +0.0021 | −0.0008 | +0.0024 | +0.0028 |
+| Mean generation reached (max 4) | 2.08 | 1.98 | 2.11 | 2.09 |
+
+| Kinds, 30 years, held-out mean of salts 3-6 | folk | stout | fey |
+|---|---|---|---|
+| Age deaths per 1,000 person-years | 7.8 | 18.3 | 2.0 |
+| Mean age at death of age | 64.5 | 56.8 | 65.2 |
+| Mean age at any adult death | 55.1 | 54.0 | 45.2 |
+| Work yield factor (with skill and tools) | 1.83 | 2.29 | 1.43 |
+| Rations per day | 0.94 | 1.10 | 0.79 |
+
+Stout and fey never have children together; folk and stout children are all of the mixed kind, and every one of their genes holds one copy from each parent (exact or one mutation step). Fey die of age least and oldest, but as adults they die younger on average, because they are frail: mishap and cold kill them first.
+
+Before and after on the production data, same cohort as the table above (10,000 folk in 40 villages, 5 years, held-out salts 3 to 6):
+
+| Held-out salts 3-6 | Before (9a5a60e) | After |
+|---|---|---|
+| Living at the end | 45,403 | 45,367 |
+| Births | 8,110 | 8,097 |
+| Deaths per 1,000 person-years: starved / mishap / age / all | 0.5 / 10.8 / 1.4 / 12.7 | 0.5 / 10.8 / 1.5 / 12.8 |
+| Choice share: rest / learn / forage / raise-child / teach | .431 / .173 / .154 / .088 / .080 | .431 / .173 / .155 / .087 / .081 |
+| Orphans met / taken in | 60 / 33 | 214 / 101 |
+| ms per local day (lab mean) | 1.91 | 2.26 (2.02 on the two quiet salts) |
+
+With `-FolkData=SoulsLab/Flat` (every trait exactly 1.0) the lab reproduces the before column exactly, salt by salt: gene draws never move the day's dice.
+
+Still weak: selection is barely visible. In 60 years only about two generations turn over, exposure is a fifth to a third of deaths, and hardiness also cuts mishap everywhere, so it rises in the mild habitat too (by +0.002 to +0.01 against the founders, in both habitats). Cold minus mild was positive on 3 of 4 held-out salts but small (mean +0.0016); a 15 °C colder habitat or a wider founder spread did not make it clearer on the tuning salts. "They evolve" will need longer runs or stronger cold, not a hidden term. Orphan cases tripled (unexplained so far; slow-ageing children staying young longer is the likely cause). Founding couples' house is chosen by the woman's kind. Every gene and kind number is a first pass.
+
 Not covered yet: bodies, huts or any drawing beyond text and map marks, paths, travel or trade between villages, body parts or implants, adversaries or raids, first-pass balance only. The module now builds without unity files, because several existing files share file-scope names.
 
 ## Day Zero · Let there be light
