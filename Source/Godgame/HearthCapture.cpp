@@ -1,6 +1,8 @@
 #include "Hearth.h"
 #include "Transplant.h"
 #include "Genesis.h"
+#include "Folk.h"
+#include "FolkView.h"
 #include "Winter.h"
 #include "PackHistory.h"
 #if WITH_DEV_AUTOMATION_TESTS
@@ -1058,6 +1060,35 @@ public:
                     const auto H=World->Migration->Locate(*World,World->Follow);
                     UE_LOG(LogTemp,Display,TEXT("Passage frame=%d route=%d day=%.8f distance_m=%.2f speed_mpd=%.1f biome=%s"),
                         Frame,World->Follow,World->SystemDays,H.Distance,H.Speed,World->Here.Habitat().Name);
+                }
+            }else if(Watch==TEXT("folk")){
+                // Live folk with isolated state: visit the first village, let local days pass
+                // on the live path, give a meteor gift through the live act, open the journal.
+                const auto& Acts=Biosphere::FFolkRules::Shared().Acts;
+                if(Frame==-WarmupFrames){
+                    World->LiveRanges=true;World->Refresh();
+                    if(!World->VisitVillage(0)){Test->AddError(TEXT("No folk villages on this world"));return true;}
+                    World->PlaceVillageCamera(1.);
+                    const auto& Map=*World->Folk;
+                    World->SetDay(Map.Epoch+(Map.Day+40.5)*Map.LocalDay);
+                }
+                World->AdvanceFolk(World->SystemDays);
+                if(Frame==-2){
+                    const int Gift=Acts.IndexOfByPredicate([](const auto& A){return A.Id==TEXT("meteor-gift");});
+                    if(!World->GiveVillage(Gift)){Test->AddError(TEXT("Meteor gift refused"));return true;}
+                    // Read an adult at work who weighed a runner-up.
+                    const auto& V=World->Folk->Villages[World->FolkVisit];
+                    for(int I=0;I<V.Folk.Num();I++){
+                        const auto& F=V.Folk[I];
+                        if(F.Alive()&&F.Days&&F.Runner!=255&&World->Folk->Day-F.Life.Born>=Biosphere::FolkLaw.AdultYears*World->Folk->DaysPerYear){World->FolkPerson=I;break;}
+                    }
+                    World->FolkJournal=true;
+                }
+                World->PlaceVillageCamera(1.);World->Refresh();
+                if(Frame>=0){
+                    const auto& Panel=World->BuildVillagePanel();
+                    UE_LOG(LogTemp,Display,TEXT("Folk capture frame=%d day=%d village=%d living=%d person=%d panel_build_ms=%.3f altitude=%.0f"),Frame,World->Folk->Day,
+                        World->FolkVisit,World->Folk->Villages[World->FolkVisit].Living,World->FolkPerson,Panel.BuildMs,World->Altitude);
                 }
             }else if(Watch==TEXT("bloodscar")||Watch.StartsWith(TEXT("bloodwater"))||Watch.StartsWith(TEXT("bloodland"))){
                 if(!TrailShot(*World)){Test->AddError(TEXT("Trail setup or replay failed"));return true;}

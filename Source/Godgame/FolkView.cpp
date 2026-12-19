@@ -1,0 +1,366 @@
+#include "FolkView.h"
+#include "Folk.h"
+#include "Genesis.h"
+#include "Hearth.h"
+#include "Illumination.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "Engine/World.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+#include "HAL/PlatformTime.h"
+#include "Algo/Sort.h"
+
+// Looking into the tank: visit a village, read its stocks and history, read any person,
+// and give the village a god act. Everything shown is stored state; nothing is drawn
+// for bodies or huts until their look is decided.
+namespace Biosphere
+{
+// Camera distance in metres, flight approach per second, panel lengths in lines.
+struct FFolkViewRules
+{
+    double ViewHeightM=4200,MinHeightM=400,FlightRate=2.4;
+    int FeedLines=8,ChildLines=10,SoulAxesShown=3,SkillsShown=3;
+};
+inline constexpr FFolkViewRules FolkView{};
+}
+
+namespace
+{
+using namespace Biosphere;
+struct FPoles {FString Pos[SoulAxes],Neg[SoulAxes];};
+// Pole words from the shared SoulSketcher axes, in axis order.
+const FPoles& Poles()
+{
+    static const FPoles Words=[]{
+        FPoles P;
+        FString Text,Error;
+        TSharedPtr<FJsonObject> Root;
+        const TArray<TSharedPtr<FJsonValue>>* Axes=nullptr;
+        if(FSoulPolicy::ReadText(TEXT("axes.json"),Text,Error)&&FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Root)&&
+           Root&&Root->TryGetArrayField(TEXT("axes"),Axes))
+            for(int A=0;A<FMath::Min(Axes->Num(),SoulAxes);A++)if(const auto O=(*Axes)[A]->AsObject()){
+                O->TryGetStringField(TEXT("pos"),P.Pos[A]);O->TryGetStringField(TEXT("neg"),P.Neg[A]);
+            }
+        return P;
+    }();
+    return Words;
+}
+const TCHAR* TradeName(int Trade)
+{
+    for(int I=0;I<Matter::StudyCount;I++)if(Matter::StudyTable.Trade[I]==Trade)return Matter::Studies[I]->Trade;
+    return TEXT("?");
+}
+const TCHAR* DeathNames[]={TEXT("starved"),TEXT("cold"),TEXT("old age"),TEXT("mishap"),TEXT("taken")};
+static_assert(UE_ARRAY_COUNT(DeathNames)==int(EDeath::Count));
+const TCHAR* ReasonNames[]={TEXT("utility"),TEXT("commitment"),TEXT("tie"),TEXT("only option"),TEXT("no options"),TEXT("invalid")};
+FString Whole(double V){return FString::FormatAsNumber(FMath::RoundToInt(V));}
+FString OptionName(const FFolkRules& R,int Option)
+{
+    if(Option==255||!R.Policy.Options.IsValidIndex(Option))return TEXT("none");
+    const auto& O=R.Policy.Options[Option];
+    return O.Label.IsEmpty()?O.Id:O.Label;
+}
+FString Event(const FFolkMap& M,const FFolkEvent& E)
+{
+    const auto& R=FFolkRules::Shared();
+    switch(E.Kind){
+    case EFolkEvent::Birth: return FString::Printf(TEXT("#%d born, a %s"),E.Who,E.Detail?TEXT("girl"):TEXT("boy"));
+    case EFolkEvent::Death: return FString::Printf(TEXT("#%d died: %s"),E.Who,E.Detail<UE_ARRAY_COUNT(DeathNames)?DeathNames[E.Detail]:TEXT("?"));
+    case EFolkEvent::Discovery: return FString::Printf(TEXT("#%d discovered %s"),E.Who,E.Detail<Matter::StudyCount?Matter::Studies[E.Detail]->Property:TEXT("?"));
+    case EFolkEvent::Lesson: return FString::Printf(TEXT("#%d learned %s"),E.Who,E.Detail<Matter::StudyCount?Matter::Studies[E.Detail]->Property:TEXT("?"));
+    case EFolkEvent::Made: return FString::Printf(TEXT("#%d made %s"),E.Who,R.Products.IsValidIndex(E.Detail)?Matter::Studies[R.Products[E.Detail].Study]->Product:TEXT("?"));
+    case EFolkEvent::Act:{
+        if(!R.Acts.IsValidIndex(E.Detail))return TEXT("A god acted");
+        const auto& Row=R.Acts[E.Detail];
+        const double Amount=M.Acts.IsValidIndex(E.Who)?M.Acts[E.Who].Amount:Row.Amount;
+        return FString::Printf(TEXT("%s: %s %s%s%s"),*Row.Label,*Whole(Amount),*Row.Unit,Row.Substance>=0?TEXT(" of "):TEXT(""),
+            Row.Substance>=0?Matter::Substances[Row.Substance]->Name:TEXT(""));
+    }
+    }
+    return FString();
+}
+}
+
+bool AGenesis::VisitVillage(int Index)
+{
+    SettleFolk();
+    if(!Folk||Folk->Villages.IsEmpty()||ActiveWorld<0||InSystem)return false;
+    const auto& All=Folk->Villages;
+    if(Index<0){
+        double Best=-2;
+        for(int I=0;I<All.Num();I++)if((All[I].Direction|Axis)>Best){Best=All[I].Direction|Axis;Index=I;}
+    }
+    if(!All.IsValidIndex(Index))return false;
+    if(Divine)EndBlessing();
+    const bool First=FolkVisit<0;
+    LeaveMigration();
+    FolkVisit=Index;FolkPerson=-1;
+    if(First)FolkJournal=false;
+    NextPerson(1);
+    if(First)Requested=Biosphere::FolkView.ViewHeightM;
+    Flying=Ascending=false;FilmTime=0;Summit=FVector::ZeroVector;
+    UE_LOG(LogTemp,Display,TEXT("Folk visit village=%d living=%d habitat=%s"),Index,All[Index].Living,Biosphere::Rule(All[Index].Zone).Name);
+    return true;
+}
+void AGenesis::NextPerson(int Step)
+{
+    if(!Folk||!Folk->Villages.IsValidIndex(FolkVisit))return;
+    const auto& People=Folk->Villages[FolkVisit].Folk;
+    const int N=People.Num();
+    for(int K=1;K<=N;K++){
+        const int Slot=((FolkPerson<0?(Step>0?-1:0):FolkPerson)+Step*K%N+N*2)%N;
+        if(People[Slot].Alive()){FolkPerson=Slot;return;}
+    }
+    FolkPerson=-1;
+}
+void AGenesis::PlaceVillageCamera(double Blend)
+{
+    if(!Folk||!Folk->Villages.IsValidIndex(FolkVisit))return;
+    const FVector Target=Folk->Villages[FolkVisit].Direction;
+    const FQuat Turn=FQuat::FindBetweenNormals(Axis,Target);
+    Axis=FQuat::Slerp(FQuat::Identity,Turn,Blend).RotateVector(Axis).GetSafeNormal();
+    Altitude=FMath::Exp(FMath::Lerp(FMath::Loge(Altitude),FMath::Loge(Requested),Blend));
+    Heading*=1.-Blend;PitchOffset*=1.-Blend;
+    if(Poses.IsValidIndex(ActiveWorld))Light=Poses[ActiveWorld].LocalSun;
+}
+void AGenesis::TickVillage(float Dt)
+{
+    auto* PC=GetWorld()->GetFirstPlayerController();
+    auto Key=[&](FKey K){return UIPressed(*PC,K);};
+    auto Down=[&](FKey K){return UIDown(*PC,K);};
+    if(InSystem||ActiveWorld<0||!Folk||!Folk->Villages.IsValidIndex(FolkVisit)){FolkVisit=-1;FolkJournal=false;return;}
+    if(Key(EKeys::Escape)){
+        if(FolkJournal)FolkJournal=false;
+        else{FolkVisit=-1;Refresh();return;}
+    }
+    if(Key(EKeys::H)){Help=true;return;}
+    if(Key(EKeys::Up)||Key(EKeys::Down)){
+        const int N=Folk->Villages.Num();
+        VisitVillage((FolkVisit+(Key(EKeys::Up)?1:N-1))%N);
+        return;
+    }
+    const bool Back=Down(EKeys::LeftShift)||Down(EKeys::RightShift);
+    if(Key(EKeys::Tab)){if(FolkJournal)NextPerson(Back?-1:1);else FolkJournal=FolkPerson>=0;}
+    if(Key(EKeys::Right)||Key(EKeys::Left)){NextPerson(Key(EKeys::Right)?1:-1);FolkJournal=FolkPerson>=0;}
+    // Number keys give the rows of folk-acts.json in order.
+    const FKey Digits[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine};
+    const int Acts=FMath::Min<int>(UE_ARRAY_COUNT(Digits),Biosphere::FFolkRules::Shared().Acts.Num());
+    for(int K=0;K<Acts;K++)if(Key(Digits[K]))GiveVillage(K);
+    ClockControls();
+    TickDay(Dt);
+    const double Steps=int(Key(EKeys::MouseScrollDown))-int(Key(EKeys::MouseScrollUp))+(int(Down(EKeys::E))-int(Down(EKeys::R)))*Dt*5.2;
+    if(Steps)Requested=FMath::Clamp(Requested*FMath::Pow(double(WheelFactor),Steps),Biosphere::FolkView.MinHeightM,OrbitHeight());
+    PlaceVillageCamera(1.-FMath::Exp(-FMath::Min(Dt,.1f)*Biosphere::FolkView.FlightRate));
+    Refresh();
+}
+const FFolkPanel& AGenesis::BuildVillagePanel()
+{
+    using namespace Biosphere;
+    if(!FolkPanel)FolkPanel=MakeShared<FFolkPanel>();
+    auto& Out=*FolkPanel;
+    if(!Folk||!Folk->Villages.IsValidIndex(FolkVisit)){Out=FFolkPanel{};return Out;}
+    const auto& M=*Folk;
+    const int Person=FolkJournal?FolkPerson:-1;
+    if(Out.Map==&M&&Out.Day==M.Day&&Out.Village==FolkVisit&&Out.Person==Person&&Out.Acts==M.Applied)return Out;
+    const double T0=FPlatformTime::Seconds();
+    Out=FFolkPanel{};
+    Out.Map=&M;Out.Day=M.Day;Out.Village=FolkVisit;Out.Person=Person;Out.Acts=M.Applied;
+    Out.Rows.Reserve(16);Out.Journal.Reserve(16); // rows are filled through references
+    const auto& R=FFolkRules::Shared();
+    const auto& V=M.Villages[FolkVisit];
+    const int Year=FMath::Max(1,M.DaysPerYear);
+    Out.Title=FString::Printf(TEXT("%s    /    VILLAGE %02d OF %d"),SolarWorlds.IsValidIndex(M.World)?*SolarWorlds[M.World].Name.ToUpper():TEXT(""),FolkVisit+1,M.Villages.Num());
+    Out.Habitat=FString::Printf(TEXT("%s village"),Rule(V.Zone).Name);
+    Out.Clock=FString::Printf(TEXT("Local day %d    /    year %d    /    %.0f m up"),M.Day,M.Day/Year+1,V.HeightM);
+    // One walk over this village only.
+    double Pantries=0;
+    int Known[Matter::StudyCount]{};
+    for(const auto& F:V.Folk)if(F.Alive()){
+        Pantries+=F.Food;
+        for(uint32 Bits=F.Known;Bits;Bits&=Bits-1)Known[FMath::CountTrailingZeros(Bits)]++;
+    }
+    auto Row=[&](const TCHAR* Label)->TArray<FString>&{return Out.Rows.Add_GetRef({Label,{}}).Items;};
+    Row(TEXT("Living"))={Whole(V.Living),FString::Printf(TEXT("%d founders"),V.Founders),FString::Printf(TEXT("%d born"),V.Births)};
+    auto& Deaths=Row(TEXT("Deaths"));
+    for(int D=0;D<int(EDeath::Count);D++)Deaths.Add(FString::Printf(TEXT("%s %d"),DeathNames[D],V.Deaths[D]));
+    Row(TEXT("Food"))={FString::Printf(TEXT("granary %s"),*Whole(V.Granary)),FString::Printf(TEXT("pantries %s"),*Whole(Pantries)),
+        FString::Printf(TEXT("forage %s of %s"),*Whole(V.Forage),*Whole(V.ForageCap)),TEXT("food units")};
+    Row(TEXT("Shelter"))={FString::Printf(TEXT("%s beds for %d"),*Whole(V.Beds),V.Living),FString::Printf(TEXT("store keeps %s food units"),*Whole(V.Keep))};
+    auto& Hand=Row(TEXT("On hand"));
+    auto& Ground=Row(TEXT("Ground"));
+    for(int S=0;S<Matter::SubstanceCount;S++){
+        if(V.Goods[S]>=1)Hand.Add(FString::Printf(TEXT("%s %s"),Matter::Substances[S]->Name,*Whole(V.Goods[S])));
+        if(V.Ground[S]>=1)Ground.Add(FString::Printf(TEXT("%s %s"),Matter::Substances[S]->Name,*Whole(V.Ground[S])));
+    }
+    if(Hand.IsEmpty())Hand.Add(TEXT("nothing gathered"));
+    if(Ground.IsEmpty())Ground.Add(TEXT("nothing exposed"));
+    Ground.Add(TEXT("samples"));
+    TArray<int> Studies;
+    for(int S=0;S<Matter::StudyCount;S++)if(Known[S])Studies.Add(S);
+    Studies.Sort([&](int A,int B){return Known[A]!=Known[B]?Known[A]>Known[B]:A<B;});
+    auto& Heads=Row(TEXT("Studies"));
+    for(int S:Studies)Heads.Add(FString::Printf(TEXT("%s %d"),Matter::Studies[S]->Property,Known[S]));
+    if(Heads.IsEmpty())Heads.Add(TEXT("none known"));
+    auto& Made=Row(TEXT("Made"));
+    for(int P=0;P<R.Products.Num();P++)if(V.Made[P])Made.Add(FString::Printf(TEXT("%s %d"),Matter::Studies[R.Products[P].Study]->Product,V.Made[P]));
+    if(Made.IsEmpty())Made.Add(TEXT("nothing yet"));
+    for(int K=0;K<FMath::Min<int>(V.EventCount,FolkView.FeedLines);K++){
+        const auto& E=V.Events[(V.EventNext-1-K+FFolkLaw::Events*2)%FFolkLaw::Events];
+        Out.Feed.Add(FString::Printf(TEXT("Day %d    %s"),E.Day,*Event(M,E)));
+    }
+    if(Person>=0&&V.Folk.IsValidIndex(Person)&&V.Folk[Person].Alive()){
+        const auto& F=V.Folk[Person];
+        const int Lived=M.Day-F.Life.Born;
+        const bool Grown=Lived>=FMath::RoundToInt(FolkLaw.AdultYears*Year);
+        Out.Name=FString::Printf(TEXT("PERSON #%d"),F.Life.Id);
+        Out.Who=FString::Printf(TEXT("%s, %d years"),F.Sex?(Grown?TEXT("Woman"):TEXT("Girl")):(Grown?TEXT("Man"):TEXT("Boy")),Lived/Year);
+        auto Line=[&](const TCHAR* Label)->TArray<FString>&{return Out.Journal.Add_GetRef({Label,{}}).Items;};
+        auto& Parents=Line(TEXT("Parents"));
+        if(F.Life.Parent||F.Father)Parents={FString::Printf(TEXT("mother #%d"),F.Life.Parent),FString::Printf(TEXT("father #%d"),F.Father)};
+        else Parents.Add(TEXT("founder"));
+        const bool Paired=V.Folk.IsValidIndex(F.Partner)&&V.Folk[F.Partner].Alive();
+        Line(TEXT("Partner")).Add(Paired?FString::Printf(TEXT("#%d"),V.Folk[F.Partner].Life.Id):FString(TEXT("none")));
+        auto& Kids=Line(TEXT("Children"));
+        int Extra=0;
+        for(const auto& C:V.Folk)if(C.Alive()&&(C.Life.Parent==F.Life.Id||C.Father==F.Life.Id)){
+            if(Kids.Num()<FolkView.ChildLines)Kids.Add(FString::Printf(TEXT("#%d"),C.Life.Id));else ++Extra;
+        }
+        if(Extra)Kids.Add(FString::Printf(TEXT("%d more"),Extra));
+        if(Kids.IsEmpty())Kids.Add(TEXT("none living"));
+        int Axes[SoulAxes];
+        for(int A=0;A<SoulAxes;A++)Axes[A]=A;
+        Algo::Sort(Axes,[&](int A,int B){return FMath::Abs(F.Soul.Q[A])!=FMath::Abs(F.Soul.Q[B])?FMath::Abs(F.Soul.Q[A])>FMath::Abs(F.Soul.Q[B]):A<B;});
+        auto& Soul=Line(TEXT("Soul"));
+        for(int K=0;K<FolkView.SoulAxesShown;K++){
+            const int A=Axes[K];
+            Soul.Add(FString::Printf(TEXT("%s %d"),F.Soul.Q[A]>=0?*Poles().Pos[A]:*Poles().Neg[A],FMath::Abs(F.Soul.Q[A])/10));
+        }
+        int Trades[Matter::TradeCount];
+        for(int T=0;T<Matter::TradeCount;T++)Trades[T]=T;
+        Algo::Sort(Trades,[&](int A,int B){return F.Skill[A]!=F.Skill[B]?F.Skill[A]>F.Skill[B]:A<B;});
+        auto& Skills=Line(TEXT("Skills"));
+        for(int K=0;K<FolkView.SkillsShown&&F.Skill[Trades[K]];K++)Skills.Add(FString::Printf(TEXT("%s %d"),TradeName(Trades[K]),F.Skill[Trades[K]]*100/255));
+        if(Skills.IsEmpty())Skills.Add(TEXT("untrained"));
+        auto& Knows=Line(TEXT("Knows"));
+        for(int S=0;S<Matter::StudyCount;S++)if(F.Known>>S&1)Knows.Add(Matter::Studies[S]->Property);
+        if(Knows.IsEmpty())Knows.Add(TEXT("nothing yet"));
+        auto& Doing=Line(TEXT("Doing"));
+        if(F.Days&&F.Option!=255&&R.Act.IsValidIndex(F.Option)){
+            Doing.Add(OptionName(R,F.Option));
+            const bool Partnered=V.Folk.IsValidIndex(F.Target)&&V.Folk[F.Target].Alive();
+            switch(R.Act[F.Option]){
+            case EFolkAct::Gather: case EFolkAct::Study: case EFolkAct::Build:
+                if(F.Subject<Matter::SubstanceCount)Doing.Add(Matter::Substances[F.Subject]->Name);break;
+            case EFolkAct::Make: if(R.Products.IsValidIndex(F.Subject))Doing.Add(Matter::Studies[R.Products[F.Subject].Study]->Product);break;
+            case EFolkAct::Teach: case EFolkAct::Learn:
+                if(Partnered)Doing.Add(FString::Printf(TEXT("with #%d"),V.Folk[F.Target].Life.Id));
+                if(F.Subject<Matter::StudyCount)Doing.Add(Matter::Studies[F.Subject]->Property);
+                break;
+            case EFolkAct::Court: case EFolkAct::Raise: if(Partnered)Doing.Add(FString::Printf(TEXT("#%d"),V.Folk[F.Target].Life.Id));break;
+            default: break;
+            }
+            Doing.Add(FString::Printf(TEXT("%d %s left"),F.Days,F.Days==1?TEXT("day"):TEXT("days")));
+        }else Doing.Add(TEXT("waiting for a need or an event"));
+        Line(TEXT("Body"))={FString::Printf(TEXT("pantry %.1f food units"),F.Food),FString::Printf(TEXT("tired %d%%"),F.Tired*100/255),
+            FString::Printf(TEXT("cold %d%%"),F.Cold*100/255),FString::Printf(TEXT("unfed %d days"),F.Life.Lean)};
+        // The SoulSketcher receipt stored when this person last decided.
+        Line(TEXT("Choice"))={FString::Printf(TEXT("picked %s"),*OptionName(R,F.Pick)),FString::Printf(TEXT("over %s"),*OptionName(R,F.Runner)),
+            FString::Printf(TEXT("margin %d"),F.Margin),F.Reason<UE_ARRAY_COUNT(ReasonNames)?ReasonNames[F.Reason]:TEXT("?")};
+    }
+    Out.BuildMs=(FPlatformTime::Seconds()-T0)*1000.;
+    return Out;
+}
+void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
+{
+    using namespace Illumination;
+    using namespace Biosphere;
+    const auto& Panel=BuildVillagePanel();
+    if(Panel.Village<0||!Camera)return;
+    FSheet UI(Hud,*this,W,H);
+    const auto& V=Folk->Villages[FolkVisit];
+    // The village's place on the ground, projected as the atlas does.
+    {
+        const auto Cam=Camera->GetActorQuat();
+        const double F=.5*W/FMath::Tan(FMath::DegreesToRadians(Camera->GetCameraComponent()->FieldOfView*.5));
+        const auto P=Cam.UnrotateVector(V.Direction*(Radius()+FMath::Max(0.f,V.HeightM))-EyeMetres);
+        if(P.X>0){
+            const float X=float(.5*W+F*P.Y/P.X)/UI.U,Y=float(.5*H-F*P.Z/P.X)/UI.U;
+            UI.Arc(X,Y,13,0,360,Ink,5);UI.Arc(X,Y,13,0,360,Rose,2.2f);
+            UI.Rect(X+20,Y-15,132,30,Ink);
+            UI.Text(FString::Printf(TEXT("%d living"),V.Living),X+30,Y,17,Ivory,0,116);
+        }
+    }
+    constexpr float Pad=20,LabelW=96,Line=24,Size=17,Small=15;
+    // Wraps items into lines that fit Width at Size.
+    auto Wrap=[&](const TArray<FString>& Items,float Width){
+        TArray<FString> Lines;
+        FString Now;
+        for(const auto& Item:Items){
+            const FString Try=Now.IsEmpty()?Item:Now+TEXT(",  ")+Item;
+            if(!Now.IsEmpty()&&UI.Measure(Try,Size)>Width){Lines.Add(Now+TEXT(","));Now=Item;}else Now=Try;
+        }
+        if(!Now.IsEmpty())Lines.Add(Now);
+        return Lines;
+    };
+    // A card of labelled rows; returns the bottom edge.
+    auto Card=[&](float X,float Y,float Width,const FString& Caption,const FString& Head,const FString& Sub,const TArray<FFolkPanel::FRow>& Rows,
+        const TArray<FString>* Feed,FLinearColor Accent,float Bottom){
+        const float Text=Width-Pad*2-LabelW;
+        TArray<TPair<const FString*,TArray<FString>>> Laid;
+        float Height=112;
+        for(const auto& R:Rows){Laid.Add({&R.Label,Wrap(R.Items,Text)});Height+=Laid.Last().Value.Num()*Line+4;}
+        int FeedShown=0;
+        if(Feed&&!Feed->IsEmpty()){
+            Height+=Line+6;
+            for(;FeedShown<Feed->Num()&&Y+Height+Line+14<=Bottom;FeedShown++)Height+=Line-2;
+        }
+        Height=FMath::Min(Height+12,Bottom-Y);
+        UI.Card(X,Y,Width,Height,Accent);
+        UI.Text(Caption,X+Pad,Y+24,Theme.Caption,Accent,0,Width-Pad*2);
+        UI.Text(Head,X+Pad,Y+55,Theme.Head-3,Ivory,0,Width-Pad*2);
+        UI.Text(Sub,X+Pad,Y+85,Theme.Small,Slate,0,Width-Pad*2);
+        UI.Line(X+Pad,Y+102,X+Width-Pad,Y+102,Slate.CopyWithNewOpacity(.25f));
+        float At=Y+124;
+        for(const auto& L:Laid){
+            if(At+Line>Y+Height)break;
+            UI.Text(*L.Key,X+Pad,At,Small,Slate,0,LabelW-8);
+            for(const auto& S:L.Value){UI.Text(S,X+Pad+LabelW,At,Size,Ivory,0,Text);At+=Line;}
+            At+=4;
+        }
+        if(FeedShown){
+            At+=4;
+            UI.Text(TEXT("Recent"),X+Pad,At,Small,Accent,0,LabelW);
+            At+=Line;
+            for(int K=0;K<FeedShown;K++){UI.Text((*Feed)[K],X+Pad,At,Small,Ivory,0,Width-Pad*2);At+=Line-2;}
+        }
+        return Y+Height;
+    };
+    const float Top=Theme.Margin,Dock=UI.H-82;
+    const float Left=Theme.Margin,PanelW=500;
+    const float Base=Card(Left,Top,PanelW,Panel.Title,Panel.Habitat,Panel.Clock,Panel.Rows,&Panel.Feed,Gold,Dock-62);
+    // God acts from the data table, one button per row.
+    {
+        const auto& Acts=FFolkRules::Shared().Acts;
+        float X=Left;
+        const float Y=Base+10;
+        for(int K=0;K<FMath::Min(Acts.Num(),9);K++){
+            const auto& A=Acts[K];
+            const FString Label=FString::Printf(TEXT("%s  (%s %s)"),*A.Label,*Whole(A.Amount),A.Substance>=0?Matter::Substances[A.Substance]->Name:*A.Unit);
+            const float Width=FMath::Min(PanelW,UI.Measure(Label,Theme.Small)+62);
+            if(X+Width>Left+PanelW+260)break;
+            const FKey Digit=CommandFor(FString::FromInt(K+1));
+            const float Glow=UI.Action(X,Y,Width,40,Digit);
+            UI.Plate(X,Y,Width,40,12,Ink,Ink);
+            UI.Key(FString::FromInt(K+1),X+10,Y+20,26);
+            UI.Text(Label,X+46,Y+20,Theme.Small,FMath::Lerp(Ivory,Gold,Glow),0,Width-54);
+            X+=Width+10;
+        }
+    }
+    if(FolkJournal&&!Panel.Name.IsEmpty())
+        Card(UI.W-Theme.Margin-460,Top,460,Panel.Name,Panel.Who,TEXT("Tab next person    /    Shift Tab previous"),Panel.Journal,nullptr,Aqua,Dock-8);
+    UI.Dock({{TEXT("Up"),TEXT("Next village")},{TEXT("Down"),TEXT("Previous")},{TEXT("Tab"),FolkJournal?TEXT("Next person"):TEXT("Journal")},
+        {TEXT("Left"),TEXT("Person")},{TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},{TEXT("Esc"),FolkJournal?TEXT("Close journal"):TEXT("Leave")}});
+}

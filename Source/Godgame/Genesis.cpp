@@ -102,6 +102,7 @@ void AGenesis::Home()
         if(Stand->Seed==Seed&&Stand->Era==AgeMyr&&Stand->Star==Luminosity)Forest=Stand;
     }
     LeaveMigration();Migration.Reset();
+    FolkVisit=-1;FolkJournal=false;
     Inspect=-1;Summit=FVector::ZeroVector;
     Clear();
     // Rank candidate landfalls deterministically without forcing a landmass into the terrain.
@@ -337,6 +338,7 @@ void AGenesis::Tick(float Dt)
     if(Comparing){TickLab(Dt);return;}
     if(InSystem){TickSystem(Dt);return;}
     if(Mines.Active()){TickMine(*PC,Dt);return;}
+    if(FolkVisit>=0&&!Help&&ActiveWorld>=0){TickVillage(Dt);return;}
     if(ActiveWorld>=0&&!Help&&!Gardening&&!Twilight&&!Divine&&Inspect<0&&Follow<0&&
         Atlas==Biosphere::EAtlas::Off&&Observatory.View==Aurum::EView::Free&&Key(EKeys::C)){
         if(!BeginTide())CelestialNotice=TEXT("First Tide needs a living sea");
@@ -488,6 +490,7 @@ void AGenesis::Tick(float Dt)
     if(ActiveWorld>=0&&!Help&&Inspect<0){
         ClockControls();
         if(Key(EKeys::Y)||Key(EKeys::X)){WatchMigration(Key(EKeys::X));return;}
+        if(Key(EKeys::Up)){if(!VisitVillage(-1))CelestialNotice=TEXT("No villages on this world");return;}
         if(Follow>=0&&Key(EKeys::F2)&&Down(EKeys::LeftShift)){RemoveWolves();Refresh();return;}
         if(Follow>=0&&Key(EKeys::R)){BeginFirstDay();return;}
         if(Key(EKeys::U)){WatchYear();return;}

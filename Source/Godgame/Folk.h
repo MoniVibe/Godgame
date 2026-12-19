@@ -13,7 +13,7 @@ namespace Biosphere
 // year unless a name says otherwise. First-pass balance.
 struct FFolkLaw
 {
-    static constexpr int ClimateSamples=12,NearbySources=4,MaxProducts=16,MaxActs=9;
+    static constexpr int ClimateSamples=12,NearbySources=4,MaxProducts=16,MaxActs=9,Events=12; // Events: ring per village
     // Founding sites: kilometres, metres, attempts.
     double SpacingKm=160,MinHeightM=1,ExploreRadiusKm=45;
     int SiteAttempts=60000;
@@ -113,11 +113,21 @@ struct FFolk
     FSoul Soul;
     uint32 Known=0; // bit per Matter::Studies index
     int16 Partner=-1,Target=-1,Mother=-1,Sire=-1,Child=-1; // village slots, checked against ids
+    int16 Margin=0; // receipt of the last SoulSketcher decision: margin in thousandths
     uint8 Skill[Matter::TradeCount]{};
     uint8 Handled[Matter::SubstanceCount]{};
     uint8 Sex=0,Option=255,Days=0,Subject=0,Tired=0,Cold=0,Tools=0,Baskets=0,Care=0,Flags=0,Wait=0;
+    uint8 Pick=255,Runner=255,Reason=uint8(ESoulReason::NoOptions); // receipt: option ids (255 none) and ESoulReason
     bool Alive() const{return Life.Alive();}
     friend FArchive& operator<<(FArchive& Ar,FFolk& F);
+};
+// A village's recent history for the panel; a small ring, saved with the village.
+enum class EFolkEvent:uint8 { Birth,Death,Discovery,Lesson,Made,Act };
+struct FFolkEvent
+{
+    int32 Day=0,Who=0; // local day; person id, or the act's log index
+    EFolkEvent Kind=EFolkEvent::Birth;
+    uint8 Detail=0;    // death cause, study, product row or act row
 };
 struct FSettlement
 {
@@ -139,6 +149,10 @@ struct FSettlement
     int Founders=0,Living=0,Births=0;
     int Deaths[int(EDeath::Count)]{};
     float Hungry=0,Stored=0; // yesterday's unfed share and food held
+    int32 Made[FFolkLaw::MaxProducts]{}; // products finished here, by product row
+    FFolkEvent Events[FFolkLaw::Events];
+    uint8 EventNext=0,EventCount=0;
+    void Note(int Day,EFolkEvent Kind,int Who,int Detail);
     bool Has(int Substance) const;
     double Supply(int Substance) const; // samples available at the site
     friend FArchive& operator<<(FArchive& Ar,FSettlement& S);
@@ -165,6 +179,8 @@ struct FFolkMap
     // A god's act on a village, recorded in the log and applied now. Changes a stock only.
     bool Give(int Village,int Act);
     void Land(); // applies logged acts whose day has come
+    // Test hook, not saved: sees every decision after its receipt is stored, with the choices it weighed.
+    TFunction<void(const FFolk&,TConstArrayView<FSoulChoice>,int Standing)> Audit;
     // Founds Count villages of Members on habitable sites of the active world.
     // Returns how many distinct sites were found; the rest reuse them with new keys.
     int Found(const AGenesis& P,int Count,int Members);
@@ -194,6 +210,7 @@ private:
     int ChooseStudy(const FSettlement& V,const FFolk& F) const;
     int ChooseMake(const FSettlement& V,const FFolk& F,int& Urge) const;
     void Reveal(FSettlement& V,FFolk& F,int Substance);
+    void Decided(FFolk& F,const FSoulVerdict& Verdict,TConstArrayView<FSoulChoice> Choices,int Standing) const;
     double Output(const FFolk& F,int Trade) const;
     void Practice(FFolk& F,int Trade) const;
     int Age(const FFolk& F) const{return Day-F.Life.Born;}

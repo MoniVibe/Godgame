@@ -344,6 +344,17 @@ public:
     void SettleFolk();
     void AdvanceFolk(double Day);
     void SaveFolk();
+    int FolkLiving=0; // planet total, recounted when a local day lands
+    int FolkVisit=-1,FolkPerson=-1; // visited village index and journal slot
+    bool FolkJournal=false;
+    TSharedPtr<struct FFolkPanel> FolkPanel; // panel lines, rebuilt when the visited village changes
+    bool VisitVillage(int Index); // -1 for the nearest village
+    void PlaceVillageCamera(double Blend);
+    void TickVillage(float Dt);
+    bool GiveVillage(int Act);
+    void NextPerson(int Step);
+    const FFolkPanel& BuildVillagePanel();
+    void DrawVillage(AHearthHUD& Hud,int W,int H);
     bool WatchMigration(bool Next=false);
     void LeaveMigration();
     void TrackMigration(double Fraction);

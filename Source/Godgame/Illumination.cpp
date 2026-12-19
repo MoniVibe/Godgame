@@ -383,6 +383,7 @@ void AGenesis::Draw(AHearthHUD& Hud)
     if(Divine&&!Help){DrawGrace(Hud,W,H);return;}
     if(Observatory.View!=Aurum::EView::Free){DrawHeavens(Hud,W,H);return;}
     if(Gardening){DrawGarden(Hud,W,H);return;}
+    if(!Help&&FolkVisit>=0&&Folk){DrawVillage(Hud,W,H);return;}
     if(!Help&&Migration&&(Follow>=0||Atlas!=Biosphere::EAtlas::Off)){DrawAtlas(Hud,W,H);return;}
     FSheet UI(Hud,*this,W,H);
     if(Help){FieldGuide(*this,UI);return;}
@@ -425,7 +426,7 @@ void AGenesis::Draw(AHearthHUD& Hud)
             UI.Text(CelestialNotice,UI.W*.5f,Theme.Margin+25,Theme.Body,Ivory,.5f,398);
         }
         UI.Dock({{TEXT("F"),TEXT("Touch")},{TEXT("0"),TEXT("Garden")},{TEXT("C"),TEXT("First Tide")},{TEXT("."),TEXT("Pond")},{TEXT("1–6"),TEXT("Heavens")},
-            {TEXT("7"),TEXT("Twilight")},{TEXT("8"),TEXT("Moon")},{TEXT("9"),TEXT("Belt")},{TEXT("Y"),TEXT("Herds")},{TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},
+            {TEXT("7"),TEXT("Twilight")},{TEXT("8"),TEXT("Moon")},{TEXT("9"),TEXT("Belt")},{TEXT("Y"),TEXT("Herds")},{TEXT("Up"),TEXT("Villages")},{TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},
             {TEXT("J"),TEXT("Reverse")},{TEXT("F1"),Expanded?TEXT("Less"):TEXT("Details")},{TEXT("H"),TEXT("Guide")}});
     }else{
         UI.Dock({{TEXT("Tab"),TEXT("Star system")},{TEXT("Space"),TEXT("Flight")},{TEXT("T"),TEXT("Twin worlds")},

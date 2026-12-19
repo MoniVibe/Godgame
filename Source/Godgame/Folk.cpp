@@ -125,10 +125,16 @@ const FFolkRules& FFolkRules::Shared()
 }
 FArchive& operator<<(FArchive& Ar,FFolk& F)
 {
-    Ar<<F.Life<<F.Father<<F.Food<<F.Soul<<F.Known<<F.Partner<<F.Target<<F.Mother<<F.Sire<<F.Child;
+    Ar<<F.Life<<F.Father<<F.Food<<F.Soul<<F.Known<<F.Partner<<F.Target<<F.Mother<<F.Sire<<F.Child<<F.Margin;
     for(auto& V:F.Skill)Ar<<V;
     for(auto& V:F.Handled)Ar<<V;
-    return Ar<<F.Sex<<F.Option<<F.Days<<F.Subject<<F.Tired<<F.Cold<<F.Tools<<F.Baskets<<F.Care<<F.Flags<<F.Wait;
+    return Ar<<F.Sex<<F.Option<<F.Days<<F.Subject<<F.Tired<<F.Cold<<F.Tools<<F.Baskets<<F.Care<<F.Flags<<F.Wait<<F.Pick<<F.Runner<<F.Reason;
+}
+void FSettlement::Note(int Day,EFolkEvent Kind,int Who,int Detail)
+{
+    Events[EventNext]={Day,Who,Kind,uint8(Detail)};
+    EventNext=uint8((EventNext+1)%FFolkLaw::Events);
+    EventCount=uint8(FMath::Min<int>(EventCount+1,FFolkLaw::Events));
 }
 FArchive& operator<<(FArchive& Ar,FSettlement& S)
 {
@@ -143,6 +149,10 @@ FArchive& operator<<(FArchive& Ar,FSettlement& S)
     Ar<<S.Founders<<S.Living<<S.Births;
     for(auto& V:S.Deaths)Ar<<V;
     Ar<<S.Hungry<<S.Stored;
+    for(auto& V:S.Made)Ar<<V;
+    for(auto& E:S.Events){uint8 Kind=uint8(E.Kind);Ar<<E.Day<<E.Who<<Kind<<E.Detail;E.Kind=EFolkEvent(Kind);}
+    Ar<<S.EventNext<<S.EventCount;
+    if(S.EventNext>=FFolkLaw::Events||S.EventCount>FFolkLaw::Events){Ar.SetError();return Ar;}
     int N=S.Folk.Num(),Free=S.Vacant.Num();
     Ar<<N<<Free;
     if(N<0||N>MAX_int16||Free<0||Free>N){Ar.SetError();return Ar;}
@@ -322,6 +332,7 @@ void FFolkMap::Remove(FSettlement& V,int Slot,EDeath Cause)
     }
     if(V.Folk.IsValidIndex(F.Child)&&(V.Folk[F.Child].Life.Parent==F.Life.Id||V.Folk[F.Child].Father==F.Life.Id))Notify(F.Child);
     V.Granary+=F.Food;F.Food=0;
+    V.Note(Day,EFolkEvent::Death,F.Life.Id,int(Cause));
     F.Life.Id=0;F.Partner=F.Target=-1;F.Days=0;
     V.Living--;V.Deaths[int(Cause)]++;
     V.Vacant.Add(int16(Slot));
@@ -339,7 +350,18 @@ void FFolkMap::Practice(FFolk& F,int Trade) const
 void FFolkMap::Reveal(FSettlement& V,FFolk& F,int Substance)
 {
     const int Level=F.Handled[Substance]/FolkLaw.HandlingPerLevel;
-    for(int Stage=1;Stage<=2;Stage++)if(Matter::Substances[Substance]->Study(Level,Stage)&&Learn(F,StudyOf(Substance,Stage)))Stats.Discoveries++;
+    for(int Stage=1;Stage<=2;Stage++)if(Matter::Substances[Substance]->Study(Level,Stage)&&Learn(F,StudyOf(Substance,Stage))){
+        Stats.Discoveries++;
+        V.Note(Day,EFolkEvent::Discovery,F.Life.Id,StudyOf(Substance,Stage));
+    }
+}
+void FFolkMap::Decided(FFolk& F,const FSoulVerdict& Verdict,TConstArrayView<FSoulChoice> Choices,int Standing) const
+{
+    F.Pick=Verdict.HasPick?uint8(Verdict.Pick.Option):NoOption;
+    F.Runner=Verdict.HasRunnerUp?uint8(Verdict.RunnerUp.Option):NoOption;
+    F.Margin=int16(FMath::Clamp(Verdict.Margin,-MAX_int16,int(MAX_int16)));
+    F.Reason=uint8(Verdict.Reason);
+    if(Audit)Audit(F,Choices,Standing);
 }
 int FFolkMap::EffectNeed(const FSettlement& V,const FFolk& F,EFolkEffect Effect) const
 {
@@ -468,7 +490,9 @@ bool FFolkMap::Offer(FSettlement& V,int Slot,int Option)
         const int Standing=Urgency(V,F,F.Option);
         if(Standing>=0)Choices[Count++]={F.Option,Scaled(Rules->Base[F.Option],Standing)};
     }
-    const auto Verdict=Rules->Policy.Evaluate(F.Soul,TConstArrayView<FSoulChoice>(Choices,Count),F.Option==NoOption?INDEX_NONE:F.Option);
+    const int Standing=F.Option==NoOption?INDEX_NONE:F.Option;
+    const auto Verdict=Rules->Policy.Evaluate(F.Soul,TConstArrayView<FSoulChoice>(Choices,Count),Standing);
+    Decided(F,Verdict,TConstArrayView<FSoulChoice>(Choices,Count),Standing);
     Stats.Offers++;Stats.Decisions++;
     return Verdict.HasPick&&Verdict.Pick.Option==Option;
 }
@@ -563,6 +587,7 @@ void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
     const int Standing=F.Option==NoOption?INDEX_NONE:F.Option;
     for(int Try=0;Try<3&&!Choices.IsEmpty();Try++){
         const auto Verdict=Rules->Policy.Evaluate(F.Soul,Choices,Standing);
+        Decided(F,Verdict,Choices,Standing);
         Stats.Decisions++;
         if(!Verdict.HasPick)return;
         const int Pick=Verdict.Pick.Option;
@@ -585,6 +610,7 @@ void FFolkMap::Surplus(FSettlement& V,int Slot)
         if(Urge>=0&&Count<2)Choices[Count++]={C.Option,Scaled(C.Worth,Urge)};
     }
     const auto Verdict=Rules->Policy.Evaluate(F.Soul,TConstArrayView<FSoulChoice>(Choices,Count));
+    Decided(F,Verdict,TConstArrayView<FSoulChoice>(Choices,Count),INDEX_NONE);
     Stats.Decisions++;
     if(!Verdict.HasPick)return;
     const int Pick=Verdict.Pick.Option;
@@ -652,12 +678,17 @@ void FFolkMap::Finish(FSettlement& V,int Slot,FRandomStream& Dice)
         case EFolkEffect::Keep: V.Keep+=P.Amount;break;
         case EFolkEffect::Shelter: V.Beds+=P.Amount;break;
         }
-        Stats.Made[F.Subject]++;
+        Stats.Made[F.Subject]++;V.Made[F.Subject]++;
+        V.Note(Day,EFolkEvent::Made,F.Life.Id,F.Subject);
         break;
     }
     case EFolkAct::Build: V.Beds+=L.HutBeds*Output(F,TradeOfSubstance(F.Subject));break;
-    case EFolkAct::Teach: if(auto* O=Partnered(EFolkAct::Learn))Stats.Lessons+=Learn(*O,F.Subject);break;
-    case EFolkAct::Learn: if(Partnered(EFolkAct::Teach))Stats.Lessons+=Learn(F,F.Subject);break;
+    case EFolkAct::Teach:
+        if(auto* O=Partnered(EFolkAct::Learn);O&&Learn(*O,F.Subject)){Stats.Lessons++;V.Note(Day,EFolkEvent::Lesson,O->Life.Id,F.Subject);}
+        break;
+    case EFolkAct::Learn:
+        if(Partnered(EFolkAct::Teach)&&Learn(F,F.Subject)){Stats.Lessons++;V.Note(Day,EFolkEvent::Lesson,F.Life.Id,F.Subject);}
+        break;
     case EFolkAct::Court:
         if(auto* O=Partnered(EFolkAct::Court);O&&F.Partner<0&&O->Partner<0){
             F.Partner=F.Target;O->Partner=int16(Slot);Stats.Courtships++;
@@ -773,6 +804,7 @@ void FFolkMap::Live(FSettlement& V,FRandomStream& Dice)
             V.Folk[Parent].Child=int16(Slot);V.Folk[Parent].Flags|=EventFlag;
         }
         V.Births++;V.Living++;
+        V.Note(Day,EFolkEvent::Birth,Child.Life.Id,Child.Sex);
     }
     V.Hungry=float(Hungry)/FMath::Max(1,V.Living);
     V.Stored=float(Stored);
@@ -822,6 +854,7 @@ void FFolkMap::Land()
         case EFolkGift::Ground: V.Ground[Row.Substance]+=float(A.Amount);break;
         case EFolkGift::Granary: V.Granary+=A.Amount;break;
         }
+        V.Note(Day,EFolkEvent::Act,Applied-1,A.Act);
     }
 }
 bool FFolkMap::Valid() const
@@ -850,6 +883,7 @@ bool FFolkMap::Valid() const
             Seen[F.Life.Id]=true;
             if(F.Partner>=0&&(F.Partner==I||!V.Folk.IsValidIndex(F.Partner)||!V.Folk[F.Partner].Alive()||V.Folk[F.Partner].Partner!=I))return false;
             if((F.Option!=NoOption&&F.Option>=R.Act.Num())||(F.Days&&F.Option==NoOption)||(F.Known>>Matter::StudyCount))return false;
+            if((F.Pick!=NoOption&&F.Pick>=R.Act.Num())||(F.Runner!=NoOption&&F.Runner>=R.Act.Num())||F.Reason>uint8(ESoulReason::Invalid))return false;
         }
         for(int16 Free:V.Vacant)if(!V.Folk.IsValidIndex(Free)||V.Folk[Free].Alive())return false;
         if(Alive!=V.Living||int64(V.Founders)+V.Births-Dead!=Alive)return false;
@@ -857,7 +891,7 @@ bool FFolkMap::Valid() const
     return true;
 }
 void FFolkMap::Write(FArchive& Ar){Ar<<*this;}
-static constexpr uint32 FolkFormat=0x464f4c32; // "FOL2"
+static constexpr uint32 FolkFormat=0x464f4c33; // "FOL3": decision receipts, events, products made
 bool FFolkMap::Save()
 {
     if(File.IsEmpty()||Protected||!Valid())return false;

@@ -1,4 +1,5 @@
 #include "Migration.h"
+#include "Folk.h"
 #include "Winter.h"
 #include "DayZero.h"
 #include "PlanetLab.h"
@@ -511,6 +512,17 @@ void AGenesis::DrawAtlas(AHearthHUD& Hud,int W,int H)
                 }
             }
         }
+        // Villages and their head-counts; each count is kept by the folk step when a local day lands.
+        if(Counts&&Folk)for(const auto& V:Folk->Villages){
+            FVector2D Point;
+            if(!V.Living||!Pixel(V.Direction,Point))continue;
+            if(Point.X<64*U||Point.X>W-64*U||Point.Y<157*U||Point.Y>H-202*U)continue;
+            if(Marked.ContainsByPredicate([&](FVector2D M){return FMath::Abs(M.X-Point.X)<93*U&&FMath::Abs(M.Y-Point.Y)<44*U;}))continue;
+            Marked.Add(Point);
+            Box(Point.X-46*U,Point.Y-16*U,92,32,Ink);
+            Jewel(Point-FVector2D(29*U,0),5,Rose);
+            UI.Text(FString::FromInt(V.Living),Point.X/U+9,Point.Y/U,21,Ivory,.5f,58);
+        }
     }
     if(Atlas==EAtlas::Routes&&Follow>=0&&Altitude>32&&Altitude<275&&!(Migration->Winter&&Migration->Winter->River)){
         const auto Herd=Migration->Locate(*this,Follow);
@@ -645,6 +657,8 @@ void AGenesis::DrawAtlas(AHearthHUD& Hud,int W,int H)
         const auto Census=Migration->Locate(*this,Selected).Census;
         Detail=FString::Printf(TEXT("Herd %02d    /    %d trait groups    /    %.0f%% water thrift"),
             Selected+1,Census.Occupied,100.*Census.Mean);
+        if(Folk&&!Folk->Villages.IsEmpty())
+            Detail=FString::Printf(TEXT("%s folk in %d villages    /    "),*FString::FormatAsNumber(FolkLiving),Folk->Villages.Num())+Detail;
     }else{
         const auto& C=Routes[Selected];
         const auto A=Migration->Locate(*this,Selected);
@@ -666,7 +680,7 @@ void AGenesis::DrawAtlas(AHearthHUD& Hud,int W,int H)
     UI.Text(Summary,Left+21,Y+26,21,Gold,0,451);
     UI.Text(Detail,Left+21,Y+54,17,Ivory,0,451);
     if(Progress>=0)UI.Bar(Left+21,Y+75,451,float(Progress),Aqua);
-    UI.Dock({{TEXT("O"),TEXT("Layers")},{TEXT("Y"),TEXT("Follow")},{TEXT("X"),TEXT("Next herd")},
+    UI.Dock({{TEXT("O"),TEXT("Layers")},{TEXT("Y"),TEXT("Follow")},{TEXT("X"),TEXT("Next herd")},{TEXT("Up"),TEXT("Villages")},
         {TEXT("C"),PackView?TEXT("Herd"):TEXT("Wolves")},{TEXT("U"),TEXT("Year")},{TEXT("F6"),TEXT("Ice age")},{TEXT("F7"),TEXT("Thaw")},{TEXT("Enter"),TEXT("Body")},
         {TEXT("F"),TEXT("Release")},{TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},
         {TEXT("J"),TimeRate<0?TEXT("Forward"):TEXT("Rewind")},{TEXT("R"),TEXT("First day")}});

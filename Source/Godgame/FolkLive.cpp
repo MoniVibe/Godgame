@@ -13,7 +13,7 @@ void AGenesis::SettleFolk()
     // Not during time-lapse views, which move the sky away from the live date.
     if(!LiveRanges||ActiveWorld<0||InSystem||Inspect>=0||Comparing||Forming||DayWatch||Gardening||Twilight)return;
     auto& Map=Peoples.FindOrAdd(ActiveWorld);
-    if(Map&&Map->Seed==Seed&&Map->Myr==AgeMyr&&Map->Star==Luminosity){Folk=Map;return;}
+    if(Map&&Map->Seed==Seed&&Map->Myr==AgeMyr&&Map->Star==Luminosity){if(Folk!=Map){Folk=Map;FolkLiving=Map->Living();}return;}
     if(Map&&!Map->Villages.IsEmpty()&&!Map->File.IsEmpty()&&!Map->Protected&&(Map->WriteFailed=!Map->Save()))
         UE_LOG(LogTemp,Warning,TEXT("Could not save %s"),*Map->File);
     Map=MakeShared<FFolkMap>();
@@ -26,6 +26,7 @@ void AGenesis::SettleFolk()
         const FString File=M.File;
         if(M.Restore()&&M.Seed==Seed&&M.World==ActiveWorld&&M.Myr==AgeMyr&&M.Star==Luminosity){
             UE_LOG(LogTemp,Display,TEXT("Folk restored %s day=%d living=%d"),*File,M.Day,M.Living());
+            FolkLiving=M.Living();
             if(M.Through()>SystemDays){SystemDays=M.Through();AdvanceSystem(0);}
             return;
         }
@@ -33,7 +34,7 @@ void AGenesis::SettleFolk()
         UE_LOG(LogTemp,Warning,TEXT("Incompatible folk record preserved %s"),*File);
     }
     const int Sites=M.Found(*this,FolkVillages,FolkMembers);
-    M.Seed=Seed;M.World=ActiveWorld;M.Myr=AgeMyr;M.Star=Luminosity;
+    M.Seed=Seed;M.World=ActiveWorld;M.Myr=AgeMyr;M.Star=Luminosity;FolkLiving=M.Living();
     UE_LOG(LogTemp,Display,TEXT("Folk founded world=%d sites=%d villages=%d living=%d day=%.2f"),ActiveWorld,Sites,M.Villages.Num(),M.Living(),SystemDays);
     if(!M.Villages.IsEmpty()&&!M.File.IsEmpty()&&!M.Protected&&(M.WriteFailed=!M.Save()))
         UE_LOG(LogTemp,Warning,TEXT("Could not save %s"),*M.File);
@@ -51,6 +52,7 @@ void AGenesis::AdvanceFolk(double Day)
         if(Goal<=M.Day)continue;
         const int Step=FMath::Min(Goal,M.Day+FolkLaw.DaysPerFrame);
         M.Advance(Step);
+        if(Entry.Value==Folk)FolkLiving=M.Living();
         // Save once caught up, not on every frame of a catch-up.
         if(Step==Goal&&!M.File.IsEmpty()&&!M.Protected&&(M.WriteFailed=!M.Save()))
             UE_LOG(LogTemp,Warning,TEXT("Could not save %s"),*M.File);
@@ -65,4 +67,14 @@ void AGenesis::SaveFolk()
         M.WriteFailed=!M.Save();
         if(M.WriteFailed)UE_LOG(LogTemp,Warning,TEXT("Could not save %s"),*M.File);
     }
+}
+bool AGenesis::GiveVillage(int Act)
+{
+    // The live god act: the same FFolkMap::Give a thrown asteroid will call. The change saves at once.
+    if(!Folk||!Folk->Give(FolkVisit,Act))return false;
+    auto& M=*Folk;
+    if(!M.File.IsEmpty()&&!M.Protected&&(M.WriteFailed=!M.Save()))UE_LOG(LogTemp,Warning,TEXT("Could not save %s"),*M.File);
+    const auto& Row=Biosphere::FFolkRules::Shared().Acts[Act];
+    UE_LOG(LogTemp,Display,TEXT("Folk act %s village=%d day=%d amount=%.1f %s"),*Row.Id,FolkVisit,M.Day,Row.Amount,*Row.Unit);
+    return true;
 }

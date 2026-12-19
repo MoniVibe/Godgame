@@ -1,5 +1,6 @@
 #include "Folk.h"
 #include "Genesis.h"
+#include "FolkView.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
@@ -195,6 +196,49 @@ bool FFolkLiveCheck::RunTest(const FString& Params)
         UE_LOG(LogTemp,Display,TEXT("Folk replay acts=%d same_log_identical=%d other_log_differs=%d bytes=%d"),Lived.Acts.Num(),Same,Differs,State(Lived).Num());
         TestTrue(TEXT("Same seed and act log give identical bytes"),Same&&Lived.Valid());
         TestTrue(TEXT("A different act log gives different bytes"),Differs);
+    }
+    // g. The receipt stored on a person is the SoulSketcher verdict of that decision.
+    {
+        FFolkMap Audited;Audited.Found(P,Villages,Members);
+        int Checked=0,Wrong=0,Runners=0;
+        Audited.Audit=[&](const FFolk& F,TConstArrayView<FSoulChoice> Choices,int Standing){
+            const auto V=FFolkRules::Shared().Policy.Evaluate(F.Soul,Choices,Standing);
+            const uint8 Pick=V.HasPick?uint8(V.Pick.Option):255,Runner=V.HasRunnerUp?uint8(V.RunnerUp.Option):255;
+            const int16 Margin=int16(FMath::Clamp(V.Margin,-MAX_int16,int(MAX_int16)));
+            Checked++;Runners+=Runner!=255;
+            Wrong+=F.Pick!=Pick||F.Runner!=Runner||F.Margin!=Margin||F.Reason!=uint8(V.Reason);
+        };
+        Audited.Advance(Year);
+        Audited.Audit=nullptr;
+        int Events=0,Made=0;
+        for(const auto& V:Audited.Villages){Events+=V.EventCount;for(int M:V.Made)Made+=M;}
+        UE_LOG(LogTemp,Display,TEXT("Folk receipts checked=%d mismatched=%d with_runner_up=%d events_kept=%d products_made=%d"),Checked,Wrong,Runners,Events,Made);
+        TestTrue(TEXT("Stored receipts match a fresh Evaluate"),Checked>1000&&!Wrong&&Runners>0&&Audited.Valid());
+        TestTrue(TEXT("Villages keep recent events"),Events>0);
+    }
+    // h (panel). CPU time to rebuild the visited village's panel and a journal, headless.
+    {
+        if(TestTrue(TEXT("Visit the first village"),P.VisitVillage(0))){
+            P.FolkJournal=true;
+            const int Rounds=50;
+            double Total=0,Worst=0;
+            int Rows=0;
+            for(int K=0;K<Rounds;K++){
+                P.NextPerson(1);
+                P.FolkPanel.Reset();
+                const double T0=FPlatformTime::Seconds();
+                const auto& Panel=P.BuildVillagePanel();
+                const double Ms=(FPlatformTime::Seconds()-T0)*1000.;
+                Total+=Ms;Worst=FMath::Max(Worst,Ms);Rows=Panel.Rows.Num()+Panel.Journal.Num();
+            }
+            const double C0=FPlatformTime::Seconds();
+            for(int K=0;K<Rounds;K++)P.BuildVillagePanel();
+            const double Cached=(FPlatformTime::Seconds()-C0)*1000./Rounds;
+            UE_LOG(LogTemp,Display,TEXT("Folk panel village=%d living=%d rebuild_ms=%.4f worst_ms=%.4f cached_ms=%.5f rows=%d"),
+                P.FolkVisit,Map.Villages[P.FolkVisit].Living,Total/Rounds,Worst,Cached,Rows);
+            TestTrue(TEXT("Panel and journal built"),Rows>10);
+            P.FolkVisit=-1;P.FolkJournal=false;P.FolkPanel.Reset();
+        }
     }
 
     // h. Cost of one local-day tick on the live path at the founded size.
