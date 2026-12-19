@@ -54,7 +54,7 @@ On the atlas, the **O** population layer also marks each village with its head-c
 
 Nothing is drawn for bodies or huts: what folk look like is not decided, so only real state is shown, as text and map marks.
 
-Run **Godgame.Genesis.FolkLive** (in `Tools/Verify.ps1`). It lands on Haven and checks: founding, forward-only time, bounded catch-up equal to an unbounded advance, save, restore, orbit-and-return and identical continuation, a damaged save left untouched, the meteor gift opening a study (Aether reactive) that the same village never reaches without it, plenty cutting starvation deaths in a starving village, identical bytes for the same act log and different bytes for another, every stored receipt against a fresh SoulSketcher `Evaluate`, and the costs below.
+Run **Godgame.Genesis.FolkLive** (in `Tools/Verify.ps1`). It lands on Haven and checks: founding, forward-only time, bounded catch-up equal to an unbounded advance, save, restore, orbit-and-return and identical continuation, a damaged save left untouched, the meteor gift opening a study (Aether reactive) that the same village never reaches without it, plenty saving a village from a famine built for the test (forage, granary and pantries emptied), identical bytes for the same act log and different bytes for another, every stored receipt against a fresh SoulSketcher `Evaluate`, and the costs below.
 
 Measured 2026-12-19, same machine and build as below: one local day on the live path at 10,218 folk costs 1.57 ms (worst 1.71 ms); saving the map takes 5.8 ms for 1.25 MB. Rebuilding the panel and a journal costs 0.017 ms on average (worst 0.25 ms); a frame with nothing changed reuses it. All 250,060 decisions of a year matched a fresh `Evaluate`. A meteor gift opened Aether reactive in all 40 villages within two years; in the village checked, 40 people knew it against none in the control. Plenty on local day 49 in a starving woodland village: 0 starvation deaths in the next year against 10 in the control. `sizeof(FFolk)` is now 120 bytes (save format FOL3).
 
@@ -80,6 +80,34 @@ Measured 2026-12-19, Development editor `-game -nullrhi`, single thread, 13th Ge
 These rows were measured at 112 bytes per person, before the decision receipt; with it the cost is unchanged within noise (1.54 ms per day at 10,000). The 100,000 run found 400 distinct sites. Twenty years at 10,000 cost 1.53 ms per day. Living at each year's end: 9475, 9573, 9745, 9864, 9962, 10115, 10208, 10307, 10306, 10335, 10337, 10315, 10333, 10368, 10373, 10472, 10253, 10321, 10336, 9951. After 20 years: 6,393 births, 3,089 starved, 612 died of cold, 721 of age, 2,020 by mishap; 17 of 25 studies known somewhere. All balance numbers are a first pass.
 
 `Content/Seed/Souls/soul-policy-v1.json`, `soul-policy-v1.cases.json` and `axes.json` are verbatim copies from `C:\dev\SoulSketcher\data\contracts` and `data` (SoulSketcher commit afbf8ce, 2026-11-11). Edit them there and copy again.
+
+### Households and souls (2026-12-19)
+
+People no longer starve beside food. A parent's food need now counts the children they feed, so a hungry child sends its parents to forage; tending a child is not offered while the child or household went unfed. A hungry person can ask: they walk their household, then up to six sampled neighbours, and each neighbour who has food to spare decides with SoulSketcher whether to give or refuse (situation `asked`). A hungry orphan's neighbour first decides whether to take the child in (situation `orphan`). A provider keeps 1.5 of their own rations when dependants eat from their pantry, and nobody forages a pantry past comfort. True famine still kills: the plenty check now empties a village's forage and stores and shows the gift saving it. Each everyday option carries a four-to-five-axis soul profile, so people whose souls match an option lean to it. The village feed shows food given, food refused and orphans taken in. Save format is now FOL4; `sizeof(FFolk)` is 128 bytes.
+
+Before and after, 10,000 folk in 40 villages on Haven for 5 local years. Tags were tuned on founding salts 0 to 2; this table is the held-out salts 3 to 6, which were not run during tuning:
+
+| Held-out salts 3-6 | Before (790e467) | After |
+|---|---|---|
+| Living at the end | 40,334 | 45,403 |
+| Starved | 4,680 | 103 |
+| Deaths per 1,000 person-years: starved / mishap / age / all | 23.9 / 10.0 / 1.4 / 35.3 | 0.5 / 10.8 / 1.4 / 12.7 |
+| Starved: orphan / food in reach not gathered / foraged but short | 1,678 / 1,599 / 1,403 | 0 / 70 / 33 |
+| Lean (top soul third over bottom third): forage, rest, raise-child | 1.01, 1.14, 1.01 | 1.23, 1.05 (1.84 when rest is not the only option), 1.17 |
+| Lean: study, learn, teach, gather, make, court, build | 0.98, 1.09, 1.23, 1.28, 1.44, 1.06, 1.01 | 1.38, 1.54, 1.59, 2.32, 1.94, 1.88, 1.57 |
+| Good villages, highest 5 against lowest 5 | starved 20.4 against 25.0 per 1,000 person-years | give when asked 89% against 50%; take in an orphan 100% against 23% |
+| Bold villages, highest 5 against lowest 5 | not recorded | all four nearby sources explored by local day 5.5 against 12.2 |
+| ms per local day | 1.57 | 1.85 |
+
+Run the cohort lab (headless; about ten minutes for all seven salts):
+
+```powershell
+& 'C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe' 'C:\Users\shonh\Documents\Codex\2026-12-15\do-you-see-godgame-its-a\outputs\Godgame\Godgame.uproject' /Game/Hearth/Genesis -game -unattended -nullrhi -nosound -nop4 '-abslog=C:\Users\shonh\Documents\Codex\2026-12-15\do-you-see-godgame-its-a\outputs\Godgame\Saved\Automation\folklives-lab.log' '-ExecCmds=Automation RunTests Godgame.Genesis.FolkLives' '-TestExit=Automation Test Queue Empty' -FolkLab -FolkLabSalts=0,1,2,3,4,5,6 -FolkLabYears=5
+```
+
+Without `-FolkLab` the test reports that it was skipped and passes (it is in `Tools/Verify.ps1`). Every line it writes starts with `Folk lab`: per salt and aggregate deaths by cause, every starvation death sorted by case (famine, orphan, food in reach not gathered, foraged but short, household empty while the village held food, scarce) with the responsible adult's last receipt, choice share and lean per option, and the five highest and lowest villages by mean `good` and `bold`. It also checks that the lab's hooks change nothing (identical bytes with and without them).
+
+Still weak: rest is 43% of choices, close to the 45% bar; raise-child (1.17) and forage (1.23) lean less than the 1.25 aimed for; exploring (0.15%) and building shelter (0.26%) are rare because every village finds its four nearby sources within about two weeks and beds are rarely short; sharing into the granary is now nearly unused because asking replaced it. Some founders with an empty pantry start a product in their first week and starve (most of the remaining "not gathered" deaths). Founding salt 2 grows one village past what its forage carries, and it starves in year 5 even with blank souls. Souls cost lives: with every soul set to zero, 0 to 4 people starve per salt instead of 14 to 37, because hard souls refuse and proud souls ask less. SoulSketcher V1 weighs might, pure and xeno at 45, spirit and veng at 55 and war at 90, against 240 for bold; at a full soul and a full tag those axes move a 500-point option by 22 to 45 points, about the 35-point commitment margin (bold moves it by 120), so they shade choices only alongside stronger axes. Making them matter on their own is a SoulSketcher weight decision, not a Godgame one.
 
 Not covered yet: bodies, huts or any drawing beyond text and map marks, paths, travel or trade between villages, body parts or implants, adversaries or raids, first-pass balance only. The module now builds without unity files, because several existing files share file-scope names.
 
