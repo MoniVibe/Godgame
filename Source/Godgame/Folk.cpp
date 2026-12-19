@@ -583,7 +583,7 @@ void FFolkMap::Remove(FSettlement& V,int Slot,EDeath Cause,int Failed,int Part)
     }
     F.Life.Id=0;F.Partner=F.Target=-1;F.Days=0;
     V.Living--;V.Deaths[int(Cause)]++;
-    V.Vacant.Add(int16(Slot));
+    V.Vacant.Add(int16(Slot));Rehouse(V);
 }
 double FFolkMap::Output(const FFolk& F,int Trade,EBodyRule Rule) const
 {
@@ -1633,18 +1633,52 @@ int FFolkMap::RoofOf(const FSettlement& V,int S,int Step,FRoofKin* Kin) const
         return Couple(S);
     }
 }
+int32 FFolkMap::GrowsUp(const FFolk& F,int Grown) const
+{
+    // The map day of the first lived day a with floor(a * pace) >= Grown, exactly as BodyAge reads it.
+    const double Pace=Scale(F,EFolkScale::Ageing);
+    int A=Pace>0?FMath::CeilToInt(Grown/Pace):MAX_int32/2;
+    while(A>0&&FMath::FloorToInt((A-1)*Pace)>=Grown)A--;
+    while(FMath::FloorToInt(A*Pace)<Grown)A++;
+    return F.Life.Born+A;
+}
+void FFolkMap::Housed(FSettlement& V,int Slot) const
+{
+    // A newborn changes no one else's roof (a child holds no beds and is nobody's provider yet): settle theirs alone.
+    if(!Rules->HouseholdBeds||V.RoofStale||Slot>V.Roof.Num()){V.RoofStale=true;return;}
+    if(Slot==V.Roof.Num())V.Roof.Add(-1);
+    if(V.Roof.Num()!=V.Folk.Num()){V.RoofStale=true;return;}
+    V.Roof[Slot]=int16(RoofOf(V,Slot,0));
+    if(!Adult(V.Folk[Slot]))V.RoofGrows=FMath::Min(V.RoofGrows,GrowsUp(V.Folk[Slot],Years(FolkLaw.AdultYears)));
+}
+void FFolkMap::Bed(FSettlement& V,int Holder,double Beds)
+{
+    // A household's first bed changes who sleeps where (the roofless move in); more beds under a roof change only its cover.
+    if(!RoofBedded(V,Holder))Rehouse(V);
+    V.Folk[Holder].Beds+=float(Beds);
+}
 void FFolkMap::Homes(FSettlement& V) const
 {
     // Each person's cover: their household's beds against the people sleeping under them (Kin: household).
     const int N=V.Folk.Num();
-    TArray<int16,TInlineAllocator<512>> Head;Head.SetNumUninitialized(N);
-    TArray<uint16,TInlineAllocator<512>> Members;Members.SetNumZeroed(N);
-    FRoofKin Kin;
-    for(int I=0;I<N;I++){
-        if(!V.Folk[I].Alive()){Head[I]=-1;continue;}
-        Head[I]=int16(RoofOf(V,I,0,&Kin));
-        Members[Head[I]]++;
+    // Coming of age is the one change no event marks: the search notes the day the next child here grows up (a body's
+    // pace of ageing is inborn, so that day is known) and searches again when it comes.
+    if(V.RoofStale||V.Roof.Num()!=N||Day>=V.RoofGrows){
+        V.Roof.SetNumUninitialized(N);
+        V.RoofGrows=MAX_int32;
+        const int Grown=Years(FolkLaw.AdultYears);
+        FRoofKin Kin;
+        for(int I=0;I<N;I++){
+            const auto& F=V.Folk[I];
+            if(!F.Alive()){V.Roof[I]=-1;continue;}
+            V.Roof[I]=int16(RoofOf(V,I,0,&Kin));
+            if(!Adult(F))V.RoofGrows=FMath::Min(V.RoofGrows,GrowsUp(F,Grown));
+        }
+        V.RoofStale=false;
     }
+    const auto& Head=V.Roof;
+    TArray<uint16,TInlineAllocator<512>> Members;Members.SetNumZeroed(N);
+    for(int I=0;I<N;I++)if(Head[I]>=0)Members[Head[I]]++;
     for(int I=0;I<N;I++){
         auto& F=V.Folk[I];
         if(Head[I]<0)continue;
@@ -2009,7 +2043,7 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
             if(Orphan){
                 const int Pick=Answer(V,Other,Rules->Orphan,Slot);
                 if(Pick>=0&&Rules->Act[Pick]==EFolkAct::Take){
-                    F.Keeper=G.Life.Id;F.Kept=int16(Other);Tally().TakenIn++;
+                    F.Keeper=G.Life.Id;F.Kept=int16(Other);Tally().TakenIn++;Rehouse(V);
                     Note(V,EFolkEvent::TakenIn,G.Life.Id,0,F.Life.Id);
                     Happen(V,ETieEvent::TakenIn,Other,Slot);
                     return true;
@@ -2224,7 +2258,7 @@ void FFolkMap::Finish(FSettlement& V,int Slot,FRandomStream& Dice)
         case EFolkEffect::Tools: F.Tools=uint8(FMath::Min<int>(L.ToolHold,F.Tools+1));break;
         case EFolkEffect::Baskets: F.Baskets=uint8(FMath::Min<int>(L.ToolHold,F.Baskets+1));break;
         case EFolkEffect::Keep: V.Keep+=P.Amount;break;
-        case EFolkEffect::Shelter: V.Beds+=P.Amount;if(Rules->HouseholdBeds)V.Folk[HouseholdOf(V,Slot)].Beds+=float(P.Amount);break;
+        case EFolkEffect::Shelter: V.Beds+=P.Amount;if(Rules->HouseholdBeds)Bed(V,HouseholdOf(V,Slot),P.Amount);break;
         }
         Tally().Made[F.Subject]++;V.Made[F.Subject]++;
         Note(V,EFolkEvent::Made,F.Life.Id,F.Subject);
@@ -2233,7 +2267,7 @@ void FFolkMap::Finish(FSettlement& V,int Slot,FRandomStream& Dice)
     case EFolkAct::Build:{
         const double Yield=Output(F,TradeOfSubstance(F.Subject),EBodyRule::Building);
         V.Beds+=L.HutBeds*Yield;Ran(F,EFolkScale::Yield,Yield);
-        if(Rules->HouseholdBeds)V.Folk[HouseholdOf(V,Slot)].Beds+=float(L.HutBeds*Yield); // the builder's household sleeps in what they build
+        if(Rules->HouseholdBeds)Bed(V,HouseholdOf(V,Slot),L.HutBeds*Yield); // the builder's household sleeps in what they build
         break;
     }
     case EFolkAct::Teach:
@@ -2248,7 +2282,7 @@ void FFolkMap::Finish(FSettlement& V,int Slot,FRandomStream& Dice)
         break;
     case EFolkAct::Court:
         if(auto* O=Partnered(EFolkAct::Court);O&&F.Partner<0&&O->Partner<0){
-            F.Partner=F.Target;O->Partner=int16(Slot);Tally().Courtships++;
+            F.Partner=F.Target;O->Partner=int16(Slot);Tally().Courtships++;Rehouse(V);
             Note(V,EFolkEvent::Paired,F.Life.Id,0,O->Life.Id);
             Happen(V,ETieEvent::Partnered,Slot,F.Target);
         }
@@ -2442,6 +2476,7 @@ void FFolkMap::Bear(FSettlement& V,FFolkDayPart& Part)
         Child.Sire=Linked(V,Pending.Father,Pending.FatherId)?Pending.Father:int16(-1);
         const int Slot=V.Vacant.IsEmpty()?V.Folk.Num():V.Vacant.Pop(EAllowShrinking::No);
         if(Slot==V.Folk.Num())V.Folk.Add(Child);else V.Folk[Slot]=Child;
+        Housed(V,Slot);
         for(int16 Parent:{Child.Mother,Child.Sire})if(Parent>=0){
             V.Folk[Parent].Child=int16(Slot);V.Folk[Parent].Flags|=EventFlag;
         }

@@ -546,6 +546,15 @@ bool FFolkChangeCheck::RunTest(const FString& Params)
             UE_LOG(LogTemp,Display,TEXT("Folk change cost %s best_ms_per_day=%.4f against=%s best=%.4f added=%.4f guard=%.2f folk=%d"),
                 Threads?TEXT("one_worker"):TEXT("every_worker"),Best,Against.IsEmpty()?TEXT("NoChange"):*Against,BestOff,Best-BestOff,Threads?FolkLaw.DayWorkBudgetMs:FolkLaw.DayBudgetMs,On.Living());
         }
+        // Where a day's homes cost goes: the roof search forced every day against kept between events, on a year-old map.
+        {
+            FFolkMap Aged=On;Aged.Advance(CostDays);
+            for(const bool Force:{true,false}){
+                const double T0=FPlatformTime::Seconds();
+                for(int D=0;D<CostDays;D++)for(auto& V:Aged.Villages){if(Force)FFolkMap::Rehouse(V);Aged.Homes(V);}
+                UE_LOG(LogTemp,Display,TEXT("Folk change cost homes %s ms_per_day=%.4f (one worker)"),Force?TEXT("searched_daily"):TEXT("kept"),(FPlatformTime::Seconds()-T0)*1000./CostDays);
+            }
+        }
     }
 
     // The lab: the data folder against NoChange (and the what-ifs) on the same founding, per salt.

@@ -224,6 +224,9 @@ struct FSettlement
     TArray<FFolkTie> Ties;   // stored ties of the living, sorted by holder id then target; no history stores nothing
     TArray<FFolkMemory> Memories; // memories of the living, sorted by holder id, oldest first within a holder; capped per person
     TMap<int32,FFolkBody> Bodies; // what each person with marks can do now, by id; derived from Marks, rebuilt on restore, not saved
+    // Household beds: whose roof each slot sleeps under, decided when something changes (a death, a birth, a pairing, an orphan
+    // taken in, a first bed, coming of age), not searched every day. Derived, not saved; Stale forces a new search.
+    TArray<int16> Roof;int32 RoofGrows=0;bool RoofStale=true; // RoofGrows: the map day the next child here comes of age
     int32 StandingDay=0;     // local day standing was last refreshed
     uint8 TiesMoved=0;       // a tie moved since then
     TArray<int16> Leaders;   // the most regarded living slots, by standing, as of the last refresh; saved (deriving them on restore read another living set)
@@ -340,6 +343,10 @@ struct FFolkMap
     void Drift(FSettlement& V,int Slot,int Row,int32 About);   // the row's soul drift, when its repeat gate is met
     void Upbring(FSettlement& V,int Raiser,int Child);           // a raising day nudges the child toward the raiser's current soul
     void Homes(FSettlement& V) const; // each person's Cover from their household's beds and members (household beds only)
+    static void Rehouse(FSettlement& V){V.RoofStale=true;} // something that decides who sleeps where changed
+    void Housed(FSettlement& V,int Slot) const; // a newborn's roof, settled alone
+    static void Bed(FSettlement& V,int Holder,double Beds); // beds built or made for a household
+    int32 GrowsUp(const FFolk& F,int Grown) const; // the map day this person's body comes of age
     int HouseholdOf(const FSettlement& V,int Slot) const; // the slot whose beds the person sleeps under (themselves, partner pair's lower slot, or their provider's)
     int RoofOf(const FSettlement& V,int Slot,int Step,struct FRoofKin* Kin=nullptr) const; // HouseholdOf's search, Step providers up; Kin answers the kin scan from an index
     void Meters(FSettlement& V,int Slot,bool& Event); // daily (Live): meters rise and household eases land; a crossed wake wakes a decision
