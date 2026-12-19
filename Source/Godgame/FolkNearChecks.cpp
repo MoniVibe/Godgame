@@ -6,6 +6,8 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Serialization/MemoryWriter.h"
 #include "Kismet/GameplayStatics.h"
 #include "Engine/Engine.h"
@@ -715,7 +717,7 @@ bool FFolkNearCheck::RunTest(const FString& Params)
         const int Goal=Start.Day+3;
         TArray<uint8> Result[2];
         int Frames[2]{};
-        int64 Marks=0,Lines=0,Heard=0;
+        int64 Marks=0,Lines=0,Heard=0,Recalled=0,MemoryLines=0;
         P.ClockPaused=false;P.Flying=false; // the clock runs as in a visit (VisitVillage ends any flight)
         for(int Run=0;Run<2;Run++){
             P.SetDay(Day0);
@@ -728,15 +730,19 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                 P.AdvanceFolk(P.SystemDays);
                 if(Watch&&P.FolkNear){
                     if(!P.FolkFollow){P.NextPerson(1);P.FolkFollow=P.FolkPerson>=0;}
+                    // Every other frame the mind: colour by mood, memory lines, the card read.
+                    const bool Minded=F%2==1;
+                    P.FolkTint=uint8(Minded?EFolkTint::Mood:EFolkTint::Regard);P.FolkLines=uint8(Minded?EFolkLines::Memory:EFolkLines::Both);
                     P.TickFolkNear(.1f);P.RenderFolkNear();P.PlaceVillageCamera(1.);
                     auto& N=*P.FolkNear;
                     const auto E=P.FolkEye(P.Altitude,P.FolkAim);
                     N.Screen(E,N.Discs);N.Eye=E;N.Eyed=true;
                     FFolkNear::Family(*P.Folk,0,P.FolkPerson,N.Kin);FFolkNear::Webs(*P.Folk,0,P.FolkPerson,N.Web);
+                    if(Minded){FFolkNear::Recalls(*P.Folk,0,P.FolkPerson,N.Recall);N.Shade(*P.Folk,EFolkTint::Mood,P.FolkPerson);Recalled+=N.Recall.Felt.Num();}
                     Illumination::FBrush Brush(1.f,1<<15);
                     FFolkNearPainted Out;
-                    PaintFolkNear(Brush,1.f,FVector2D(1280,720),N,&N.Kin,FFolkNear::Pick(N.Discs,Open),EFolkLines::Both,&N.Web,&Out);
-                    Marks+=PaintHappenings(Brush,1.f,N,E);Lines+=Out.Lines;Heard+=N.Arrived.Num();
+                    PaintFolkNear(Brush,1.f,FVector2D(1280,720),N,&N.Kin,FFolkNear::Pick(N.Discs,Open),Minded?EFolkLines::Memory:EFolkLines::Both,&N.Web,&Out);
+                    Marks+=PaintHappenings(Brush,1.f,N,E);Lines+=Out.Lines;Heard+=N.Arrived.Num();MemoryLines+=Out.Memory;
                 }
                 ++Frames[Run];
             }
@@ -749,8 +755,8 @@ bool FFolkNearCheck::RunTest(const FString& Params)
         }
         FFolkMap Control=Start;Control.Advance(Goal);
         const bool Same=Result[0]==Result[1]&&Result[0]==Bytes(Control);
-        UE_LOG(LogTemp,Display,TEXT("Folk near rates days=3 slowest=x%d frames=%d fastest=x%d frames=%d fast_run: lines_painted=%lld marks_painted=%lld events_heard=%lld identical_bytes=%d bytes=%d"),
-            FolkNearLaw.DayRates[0],Frames[0],FolkNearLaw.DayRates[FFolkNearLaw::Rates-1],Frames[1],Lines,Marks,Heard,Same,Result[0].Num());
+        UE_LOG(LogTemp,Display,TEXT("Folk near rates days=3 slowest=x%d frames=%d fastest=x%d frames=%d fast_run: lines_painted=%lld memory_lines_painted=%lld memories_read=%lld marks_painted=%lld events_heard=%lld identical_bytes=%d bytes=%d"),
+            FolkNearLaw.DayRates[0],Frames[0],FolkNearLaw.DayRates[FFolkNearLaw::Rates-1],Frames[1],Lines,MemoryLines,Recalled,Marks,Heard,Same,Result[0].Num());
         TestTrue(TEXT("Same days at the slowest and fastest rate, with everything on, give identical saved bytes"),Same&&Frames[1]>0&&Frames[1]*8<Frames[0]&&Lines>0&&Heard>0);
     }
     // o. Houses. A village a few weeks old has shallow houses, so two villages are aged HouseYears local years headless and
@@ -1116,11 +1122,177 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                     }
                     Panel=FMath::Min(Panel,(FPlatformTime::Seconds()-T0)*1000./Frames);
                 }
+                // The tree panel's triangles as drawn, against the same rings drawn with the brush's Ring (the panel before
+                // this step); the triangle batch is what the canvas copies every frame.
+                {
+                    Illumination::FBrush Now(1.f,1<<15),Was(1.f,1<<15);
+                    FFolkNear::PlaceTree(N.Tree,Box,N.TreeAt,N.TreeRadius);
+                    PaintFolkTree(Now,N,N.Tree,N.TreeAt,N.TreeRadius,-1);
+                    double WasMs=1e9;
+                    for(int Run=0;Run<3;Run++){
+                        const double T0=FPlatformTime::Seconds();
+                        Was.Batch.TriangleList.Reset();
+                        for(int K=0;K<N.Tree.Nodes.Num();K++){
+                            const FVector2D C=N.TreeAt[K];const float R=N.TreeRadius;
+                            if(N.Tree.Nodes[K].Slot>=0){Was.Fill(C,FVector2D(R+1.4f),FLinearColor::Black,14);Was.Fill(C,FVector2D(R),FLinearColor::White,14);if(N.Tree.Nodes[K].Outside)Was.Ring(C,R+2.4f,0,360,FLinearColor::Gray,1.6f);}
+                            else{Was.Ring(C,R-.4f,0,360,FLinearColor::Black,3.2f);Was.Ring(C,R-.4f,0,360,FLinearColor::White,1.4f);}
+                        }
+                        WasMs=FMath::Min(WasMs,(FPlatformTime::Seconds()-T0)*1000.);
+                    }
+                    UE_LOG(LogTemp,Display,TEXT("Folk near tree panel triangles nodes=%d radius_u=%.2f now=%d with_brush_rings=%d nodes_only_with_brush_rings_ms=%.4f"),
+                        N.Tree.Nodes.Num(),N.TreeRadius,Now.Batch.TriangleList.Num(),Was.Batch.TriangleList.Num(),WasMs);
+                }
                 UE_LOG(LogTemp,Display,TEXT("Folk near houses cost village_living=%d largest_house=%d tree_build_ms=%.4f frame_with_house_ms=%.4f of_which_ground_ms=%.4f tree_panel_ms=%.4f discs=%d house_rings=%d tree_nodes=%d descent_lines=%d"),
                     N.Living,BigN,Build,Frame,Ground,Panel,N.Discs.Num(),N.Kin.Members.Num(),Nodes,Lines);
             }
             TestTrue(TEXT("House cost measured"),Build<1e9&&Frame<1e9);
         }
+    }
+    // p. The mind on the circles. The live map's first eight villages and two villages aged MindYears local years headless
+    // (memories and the dead pile up). For every living person: names on screen are the simulation's name functions; the
+    // card's mood is MoodOf, every need row is there once with its level, the pressing first; the remembered list is the
+    // memory list filtered by still felt, strongest first; the memory lines are exactly one per living person a felt memory
+    // is about, with the sign and row of the strongest about them; memories about the dead are counted and get no line.
+    // Colour by mood: every circle's value is MoodOf, its step holds it, the bar marks exactly the very low in view.
+    {
+        constexpr int MindYears=20;
+        FFolkMap Aged;Aged.Found(P,2,Members);Aged.Advance(MindYears*P.Folk->DaysPerYear);
+        const auto Kept=P.Folk;
+        ON_SCOPE_EXIT{P.Folk=Kept;P.FolkVisit=-1;P.FolkNear.Reset();};
+        int64 Persons=0,NameWrong=0,MoodWrong=0,NeedWrong=0,NeedOrderWrong=0,Pressing=0,Felt=0,FeltWrong=0,Remembering=0;
+        int64 Lines=0,LineWrong=0,LineMissing=0,Fond=0,Pain=0,AboutDead=0,DeadWrong=0,Painted=0,Paintable=0;
+        int64 MoodValues=0,MoodValueWrong=0,MoodBandWrong=0,Low=0,LowWrong=0;
+        int MoodSteps[FFolkNearLaw::ScaleStops]{},MostLines=0,MoodLo=MAX_int32,MoodHi=MIN_int32;
+        for(int Pass=0;Pass<2;Pass++){
+            if(Pass)P.Folk=MakeShared<FFolkMap>(Aged);
+            const auto& Map=*P.Folk;
+            const auto& Mind=Map.Catalogue().Mind;
+            for(int V=0;V<FMath::Min(8,Map.Villages.Num());V++){
+                if(!Visit(V))continue;
+                auto& Near=*P.FolkNear;
+                const auto& S=Map.Villages[V];
+                Near.Screen(P.FolkEye(P.FolkFitHeight,P.FolkAim),Near.Discs);
+                TArray<int32> Order;Order.Init(-1,S.Folk.Num());
+                for(int J=0;J<Near.Discs.Num();J++)Order[Near.Discs[J].Slot]=J;
+                // c. Colour by mood, through the painter's own count of the very-low bars.
+                {
+                    Near.Tick(Map,V,false,EFolkTint::Mood,0);
+                    Near.Shade(Map,EFolkTint::Mood,-1);
+                    auto InView=[&](const FFolkNearDisc& D){
+                        const double Rx=FMath::Abs(D.A.X)+FMath::Abs(D.B.X)+8,Ry=FMath::Abs(D.A.Y)+FMath::Abs(D.B.Y)+8;
+                        return D.C.X+Rx>=0&&D.C.X-Rx<=1280&&D.C.Y+Ry>=0&&D.C.Y-Ry<=720;
+                    };
+                    int Expect=0;
+                    for(int A=0;A<S.Folk.Num();A++){
+                        if(!S.Folk[A].Alive())continue;
+                        ++MoodValues;
+                        const int Want=Map.MoodOf(S,S.Folk[A]);
+                        MoodLo=FMath::Min(MoodLo,Want);MoodHi=FMath::Max(MoodHi,Want);
+                        MoodValueWrong+=Near.Value[A]!=Want;
+                        const int B=Near.Band(Near.Value[A]);
+                        MoodBandWrong+=B<0||B>=FFolkNearLaw::ScaleStops||Near.Value[A]<Near.Edge(B)||Near.Value[A]>=Near.Edge(B+1)||
+                            (B>0&&Near.Edge(B)!=FMath::CeilToInt(L.MoodCuts[B-1]*Mind.MoodScale));
+                        ++MoodSteps[FMath::Clamp(B,0,FFolkNearLaw::ScaleStops-1)];
+                    }
+                    for(const auto& D:Near.Discs)Expect+=InView(D)&&Near.Band(Near.Value[D.Slot])==0;
+                    Illumination::FBrush Brush(1.f,1<<15);
+                    FFolkNearPainted Out;
+                    PaintFolkNear(Brush,1.f,FVector2D(1280,720),Near,nullptr,INDEX_NONE,EFolkLines::Family,nullptr,&Out);
+                    LowWrong+=Out.Extremes!=Expect;Low+=Out.Extremes;
+                }
+                for(int A=0;A<S.Folk.Num();A++){
+                    const auto& F=S.Folk[A];
+                    if(!F.Alive())continue;
+                    ++Persons;
+                    // a. Names: the label and the house label are the simulation's name functions, with and without the id.
+                    NameWrong+=FolkLabel(Map,S,F.Life.Id)!=FolkName(Map.Catalogue(),S,F.Life.Id)||FolkLabel(Map,S,F.Life.Id,false)!=FolkName(Map.Catalogue(),S,F.Life.Id,false)||
+                        FolkHouseLabel(Map,S,F.House)!=FolkHouse(Map.Catalogue(),S,F.House)||!FolkLabel(Map,S,F.Life.Id).EndsWith(FString::Printf(TEXT("#%d"),F.Life.Id));
+                    // b. The card.
+                    FFolkRecall R;FFolkNear::Recalls(Map,V,A,R);
+                    MoodWrong+=R.Mood!=Map.MoodOf(S,F)||R.Id!=F.Life.Id;
+                    TArray<int> Seen;Seen.Init(0,Mind.Needs.Num());
+                    NeedWrong+=R.Needs.Num()!=Mind.Needs.Num();
+                    bool Calm=false;
+                    for(const auto& N:R.Needs){
+                        if(!Mind.Needs.IsValidIndex(N.Row)){++NeedWrong;continue;}
+                        ++Seen[N.Row];
+                        NeedWrong+=N.Level!=Map.Need(S,F,N.Row)||N.Wake!=Mind.Needs[N.Row].Wake||N.Pressing!=(N.Level>=N.Wake);
+                        NeedOrderWrong+=N.Pressing&&Calm;Calm|=!N.Pressing;Pressing+=N.Pressing;
+                    }
+                    for(const int K:Seen)NeedWrong+=K!=1;
+                    // The memory list filtered by still felt (oldest first within the holder), then strongest first.
+                    struct FWant{FFolkMemory M;int Felt,Age;};
+                    TArray<FWant> Want;
+                    for(int K=0;K<S.Memories.Num();K++)if(S.Memories[K].Who==F.Life.Id)if(const int X=Map.Felt(S.Memories[K]))Want.Add({S.Memories[K],X,K});
+                    Want.Sort([](const FWant& X,const FWant& Y){return FMath::Abs(X.Felt)!=FMath::Abs(Y.Felt)?FMath::Abs(X.Felt)>FMath::Abs(Y.Felt):X.Age>Y.Age;});
+                    auto Same=[](const FFolkMemory& X,const FFolkMemory& Y){return X.Who==Y.Who&&X.About==Y.About&&X.Day==Y.Day&&X.Row==Y.Row&&X.Feeling==Y.Feeling&&X.Count==Y.Count;};
+                    FeltWrong+=R.Felt.Num()!=Want.Num();Felt+=Want.Num();Remembering+=!Want.IsEmpty();
+                    for(int K=0;K<R.Felt.Num()&&K<Want.Num();K++)FeltWrong+=!Same(R.Felt[K].Memory,Want[K].M)||R.Felt[K].Felt!=Want[K].Felt;
+                    // d. Memory lines: the strongest felt memory about each living person; the dead counted.
+                    TMap<int32,int> Expect;int Dead=0; // slot -> index into Want
+                    for(int K=0;K<Want.Num();K++){
+                        const auto& M=Want[K].M;
+                        if(!Mind.Memories.IsValidIndex(M.Row)||Mind.Memories[M.Row].About!=EMemoryAbout::Other||M.About<=0)continue;
+                        int To=-1;
+                        for(int B=0;B<S.Folk.Num();B++)if(S.Folk[B].Alive()&&S.Folk[B].Life.Id==M.About){To=B;break;}
+                        if(To<0){++Dead;continue;}
+                        if(To!=A&&!Expect.Contains(To))Expect.Add(To,K);
+                    }
+                    AboutDead+=Dead;DeadWrong+=R.AboutDead!=Dead;
+                    TSet<int32> Drawn;
+                    for(const int I:R.Lines){
+                        ++Lines;
+                        if(!R.Felt.IsValidIndex(I)){++LineWrong;continue;}
+                        const auto& It=R.Felt[I];
+                        const int* K=Expect.Find(It.Slot);
+                        LineWrong+=!K||!S.Folk.IsValidIndex(It.Slot)||!S.Folk[It.Slot].Alive()||S.Folk[It.Slot].Life.Id!=It.Memory.About||
+                            Drawn.Contains(It.Slot)||(It.Felt>0)!=(Want[*K].Felt>0)||It.Memory.Row!=Want[*K].M.Row;
+                        Drawn.Add(It.Slot);
+                        ++(It.Felt>0?Fond:Pain);
+                    }
+                    for(const auto& E:Expect)LineMissing+=!Drawn.Contains(E.Key);
+                    MostLines=FMath::Max(MostLines,R.Lines.Num());
+                    if(A%3==0&&R.Lines.Num()){
+                        Near.Recall=R;
+                        FFolkFamily Fam;FFolkNear::Family(Map,V,A,Fam);
+                        Illumination::FBrush Brush(1.f,1<<14);
+                        FFolkNearPainted Out;
+                        PaintFolkNear(Brush,1.f,FVector2D(1280,720),Near,&Fam,INDEX_NONE,EFolkLines::Memory,nullptr,&Out);
+                        Painted+=Out.Memory;
+                        for(const int I:R.Lines)Paintable+=Order[A]>=0&&Order[R.Felt[I].Slot]>=0;
+                        LineWrong+=Out.Family+Out.Regard; // in the memory state nothing else is drawn
+                    }
+                }
+            }
+        }
+        // a. In the view's source, the name functions are called only inside FolkLabel and FolkHouseLabel, and every label
+        // call builds words (a Printf, a text draw, a words string); no layout or rule reads a name.
+        int NameCalls=0,LabelCalls=0,LabelNotWords=0;
+        {
+            FString Source;
+            FFileHelper::LoadFileToString(Source,*FPaths::Combine(FPaths::GameSourceDir(),TEXT("Godgame/FolkNear.cpp")));
+            TArray<FString> Rows;Source.ParseIntoArrayLines(Rows,false);
+            for(const auto& Row:Rows){
+                const bool Def=Row.StartsWith(TEXT("FString FolkLabel("))||Row.StartsWith(TEXT("FString FolkHouseLabel("));
+                NameCalls+=Row.Contains(TEXT("FolkName("))+Row.Contains(TEXT("FolkHouse("));
+                if(Def||!(Row.Contains(TEXT("FolkLabel("))||Row.Contains(TEXT("FolkHouseLabel("))))continue;
+                ++LabelCalls;
+                LabelNotWords+=!(Row.Contains(TEXT("Printf"))||Row.Contains(TEXT("UI.Text("))||Row.Contains(TEXT("Who+="))||Row.Contains(TEXT("TEXT("))||
+                    Row.Contains(TEXT("Tag="))||Row.Contains(TEXT("Heir="))||Row.Contains(TEXT("FString Given="))||Row.TrimStart().StartsWith(TEXT("*Folk"))); // the last: a Printf argument on its own line
+            }
+        }
+        UE_LOG(LogTemp,Display,TEXT("Folk near mind people=%lld name_wrong=%lld name_calls_in_view=%d label_calls=%d label_calls_not_words=%d mood_wrong=%lld need_wrong=%lld need_order_wrong=%lld pressing=%lld remembered=%lld people_remembering=%lld remembered_wrong=%lld"),
+            Persons,NameWrong,NameCalls,LabelCalls,LabelNotWords,MoodWrong,NeedWrong,NeedOrderWrong,Pressing,Felt,Remembering,FeltWrong);
+        UE_LOG(LogTemp,Display,TEXT("Folk near mind lines=%lld fond=%lld painful=%lld wrong=%lld missing=%lld most_for_one=%d about_dead=%lld dead_wrong=%lld painted=%lld/%lld"),
+            Lines,Fond,Pain,LineWrong,LineMissing,MostLines,AboutDead,DeadWrong,Painted,Paintable);
+        UE_LOG(LogTemp,Display,TEXT("Folk near mood colour values=%lld wrong=%lld band_wrong=%lld steps=%d/%d/%d/%d/%d village_range=%d..%d very_low_bars=%lld wrong=%lld"),
+            MoodValues,MoodValueWrong,MoodBandWrong,MoodSteps[0],MoodSteps[1],MoodSteps[2],MoodSteps[3],MoodSteps[4],MoodLo,MoodHi,Low,LowWrong);
+        TestTrue(TEXT("Names on screen are the simulation's name functions; no layout reads a name"),Persons>=1000&&!NameWrong&&NameCalls==2&&LabelCalls>=10&&!LabelNotWords);
+        TestTrue(TEXT("The card: mood is MoodOf, every need row once at its level, the pressing first; remembered is the felt list, strongest first"),
+            !MoodWrong&&!NeedWrong&&!NeedOrderWrong&&!FeltWrong&&Felt>0&&Pressing>0);
+        TestTrue(TEXT("Memory lines: one per living person a felt memory is about, sign and row of the strongest; the dead counted, not drawn"),
+            Lines>0&&Fond>0&&Pain>0&&!LineWrong&&!LineMissing&&!DeadWrong&&AboutDead>0&&Paintable>0&&Painted==Paintable);
+        TestTrue(TEXT("Colour by mood: values are MoodOf, each step holds its values, the bar marks exactly the very low"),MoodValues>=1000&&!MoodValueWrong&&!MoodBandWrong&&!LowWrong);
     }
     P.FolkVisit=-1;P.FolkNear.Reset();P.FolkScreen=FIntPoint(0,0);
     // f. CPU cost: positions per frame, the replan when a night falls and when a day turns, and the picture (discs,
@@ -1284,6 +1456,53 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                 }
                 UE_LOG(LogTemp,Display,TEXT("Folk near draw_cost_house living=%d house_members=%d generations=%d tree_build_ms=%.4f frame_with_house_ms=%.4f tree_nodes=%d descent_lines=%d"),
                     N.Living,N.Tree.Members,N.Tree.Generations,BestTree,BestHouse,TreeNodes,Descent);
+            }
+            // The mind: the card read for the person with the most memory lines, colour by mood, memory lines, marks at the cap.
+            {
+                int Mindful=-1,MostRecalled=-1;
+                for(int A=0;A<Map.Villages[0].Folk.Num();A++)if(Map.Villages[0].Folk[A].Alive()){
+                    FFolkRecall R;FFolkNear::Recalls(Map,0,A,R);
+                    if(R.Lines.Num()>MostRecalled){MostRecalled=R.Lines.Num();Mindful=A;}
+                }
+                double BestRecall=1e9,BestMood=1e9,BestMind=1e9;int MemoryLines=0,Marked=0,Remembered=0;
+                FFolkNear::Family(Map,0,Mindful,N.Kin);
+                for(int Run=0;Run<3;Run++){
+                    double T0=FPlatformTime::Seconds();
+                    FFolkNear::Recalls(Map,0,Mindful,N.Recall);
+                    BestRecall=FMath::Min(BestRecall,(FPlatformTime::Seconds()-T0)*1000.);
+                    N.ShadedTint=EFolkTint::None;
+                    T0=FPlatformTime::Seconds();
+                    N.Shade(Map,EFolkTint::Mood,Mindful);
+                    BestMood=FMath::Min(BestMood,(FPlatformTime::Seconds()-T0)*1000.);
+                }
+                N.Tick(Map,0,false,EFolkTint::Mood,0);
+                N.Screen(E,N.Discs);
+                N.Happenings.Reset();
+                for(int K=0;K<L.HappeningsShown&&2*K+1<N.Discs.Num();K++){
+                    FFolkNear::FHappening H;H.Count=2;H.Born=N.Clock;H.Text=TEXT("gave 3.2 food");
+                    for(int I=0;I<2;I++){const int S=N.Discs[N.Discs.Num()-1-2*K-I].Slot;H.Slots[I]=int16(S);H.Ids[I]=N.Marks[S].Id;H.At[I]=N.Marks[S].At;}
+                    N.Happenings.Add(H);
+                }
+                for(int Run=0;Run<3;Run++){
+                    const int Frames=30;
+                    const double T0=FPlatformTime::Seconds();
+                    for(int F=0;F<Frames;F++){
+                        N.Screen(E,N.Discs);
+                        const int Hover=FFolkNear::Pick(N.Discs,Open);
+                        N.Shade(Map,EFolkTint::Mood,Mindful);
+                        Illumination::FBrush Brush(1.f,N.Discs.Num()*FMath::Max(6,L.DiscSides)*2+8192);
+                        FFolkNearPainted Out;
+                        PaintFolkNear(Brush,1.f,FVector2D(1280,720),N,&N.Kin,Hover,EFolkLines::Memory,&N.Web,&Out);
+                        TArray<FFolkNearLabel> Labels;
+                        Marked=PaintHappenings(Brush,1.f,N,E,&Labels);
+                        MemoryLines=Out.Memory;
+                    }
+                    BestMind=FMath::Min(BestMind,(FPlatformTime::Seconds()-T0)*1000./Frames);
+                }
+                Remembered=N.Recall.Felt.Num();
+                N.Happenings.Reset();
+                UE_LOG(LogTemp,Display,TEXT("Folk near draw_cost_mind living=%d card_read_ms=%.4f remembered=%d mood_colour_rebuild_ms=%.4f frame_with_mood_colour_memory_lines_and_marks_at_cap_ms=%.4f memory_lines=%d marks=%d"),
+                    N.Living,BestRecall,Remembered,BestMood,BestMind,MemoryLines,Marked);
             }
             UE_LOG(LogTemp,Display,TEXT("Folk near draw_cost_web living=%d ties=%d web_rebuild_ms=%.4f regard_lines=%d regard_colour_rebuild_ms=%.4f frame_with_regard_lines_and_regard_colour_ms=%.4f frame_with_marks_at_cap_ms=%.4f marks=%d"),
                 N.Living,Map.Villages[0].Ties.Num(),BestWeb,TieLines,BestShade,BestTies,BestMarks,MarksPainted);

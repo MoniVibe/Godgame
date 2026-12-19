@@ -593,7 +593,7 @@ void FFolkNear::Shade(const FFolkMap& M,EFolkTint Mode,int Selected)
     const bool Someone=V.Folk.IsValidIndex(Selected)&&V.Folk[Selected].Alive();
     // Toward the selected person: their id; toward their house: the house (its founder's id).
     const int32 For=!Someone?0:Mode==EFolkTint::Regard?V.Folk[Selected].Life.Id:Mode==EFolkTint::HouseRegard?V.Folk[Selected].House:0;
-    const int Ties=V.Ties.Num()*31+M.Applied*7+V.StandingDay;
+    const int Ties=V.Ties.Num()*31+M.Applied*7+V.StandingDay+V.Memories.Num()*131;
     if(ShadedTint==Mode&&ShadedFor==For&&ShadedDay==M.Day&&ShadedTies==Ties&&Value.Num()==Marks.Num()&&Leading==V.Leaders)return;
     ShadedTint=Mode;ShadedFor=For;ShadedDay=M.Day;ShadedTies=Ties;
     const auto& X=M.Catalogue().Ties;
@@ -1087,6 +1087,24 @@ FColor FolkDiscColour(const FFolkNear& Near,int Slot)
     if(Near.Tint==EFolkTint::Mood)return L.MoodScale[Near.Band(Near.Value[Slot])];
     return Near.ShadedFor&&Near.Holds[Slot]?L.RegardScale[Near.Band(Near.Value[Slot])]:L.Plain;
 }
+namespace
+{
+// A flat ring as one strip of triangles, with as many sides as its size on screen needs (the brush's Ring strokes every
+// side as a feathered six-triangle ribbon with about twenty sides at any size: most of the tree panel's cost in big houses).
+void Hoop(Illumination::FBrush& Brush,FVector2D C,float R,float Thick,FLinearColor Tint)
+{
+    const float Px=R*Brush.Scale;
+    const int Sides=FMath::Clamp(FMath::CeilToInt(Px*FolkNearLaw.DiscSidesPerPx*2.f),8,40);
+    const float In=FMath::Max(0.f,R-Thick*.5f),Out=R+Thick*.5f;
+    FVector2D A0=C+FVector2D(In,0),A1=C+FVector2D(Out,0);
+    for(int I=1;I<=Sides;I++){
+        const float T=2*UE_PI*I/Sides;
+        const FVector2D D(FMath::Cos(T),FMath::Sin(T)),B0=C+D*In,B1=C+D*Out;
+        Brush.Tri(A0,A1,B1,Tint,Tint,Tint);Brush.Tri(A0,B1,B0,Tint,Tint,Tint);
+        A0=B0;A1=B1;
+    }
+}
+}
 int PaintFolkTree(Illumination::FBrush& Brush,const FFolkNear& Near,const FFolkTree& Tree,TConstArrayView<FVector2D> At,float Radius,int Hover)
 {
     // Parent to child as elbows (down from the parent, across, down to the child), partners joined side by side; then the
@@ -1116,10 +1134,10 @@ int PaintFolkTree(Illumination::FBrush& Brush,const FFolkNear& Near,const FFolkT
         if(N.Slot>=0){
             Brush.Fill(C,FVector2D(Radius+1.4f),Rim,14);
             Brush.Fill(C,FVector2D(Radius),FLinearColor::FromSRGBColor(FolkDiscColour(Near,N.Slot)),14);
-            if(N.Outside)Brush.Ring(C,Radius+2.4f,0,360,FLinearColor::FromSRGBColor(L.Outside),1.6f);
+            if(N.Outside)Hoop(Brush,C,Radius+2.4f,1.6f,FLinearColor::FromSRGBColor(L.Outside));
         }else{
-            Brush.Ring(C,Radius-.4f,0,360,Rim,3.2f);
-            Brush.Ring(C,Radius-.4f,0,360,Line,1.4f);
+            Hoop(Brush,C,Radius-.4f,3.2f,Rim);
+            Hoop(Brush,C,Radius-.4f,1.4f,Line);
         }
         if(N.Id==Tree.Founder&&!N.Outside){
             const float F=FMath::Max(3.f,Radius*.8f);
@@ -1127,8 +1145,8 @@ int PaintFolkTree(Illumination::FBrush& Brush,const FFolkNear& Near,const FFolkT
             const FLinearColor Gilt=FLinearColor::FromSRGBColor(L.Founder);
             Brush.Tri(D+FVector2D(0,-F),D+FVector2D(F,0),D+FVector2D(0,F),Gilt,Gilt,Gilt);Brush.Tri(D+FVector2D(0,-F),D+FVector2D(0,F),D+FVector2D(-F,0),Gilt,Gilt,Gilt);
         }
-        if(N.Slot>=0&&N.Slot==Tree.Slot&&!N.Outside){Brush.Ring(C,Radius+3.5f,0,360,Rim,4.f);Brush.Ring(C,Radius+3.5f,0,360,Illumination::Aqua,2.f);}
-        if(K==Hover){Brush.Ring(C,Radius+5.5f,0,360,Rim,3.f);Brush.Ring(C,Radius+5.5f,0,360,Illumination::Ivory,1.4f);}
+        if(N.Slot>=0&&N.Slot==Tree.Slot&&!N.Outside){Hoop(Brush,C,Radius+3.5f,4.f,Rim);Hoop(Brush,C,Radius+3.5f,2.f,Illumination::Aqua);}
+        if(K==Hover){Hoop(Brush,C,Radius+5.5f,3.f,Rim);Hoop(Brush,C,Radius+5.5f,1.4f,Illumination::Ivory);}
         ++Painted;
     }
     return Painted;
@@ -1213,7 +1231,7 @@ int PaintFolkNear(Illumination::FBrush& Brush,float U,FVector2D Size,const FFolk
     }
     if(At.IsValidIndex(Selected)&&At[Selected]>=0){
         const bool Kin=Family&&(Show==EFolkLines::Family||Show==EFolkLines::Both),Ties=Regards&&(Show==EFolkLines::Regard||Show==EFolkLines::Both);
-        const bool Recall=Show==EFolkLines::Memory&&Near.Recall.Map==Near.Map&&Near.Recall.Slot==Selected;
+        const bool Recall=Show==EFolkLines::Memory&&Near.Recall.Map==Near.Map&&Near.Recall.Village==Near.Village&&Near.Recall.Slot==Selected;
         // A ring round every living member of the house (always while the house is shown).
         if(Kin||(Tree&&Tree->Slot==Selected)){
             const FLinearColor Ring=FLinearColor::FromSRGBColor(L.HouseRing);
@@ -1713,7 +1731,10 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
             // The mood in the journal's words (its mood line, built by the simulation's panel), else the number alone.
             FString Mood=FString::Printf(TEXT("%d"),Recall.Mood);
             for(const auto& Row:BuildVillagePanel().Journal)if(Row.Label==TEXT("Mood")&&Row.Items.Num())Mood=Row.Items[0];
-            int Needs=Recall.Needs.Num(),Mems=FMath::Min(L.CardMemories,Recall.Felt.Num());
+            // The memories listed: the strongest first, then any about the dead that did not make the cut (they get no line).
+            TArray<int> Listed;
+            for(int K=0;K<Recall.Felt.Num();K++)if(K<L.CardMemories||(Recall.Felt[K].Person&&Recall.Felt[K].Slot<0))Listed.Add(K);
+            int Needs=Recall.Needs.Num(),Mems=Listed.Num();
             auto Height=[&](){return Pad*2+26+Line+Line+Needs*15+Line+FMath::Max(1,Mems)*Line+(Recall.Felt.Num()>Mems?Line:0);};
             while(CY+Height()>Floor&&Mems>1)--Mems;
             int Pressing=0;for(const auto& N:Recall.Needs)Pressing+=N.Pressing;
@@ -1741,7 +1762,7 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
             UI.Text(TEXT("remembers, still felt"),CX+Pad,Y,12,Slate,0,CW-Pad*2);Y+=Line;
             if(Recall.Felt.IsEmpty()){UI.Text(TEXT("nothing still felt"),CX+Pad,Y,13,Ivory);Y+=Line;}
             for(int K=0;K<Mems;K++){
-                const auto& It=Recall.Felt[K];
+                const auto& It=Recall.Felt[Listed[K]];
                 UI.Text(FString::Printf(TEXT("%+d"),It.Felt),CX+Pad,Y,13,FLinearColor::FromSRGBColor(It.Felt>0?L.Fond:L.Painful));
                 UI.Text(FolkRemembers(R,V,It.Memory),CX+Pad+34,Y,13,Ivory,0,CW-Pad*2-34);
                 Y+=Line;
