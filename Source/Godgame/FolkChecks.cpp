@@ -1,4 +1,5 @@
 #include "Folk.h"
+#include "FolkLab.h"
 #include "Genesis.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -143,10 +144,18 @@ bool FFolkCheck::RunTest(const FString& Params)
         Map.World,Sites,Map.Villages.Num(),Map.Living(),Map.LocalDay,Year);
     const int Month=FMath::Max(1,Year/12);
     bool Steady=true;
+    // The lab watches this year through the test hooks (it changes nothing; the determinism check below compares bytes).
+    FFolkCohort Gate;
+    FolkLabAttach(Map,Gate);
     for(int D=1;D<=Year;D++){
-        Map.Advance(D);
+        FolkLabAdvance(Map,D,Gate);
         if(D%Month==0||D==Year)Steady&=Map.Valid();
     }
+    FolkLabClose(Map,Gate);
+    FolkLabLog(TEXT("gate"),Gate);
+    // Generous guards for the folk-lives slice: food within reach is gathered.
+    const int NotGathered=Gate.Starve[int(EStarveCase::NotGathered)];
+    TestTrue(TEXT("Almost nobody starves beside standing forage"),NotGathered<=10);
     const auto Census=Count(Map);
     const auto& S=Map.Stats;
     UE_LOG(LogTemp,Display,TEXT("Folk year living=%d births=%d starved=%d exposure=%d age=%d mishap=%d decisions=%lld offers=%lld discoveries=%lld lessons=%lld courtships=%lld shares=%lld keeps=%lld finds=%lld studies=%d heads=%d"),
@@ -219,13 +228,15 @@ bool FFolkCheck::RunTest(const FString& Params)
         const int Share=Rules.Policy.Find(TEXT("share-food")),Keep=Rules.Policy.Find(TEXT("keep-food"));
         const int Good=int(ESoulAxis::Good);
         if(!TestTrue(TEXT("Sharing is tagged good"),Rules.Lead[Share]==Good&&Rules.Lead[Keep]==Good))return false;
-        double Rate[3];
         for(int B=0;B<3;B++){
             const double Shared=S.Chosen[Share*3+B],Kept=S.Chosen[Keep*3+B];
-            Rate[B]=Shared/FMath::Max(1.,Shared+Kept);
-            UE_LOG(LogTemp,Display,TEXT("Folk sharing good_third=%d shared=%.0f kept=%.0f rate=%.3f"),B,Shared,Kept,Rate[B]);
+            UE_LOG(LogTemp,Display,TEXT("Folk sharing good_third=%d shared=%.0f kept=%.0f rate=%.3f"),B,Shared,Kept,Shared/FMath::Max(1.,Shared+Kept));
         }
-        TestTrue(TEXT("Good souls share food more often than evil souls"),Rate[2]>Rate[0]);
+        // Food now moves mostly by asking: kind souls answer a hungry neighbour with food, hard ones refuse.
+        const int Give=Rules.Policy.Find(TEXT("give-food")),Refuse=Rules.Policy.Find(TEXT("refuse-food"));
+        UE_LOG(LogTemp,Display,TEXT("Folk asked give_picked=%lld refuse_picked=%lld give_lean=%.2f refuse_lean=%.2f"),
+            Gate.Picked[Give],Gate.Picked[Refuse],Gate.Lean(Give),Gate.Lean(Refuse));
+        TestTrue(TEXT("Souls that match giving give more often when asked"),Gate.Lean(Give)>1.5&&Gate.Lean(Refuse)>1.5);
     }
     // g. Knowledge lives in heads.
     {
@@ -281,6 +292,8 @@ bool FFolkCheck::RunTest(const FString& Params)
             Start,Villages,Found,Villages-FMath::Min(Found,Villages),Year,Seconds,Seconds*1000./Year,Seconds*1.e6/PersonDays,
             Run.Stats.Decisions/(PersonDays/Year),int(sizeof(FFolk)),double(Footprint(Run))/FMath::Max(1,Run.Living()),Run.Living());
         TestTrue(TEXT("Cost run finishes"),Seconds<Ceiling&&Run.Valid());
+        // Guard: one local day at 10,000 stays under twice the 1.5 ms measured before the folk-lives slice.
+        if(Villages==40)TestTrue(TEXT("A day at 10,000 folk costs under 3 ms"),Seconds*1000./Year<3.);
     }
     // Twenty local years at 10,000.
     {

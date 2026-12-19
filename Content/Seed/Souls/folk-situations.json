@@ -1,7 +1,7 @@
 {
   "schemaKind": "GodgameFolkSituationsV1",
   "schemaVersion": 1,
-  "$comment": "Godgame options and situations in the SoulPolicyV1 option/situation shape. Weights and margin come from soul-policy-v1.json only. Extra option fields: act = the mechanic the option runs, need = the need whose urgency scales its worth, days = local days per task, tiredQ = tiredness per local day (0..255 scale, negative rests), work = adults only.",
+  "$comment": "Godgame options and situations in the SoulPolicyV1 option/situation shape. Weights and margin come from soul-policy-v1.json only. Extra option fields: act = the mechanic the option runs, need = the need whose urgency scales its worth, days = local days per task, tiredQ = tiredness per local day (0..255 scale, negative rests), work = adults only. need asker is the food need of the person who asks.",
   "options": [
     { "id": "forage", "label": "Forage for food", "obeysOrder": true, "tagsQ": { "law": 250, "bold": -150 }, "act": "forage", "need": "food", "days": 2, "tiredQ": 30, "work": true },
     { "id": "gather", "label": "Gather a material", "obeysOrder": true, "tagsQ": { "might": 400, "bold": 200 }, "act": "gather", "need": "craft", "days": 2, "tiredQ": 36, "work": true },
@@ -15,7 +15,12 @@
     { "id": "raise-child", "label": "Raise a child", "obeysOrder": true, "tagsQ": { "good": 700, "law": 300, "bold": -200 }, "act": "raise", "need": "care", "days": 2, "tiredQ": 24, "work": true },
     { "id": "explore", "label": "Explore for a new source", "obeysOrder": true, "tagsQ": { "bold": 800, "xeno": -500, "spirit": 300 }, "act": "explore", "need": "knowledge", "days": 4, "tiredQ": 46, "work": true },
     { "id": "share-food", "label": "Share food with hungry neighbours", "obeysOrder": true, "tagsQ": { "good": 1000, "law": 300, "pure": 200 }, "act": "share", "need": "neighbours", "days": 0, "tiredQ": 0, "work": false },
-    { "id": "keep-food", "label": "Keep food for oneself", "obeysOrder": true, "tagsQ": { "good": -600, "bold": -300 }, "act": "keep", "need": "none", "days": 0, "tiredQ": 0, "work": false }
+    { "id": "keep-food", "label": "Keep food for oneself", "obeysOrder": true, "tagsQ": { "good": -600, "bold": -300 }, "act": "keep", "need": "none", "days": 0, "tiredQ": 0, "work": false },
+    { "id": "ask-for-food", "label": "Ask a neighbour for food", "obeysOrder": true, "tagsQ": { "bold": -400, "auth": -300, "xeno": -200 }, "act": "ask", "need": "food", "days": 1, "tiredQ": 0, "work": false },
+    { "id": "give-food", "label": "Give food to the one who asks", "obeysOrder": true, "tagsQ": { "good": 900, "law": 300, "xeno": -300, "pure": 200, "veng": -200 }, "act": "give", "need": "asker", "days": 0, "tiredQ": 0, "work": false },
+    { "id": "refuse-food", "label": "Refuse the one who asks", "obeysOrder": true, "tagsQ": { "good": -800, "xeno": 300, "veng": 300, "auth": 200 }, "act": "refuse", "need": "none", "days": 0, "tiredQ": 0, "work": false },
+    { "id": "take-in", "label": "Take the orphan in", "obeysOrder": true, "tagsQ": { "good": 900, "law": 400, "xeno": -400, "auth": 200 }, "act": "take", "need": "asker", "days": 0, "tiredQ": 0, "work": false },
+    { "id": "leave-be", "label": "Leave the orphan be", "obeysOrder": true, "tagsQ": { "good": -700, "xeno": 400, "war": 200 }, "act": "leave", "need": "none", "days": 0, "tiredQ": 0, "work": false }
   ],
   "situations": [
     { "id": "day", "label": "What to do next", "description": "A task ended, a need crossed its threshold, or something happened at home.",
@@ -23,9 +28,13 @@
         { "id": "forage", "worthQ": 620 }, { "id": "gather", "worthQ": 500 }, { "id": "study", "worthQ": 430 },
         { "id": "make", "worthQ": 600 }, { "id": "build-shelter", "worthQ": 560 }, { "id": "teach", "worthQ": 470 },
         { "id": "learn", "worthQ": 480 }, { "id": "rest", "worthQ": 520 }, { "id": "court", "worthQ": 520 },
-        { "id": "raise-child", "worthQ": 640 }, { "id": "explore", "worthQ": 400 }
+        { "id": "raise-child", "worthQ": 640 }, { "id": "explore", "worthQ": 400 }, { "id": "ask-for-food", "worthQ": 600 }
       ] },
     { "id": "surplus", "label": "A full larder", "description": "The pantry holds more than the person needs while neighbours may go hungry.",
-      "options": [ { "id": "share-food", "worthQ": 640 }, { "id": "keep-food", "worthQ": 300 } ] }
+      "options": [ { "id": "share-food", "worthQ": 640 }, { "id": "keep-food", "worthQ": 300 } ] },
+    { "id": "asked", "label": "Asked for food", "description": "A hungry neighbour or kin asks for food from a pantry with some to spare.",
+      "options": [ { "id": "give-food", "worthQ": 620 }, { "id": "refuse-food", "worthQ": 560 } ] },
+    { "id": "orphan", "label": "An orphan at the door", "description": "A hungry child with no living parent or keeper asks for food.",
+      "options": [ { "id": "take-in", "worthQ": 580 }, { "id": "leave-be", "worthQ": 560 } ] }
   ]
 }

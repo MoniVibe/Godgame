@@ -17,7 +17,7 @@ struct FFolkCohort
 {
     static constexpr int Span=1100,Bins=2*Span+1; // match-term bins in thousandths
     int Salt=0,Days=0,Founded=0,Living=0,Births=0,Studies=0,Heads=0;
-    int64 Made=0;
+    int64 Made=0,Asks=0,Gifts=0,Refusals=0,TakenIn=0;
     double PersonYears=0,MsPerDay=0;
     int Deaths[int(EDeath::Count)]{};
     int Starve[int(EStarveCase::Count)]{};

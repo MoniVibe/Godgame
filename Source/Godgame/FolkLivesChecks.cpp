@@ -34,7 +34,7 @@ int FolkSituationOf(int Option)
 void FFolkCohort::Add(const FFolkCohort& O)
 {
     Days=FMath::Max(Days,O.Days);Founded+=O.Founded;Living+=O.Living;Births+=O.Births;Studies=FMath::Max(Studies,O.Studies);Heads+=O.Heads;
-    Made+=O.Made;PersonYears+=O.PersonYears;MsPerDay+=O.MsPerDay;StarveKin+=O.StarveKin;StarveStocked+=O.StarveStocked;StarveHolding+=O.StarveHolding;
+    Made+=O.Made;Asks+=O.Asks;Gifts+=O.Gifts;Refusals+=O.Refusals;TakenIn+=O.TakenIn;PersonYears+=O.PersonYears;MsPerDay+=O.MsPerDay;StarveKin+=O.StarveKin;StarveStocked+=O.StarveStocked;StarveHolding+=O.StarveHolding;
     for(int I=0;I<int(EDeath::Count);I++)Deaths[I]+=O.Deaths[I];
     for(int I=0;I<int(EStarveCase::Count);I++)Starve[I]+=O.Starve[I];
     for(int I=0;I<4;I++)StarveAge[I]+=O.StarveAge[I];
@@ -109,11 +109,11 @@ void FolkLabAttach(FFolkMap& Map,FFolkCohort& C)
         const double Years=double(Map.Age(F))/Map.DaysPerYear;
         C.StarveAge[Years<6?0:Years<L.AdultYears?1:Years<45?2:3]++;
         // Who answers for this person's food: the person if grown, otherwise each living parent.
-        const FFolk* Providers[2];int N=0;
+        const FFolk* Providers[3];int N=0;
         double Household=F.Food;
         bool Kin=false;
-        const int16 Parents[]={F.Mother,F.Sire};const int32 Ids[]={F.Life.Parent,F.Father};
-        for(int K=0;K<2;K++)if(Ids[K]&&FFolkMap::Linked(V,Parents[K],Ids[K])){
+        const int16 Parents[]={F.Mother,F.Sire,F.Kept};const int32 Ids[]={F.Life.Parent,F.Father,F.Keeper};
+        for(int K=0;K<3;K++)if(Ids[K]&&FFolkMap::Linked(V,Parents[K],Ids[K])){
             const auto& P=V.Folk[Parents[K]];
             Kin=true;Household+=P.Food;
             if(!Grown)Providers[N++]=&P;
@@ -172,17 +172,17 @@ void FolkLabClose(FFolkMap& Map,FFolkCohort& C)
         for(const auto& F:V.Folk)if(F.Alive()){Any|=F.Known;C.Heads+=FMath::CountBits(F.Known);}
     }
     C.Studies=FMath::CountBits(Any);
-    for(int64 M:Map.Stats.Made)C.Made+=M;
+    for(int64 M:Map.Stats.Made)C.Made+=M;C.Asks=Map.Stats.Asks;C.Gifts=Map.Stats.Gifts;C.Refusals=Map.Stats.Refusals;C.TakenIn=Map.Stats.TakenIn;
 }
 void FolkLabLog(const FString& Label,const FFolkCohort& C)
 {
     const auto& R=FFolkRules::Shared();
     const double KPY=FMath::Max(1e-9,C.PersonYears/1000.);
     int Starved=0;for(int S:C.Starve)Starved+=S;
-    UE_LOG(LogTemp,Display,TEXT("Folk lab %s days=%d founded=%d living=%d births=%d person_years=%.0f starved=%d exposure=%d age=%d mishap=%d per_kpy starved=%.1f exposure=%.1f age=%.1f mishap=%.1f all=%.1f studies=%d heads=%d made=%lld ms_per_day=%.3f"),
+    UE_LOG(LogTemp,Display,TEXT("Folk lab %s days=%d founded=%d living=%d births=%d person_years=%.0f starved=%d exposure=%d age=%d mishap=%d per_kpy starved=%.1f exposure=%.1f age=%.1f mishap=%.1f all=%.1f studies=%d heads=%d made=%lld asks=%lld gifts=%lld refusals=%lld taken_in=%lld ms_per_day=%.3f"),
         *Label,C.Days,C.Founded,C.Living,C.Births,C.PersonYears,C.Deaths[0],C.Deaths[1],C.Deaths[2],C.Deaths[3],
         C.Deaths[0]/KPY,C.Deaths[1]/KPY,C.Deaths[2]/KPY,C.Deaths[3]/KPY,(C.Deaths[0]+C.Deaths[1]+C.Deaths[2]+C.Deaths[3])/KPY,
-        C.Studies,C.Heads,C.Made,C.MsPerDay);
+        C.Studies,C.Heads,C.Made,C.Asks,C.Gifts,C.Refusals,C.TakenIn,C.MsPerDay);
     for(int K=0;K<int(EStarveCase::Count);K++)
         UE_LOG(LogTemp,Display,TEXT("Folk lab %s starve case=%s count=%d share=%.3f per_kpy=%.1f"),*Label,CaseNames[K],C.Starve[K],
             double(C.Starve[K])/FMath::Max(1,Starved),C.Starve[K]/KPY);

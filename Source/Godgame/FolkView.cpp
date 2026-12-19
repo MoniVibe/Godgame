@@ -72,6 +72,9 @@ FString Event(const FFolkMap& M,const FFolkEvent& E)
     case EFolkEvent::Discovery: return FString::Printf(TEXT("#%d discovered %s"),E.Who,E.Detail<Matter::StudyCount?Matter::Studies[E.Detail]->Property:TEXT("?"));
     case EFolkEvent::Lesson: return FString::Printf(TEXT("#%d learned %s"),E.Who,E.Detail<Matter::StudyCount?Matter::Studies[E.Detail]->Property:TEXT("?"));
     case EFolkEvent::Made: return FString::Printf(TEXT("#%d made %s"),E.Who,R.Products.IsValidIndex(E.Detail)?Matter::Studies[R.Products[E.Detail].Study]->Product:TEXT("?"));
+    case EFolkEvent::Given: return FString::Printf(TEXT("#%d gave food to #%d"),E.Who,E.Whom);
+    case EFolkEvent::Refused: return FString::Printf(TEXT("#%d refused #%d food"),E.Who,E.Whom);
+    case EFolkEvent::TakenIn: return FString::Printf(TEXT("#%d took in orphan #%d"),E.Who,E.Whom);
     case EFolkEvent::Act:{
         if(!R.Acts.IsValidIndex(E.Detail))return TEXT("A god acted");
         const auto& Row=R.Acts[E.Detail];

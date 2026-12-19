@@ -12,11 +12,14 @@ namespace Biosphere
 {
 namespace
 {
-constexpr uint8 EventFlag=1,SurplusFlag=2,NoOption=255;
+// KinHungry: a dependant went unfed yesterday; KinHungryNow: today, so far.
+constexpr uint8 EventFlag=1,SurplusFlag=2,KinHungryFlag=4,KinHungryNowFlag=8,NoOption=255;
 const TCHAR* ActNames[]={TEXT("none"),TEXT("forage"),TEXT("gather"),TEXT("study"),TEXT("make"),TEXT("build"),TEXT("teach"),
-    TEXT("learn"),TEXT("rest"),TEXT("court"),TEXT("raise"),TEXT("explore"),TEXT("share"),TEXT("keep")};
+    TEXT("learn"),TEXT("rest"),TEXT("court"),TEXT("raise"),TEXT("explore"),TEXT("share"),TEXT("keep"),
+    TEXT("ask"),TEXT("give"),TEXT("refuse"),TEXT("take"),TEXT("leave")};
 const TCHAR* NeedNames[]={TEXT("none"),TEXT("food"),TEXT("rest"),TEXT("warmth"),TEXT("kin"),TEXT("care"),TEXT("craft"),
-    TEXT("knowledge"),TEXT("neighbours")};
+    TEXT("knowledge"),TEXT("neighbours"),TEXT("asker")};
+static_assert(UE_ARRAY_COUNT(ActNames)==int(EFolkAct::Leave)+1&&UE_ARRAY_COUNT(NeedNames)==int(EFolkNeed::Asker)+1);
 const TCHAR* EffectNames[]={TEXT("tools"),TEXT("baskets"),TEXT("keep"),TEXT("shelter")};
 const TCHAR* GiftNames[]={TEXT("ground"),TEXT("granary")};
 template<int N> int Named(const TCHAR* (&Names)[N],const FString& Name)
@@ -40,7 +43,8 @@ static bool LoadRules(FFolkRules& R,FString& Error)
     FString Text;
     if(R.Policy.Scale!=1000||!FSoulPolicy::ReadText(TEXT("folk-situations.json"),Text,Error)||!R.Policy.AddCatalog(Text,Error))return false;
     R.Day=R.Policy.Situation(TEXT("day"));R.Surplus=R.Policy.Situation(TEXT("surplus"));
-    if(R.Day<0||R.Surplus<0||R.Policy.Options.Num()>=NoOption){Error=TEXT("folk situations");return false;}
+    R.Asked=R.Policy.Situation(TEXT("asked"));R.Orphan=R.Policy.Situation(TEXT("orphan"));
+    if(R.Day<0||R.Surplus<0||R.Asked<0||R.Orphan<0||R.Policy.Options.Num()>=NoOption){Error=TEXT("folk situations");return false;}
     FString Ids;
     for(const auto& O:R.Policy.Options){
         int Act=0,Need=0;
@@ -60,7 +64,18 @@ static bool LoadRules(FFolkRules& R,FString& Error)
         R.Work.Add(Work);R.Lead.Add(uint8(Lead));
         Ids+=O.Id+TEXT("|");
     }
-    for(int S:{R.Day,R.Surplus})for(const auto& C:R.Policy.Situations[S].Options)X.Base[C.Option]=C.Worth;
+    for(int S:{R.Day,R.Surplus,R.Asked,R.Orphan})for(const auto& C:R.Policy.Situations[S].Options)X.Base[C.Option]=C.Worth;
+    // An answer names what the neighbour does; the code runs only these acts there.
+    auto Answers=[&](int S,EFolkAct Yes,EFolkAct No){
+        bool HasYes=false;
+        for(const auto& C:R.Policy.Situations[S].Options){
+            if(R.Act[C.Option]!=Yes&&R.Act[C.Option]!=No)return false;
+            HasYes|=R.Act[C.Option]==Yes;
+        }
+        return HasYes&&R.Policy.Situations[S].Options.Num()<=4;
+    };
+    if(!Answers(R.Asked,EFolkAct::Give,EFolkAct::Refuse)||!Answers(R.Orphan,EFolkAct::Take,EFolkAct::Leave)||X.OptionOf[int(EFolkAct::Ask)]<0)
+    {Error=TEXT("asked and orphan situations");return false;}
     if(!FSoulPolicy::ReadText(TEXT("folk-products.json"),Text,Error))return false;
     TSharedPtr<FJsonObject> Root;
     const TArray<TSharedPtr<FJsonValue>>* Rows=nullptr;
@@ -125,14 +140,15 @@ const FFolkRules& FFolkRules::Shared()
 }
 FArchive& operator<<(FArchive& Ar,FFolk& F)
 {
-    Ar<<F.Life<<F.Father<<F.Food<<F.Soul<<F.Known<<F.Partner<<F.Target<<F.Mother<<F.Sire<<F.Child<<F.Margin;
+    Ar<<F.Life<<F.Father<<F.Food<<F.Soul<<F.Known<<F.Keeper<<F.Partner<<F.Target<<F.Mother<<F.Sire<<F.Child<<F.Kept<<F.Margin;
     for(auto& V:F.Skill)Ar<<V;
     for(auto& V:F.Handled)Ar<<V;
-    return Ar<<F.Sex<<F.Option<<F.Days<<F.Subject<<F.Tired<<F.Cold<<F.Tools<<F.Baskets<<F.Care<<F.Flags<<F.Wait<<F.Pick<<F.Runner<<F.Reason;
+    return Ar<<F.Sex<<F.Option<<F.Days<<F.Subject<<F.Tired<<F.Cold<<F.Tools<<F.Baskets<<F.Care<<F.Flags<<F.Wait<<F.Pick<<F.Runner<<F.Reason
+        <<F.Mouths<<F.Feeding;
 }
-void FSettlement::Note(int Day,EFolkEvent Kind,int Who,int Detail)
+void FSettlement::Note(int Day,EFolkEvent Kind,int Who,int Detail,int Whom)
 {
-    Events[EventNext]={Day,Who,Kind,uint8(Detail)};
+    Events[EventNext]={Day,Who,Whom,Kind,uint8(Detail)};
     EventNext=uint8((EventNext+1)%FFolkLaw::Events);
     EventCount=uint8(FMath::Min<int>(EventCount+1,FFolkLaw::Events));
 }
@@ -150,7 +166,7 @@ FArchive& operator<<(FArchive& Ar,FSettlement& S)
     for(auto& V:S.Deaths)Ar<<V;
     Ar<<S.Hungry<<S.Stored;
     for(auto& V:S.Made)Ar<<V;
-    for(auto& E:S.Events){uint8 Kind=uint8(E.Kind);Ar<<E.Day<<E.Who<<Kind<<E.Detail;E.Kind=EFolkEvent(Kind);}
+    for(auto& E:S.Events){uint8 Kind=uint8(E.Kind);Ar<<E.Day<<E.Who<<E.Whom<<Kind<<E.Detail;E.Kind=EFolkEvent(Kind);}
     Ar<<S.EventNext<<S.EventCount;
     if(S.EventNext>=FFolkLaw::Events||S.EventCount>FFolkLaw::Events){Ar.SetError();return Ar;}
     int N=S.Folk.Num(),Free=S.Vacant.Num();
@@ -378,7 +394,12 @@ int FFolkMap::Need(const FSettlement& V,const FFolk& F,EFolkNeed Kind) const
 {
     const auto& L=FolkLaw;
     switch(Kind){
-    case EFolkNeed::Food: return F.Life.Lean?1000:FMath::Clamp(1000-FMath::RoundToInt(F.Food*1000./(L.ComfortPantryDays*L.RationUnits)),0,1000);
+    // A provider's food need counts the dependants who drew on their pantry; a hungry dependant makes it full.
+    // A child fed by a household feels hunger only once unfed.
+    case EFolkNeed::Food:
+        if(F.Life.Lean||(F.Flags&(KinHungryFlag|KinHungryNowFlag)))return 1000;
+        if(!Adult(F)&&Provided(V,F))return 0;
+        return FMath::Clamp(1000-FMath::RoundToInt(F.Food*1000./(L.ComfortPantryDays*Daily(F))),0,1000);
     case EFolkNeed::Rest: return F.Tired*1000/255;
     case EFolkNeed::Warmth: return FMath::Max(F.Cold*1000/255,EffectNeed(V,F,EFolkEffect::Shelter));
     case EFolkNeed::Kin: return L.KinUrgeQ;
@@ -386,8 +407,8 @@ int FFolkMap::Need(const FSettlement& V,const FFolk& F,EFolkNeed Kind) const
     case EFolkNeed::Neighbours: return FMath::RoundToInt(1000.*FMath::Clamp(V.Hungry*L.NeighbourGain,0.,1.));
     case EFolkNeed::Care:{
         if(!V.Folk.IsValidIndex(F.Child))return L.CareUrgeQ;
-        const auto& C=V.Folk[F.Child];
-        return FMath::Max3(L.CareUrgeQ,C.Life.Lean?1000:0,C.Cold*1000/255);
+        // Tending warms a child; it does not feed one, so a hungry child raises the food need instead.
+        return FMath::Max(L.CareUrgeQ,V.Folk[F.Child].Cold*1000/255);
     }
     default: return 1000;
     }
@@ -446,7 +467,9 @@ int FFolkMap::Urgency(const FSettlement& V,const FFolk& F,int Option,int& Subjec
     const auto& L=FolkLaw;
     int Urge=0;
     switch(Rules->Act[Option]){
-    case EFolkAct::Forage: return V.Forage>=L.RationUnits?Need(V,F,EFolkNeed::Food):INDEX_NONE;
+    // Foraging is worth what is standing within reach: the same reach Work gathers by.
+    case EFolkAct::Forage:
+        return V.Forage>=L.RationUnits?FMath::RoundToInt(Need(V,F,EFolkNeed::Food)*FMath::Clamp(V.Forage/(V.ForageCap*L.DepletionCover),0.,1.)):INDEX_NONE;
     case EFolkAct::Gather: return (Subject=ChooseGather(V,F,Urge))>=0?Urge:INDEX_NONE;
     case EFolkAct::Study: return (Subject=ChooseStudy(V,F))>=0?Need(V,F,Rules->Need[Option]):INDEX_NONE;
     case EFolkAct::Make: return (Subject=ChooseMake(V,F,Urge))>=0?Urge:INDEX_NONE;
@@ -467,6 +490,10 @@ int FFolkMap::Urgency(const FSettlement& V,const FFolk& F,int Option,int& Subjec
     }
     case EFolkAct::Explore: return V.Found<FFolkLaw::NearbySources?Need(V,F,Rules->Need[Option]):INDEX_NONE;
     case EFolkAct::Share: case EFolkAct::Keep: return Need(V,F,Rules->Need[Option]);
+    case EFolkAct::Ask:{
+        const int Hunger=Need(V,F,EFolkNeed::Food);
+        return !F.Wait&&Hunger>=L.AskNeedQ?Hunger:INDEX_NONE;
+    }
     default: return INDEX_NONE;
     }
 }
@@ -568,6 +595,33 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
         break;
     }
     case EFolkAct::Raise: F.Target=F.Child;break;
+    case EFolkAct::Ask:{
+        // Household first, then a few sampled neighbours with food to spare. An orphan's neighbour
+        // first decides whether to take the child in; otherwise, or after leaving it, whether to give.
+        Stats.Asks++;
+        const bool Orphan=!Adult(F)&&!Provided(V,F);
+        const int16 Home[]={F.Partner,F.Mother,F.Sire,F.Kept};
+        const int Other=Search([&](const FFolk& C){return Adult(C)&&C.Food>=L.AskSpareDays*Daily(C);},Home);
+        if(Other<0)return false;
+        auto& G=V.Folk[Other];
+        if(Orphan){
+            const int Pick=Answer(V,Other,Rules->Orphan,F);
+            if(Pick>=0&&Rules->Act[Pick]==EFolkAct::Take){
+                F.Keeper=G.Life.Id;F.Kept=int16(Other);Stats.TakenIn++;
+                V.Note(Day,EFolkEvent::TakenIn,G.Life.Id,0,F.Life.Id);
+                break;
+            }
+        }
+        const int Pick=Answer(V,Other,Rules->Asked,F);
+        if(Pick<0||Rules->Act[Pick]!=EFolkAct::Give){
+            Stats.Refusals++;V.Note(Day,EFolkEvent::Refused,G.Life.Id,0,F.Life.Id);
+            return false;
+        }
+        const double Gift=FMath::Min(G.Food-L.AskKeepDays*Daily(G),L.AskGiftDays*Daily(F));
+        G.Food-=float(Gift);F.Food+=float(Gift);Stats.Gifts++;
+        V.Note(Day,EFolkEvent::Given,G.Life.Id,0,F.Life.Id);
+        break;
+    }
     default: break;
     }
     F.Option=uint8(Option);F.Days=uint8(FMath::Clamp(Days,1,255));
@@ -598,6 +652,7 @@ void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
         }
         const auto Act=Rules->Act[Pick];
         if(Act==EFolkAct::Teach||Act==EFolkAct::Learn||Act==EFolkAct::Court)F.Wait=uint8(FolkLaw.SearchWaitDays);
+        if(Act==EFolkAct::Ask)F.Wait=uint8(FolkLaw.AskWaitDays);
         Choices.RemoveAll([Pick](const FSoulChoice& C){return C.Option==Pick;});
     }
 }
@@ -620,6 +675,29 @@ void FFolkMap::Surplus(FSettlement& V,int Slot)
     const double Give=F.Food-FolkLaw.KeepPantryDays*FolkLaw.RationUnits;
     if(Give<=0)return;
     F.Food-=float(Give);V.Granary+=Give;Stats.Shares++;
+}
+int FFolkMap::Answer(FSettlement& V,int Slot,int Situation,const FFolk& Asker)
+{
+    auto& F=V.Folk[Slot];
+    FSoulChoice Choices[4];
+    int Count=0;
+    for(const auto& C:Rules->Policy.Situations[Situation].Options){
+        const auto Kind=Rules->Need[C.Option];
+        const int Urge=Kind==EFolkNeed::Asker?Need(V,Asker,EFolkNeed::Food):Need(V,F,Kind);
+        if(Count<4)Choices[Count++]={C.Option,Scaled(C.Worth,Urge)};
+    }
+    const auto Verdict=Rules->Policy.Evaluate(F.Soul,TConstArrayView<FSoulChoice>(Choices,Count));
+    Decided(V,F,Verdict,TConstArrayView<FSoulChoice>(Choices,Count),INDEX_NONE,Situation);
+    Stats.Decisions++;
+    return Verdict.HasPick?Verdict.Pick.Option:INDEX_NONE;
+}
+bool FFolkMap::Provided(const FSettlement& V,const FFolk& F) const
+{
+    return (F.Life.Parent&&Linked(V,F.Mother,F.Life.Parent))||(F.Father&&Linked(V,F.Sire,F.Father))||(F.Keeper&&Linked(V,F.Kept,F.Keeper));
+}
+double FFolkMap::Daily(const FFolk& F) const
+{
+    return ((Adult(F)?1.:FolkLaw.ChildRation)+F.Mouths*.1)*FolkLaw.RationUnits;
 }
 void FFolkMap::Work(FSettlement& V,int Slot,FRandomStream& Dice)
 {
@@ -734,21 +812,27 @@ void FFolkMap::Live(FSettlement& V,FRandomStream& Dice)
         F.Flags&=~EventFlag;
         const int Lived=Age(F);
         const bool Grown=Lived>=AdultDays;
-        // Eat: own pantry, then a child's parents, then the village granary.
+        // Eat: own pantry, then a child's parents or keeper (each keeps their own ration), then the village granary.
+        // A provider counts the child's ration among the mouths they feed and hears when it goes unfed.
         const double Need=(Grown?1.:L.ChildRation)*L.RationUnits;
         double Ate=FMath::Min<double>(F.Food,Need);
         F.Food-=float(Ate);
-        const int16 Parents[]={F.Mother,F.Sire};
-        const int32 ParentIds[]={F.Life.Parent,F.Father};
-        if(!Grown)for(int K=0;K<2;K++)
-            if(Ate<Need&&ParentIds[K]&&Linked(V,Parents[K],ParentIds[K])){
-                auto& P=V.Folk[Parents[K]];
-                const double Share=FMath::Min<double>(P.Food,Need-Ate);
-                P.Food-=float(Share);Ate+=Share;
-            }
+        const int16 Givers[]={F.Mother,F.Sire,F.Kept};
+        const int32 GiverIds[]={F.Life.Parent,F.Father,F.Keeper};
+        bool Fed[3]{};
+        if(!Grown)for(int K=0;K<3;K++)if(GiverIds[K]&&Linked(V,Givers[K],GiverIds[K])){
+            auto& P=V.Folk[Givers[K]];
+            Fed[K]=true;
+            P.Feeding=uint8(FMath::Min(255,P.Feeding+FMath::RoundToInt(Need/L.RationUnits*10)));
+            const double Share=FMath::Clamp<double>(P.Food-L.KeepOwnRations*L.RationUnits,0.,Need-Ate);
+            P.Food-=float(Share);Ate+=Share;
+        }
         if(Ate<Need){const double Share=FMath::Min(V.Granary,Need-Ate);V.Granary-=Share;Ate+=Share;}
         if(Ate>=Need*.999)F.Life.Lean=FMath::Max(0,F.Life.Lean-1);
-        else{Event|=!F.Life.Lean;F.Life.Lean++;Hungry++;}
+        else{
+            Event|=!F.Life.Lean;F.Life.Lean++;Hungry++;
+            for(int K=0;K<3;K++)if(Fed[K])V.Folk[Givers[K]].Flags|=KinHungryNowFlag|EventFlag;
+        }
         F.Food*=float(1.-Spoil);
         // Exposure from the day's temperature against shelter; a raised child is kept warm.
         const double Shield=Cover*L.Insulation+(!Grown&&F.Care?(1.-Cover*L.Insulation)*L.CareWarmth:0.);
@@ -806,6 +890,11 @@ void FFolkMap::Live(FSettlement& V,FRandomStream& Dice)
         }
         V.Births++;V.Living++;
         V.Note(Day,EFolkEvent::Birth,Child.Life.Id,Child.Sex);
+    }
+    // Today's household draws become what providers know tomorrow.
+    for(auto& F:V.Folk){
+        F.Mouths=F.Feeding;F.Feeding=0;
+        F.Flags=uint8((F.Flags&~(KinHungryFlag|KinHungryNowFlag))|(F.Flags&KinHungryNowFlag?KinHungryFlag:0));
     }
     V.Hungry=float(Hungry)/FMath::Max(1,V.Living);
     V.Stored=float(Stored);
@@ -884,6 +973,7 @@ bool FFolkMap::Valid() const
             Seen[F.Life.Id]=true;
             if(F.Partner>=0&&(F.Partner==I||!V.Folk.IsValidIndex(F.Partner)||!V.Folk[F.Partner].Alive()||V.Folk[F.Partner].Partner!=I))return false;
             if((F.Option!=NoOption&&F.Option>=R.Act.Num())||(F.Days&&F.Option==NoOption)||(F.Known>>Matter::StudyCount))return false;
+            if(F.Keeper<0||F.Keeper>=Next||(F.Keeper&&!V.Folk.IsValidIndex(F.Kept)))return false;
             if((F.Pick!=NoOption&&F.Pick>=R.Act.Num())||(F.Runner!=NoOption&&F.Runner>=R.Act.Num())||F.Reason>uint8(ESoulReason::Invalid))return false;
         }
         for(int16 Free:V.Vacant)if(!V.Folk.IsValidIndex(Free)||V.Folk[Free].Alive())return false;
@@ -892,7 +982,7 @@ bool FFolkMap::Valid() const
     return true;
 }
 void FFolkMap::Write(FArchive& Ar){Ar<<*this;}
-static constexpr uint32 FolkFormat=0x464f4c33; // "FOL3": decision receipts, events, products made
+static constexpr uint32 FolkFormat=0x464f4c34; // "FOL4": keepers, household mouths, events with a second person
 bool FFolkMap::Save()
 {
     if(File.IsEmpty()||Protected||!Valid())return false;

@@ -26,6 +26,13 @@ struct FFolkLaw
     // Food.
     double RationUnits=1,ChildRation=.6,SpoilPerDay=.035,ComfortPantryDays=8,SurplusPantryDays=14,KeepPantryDays=6;
     int StarveDays=4; // consecutive unfed local days
+    // Households: a provider keeps this many of their own rations when a dependant draws on their pantry.
+    double KeepOwnRations=1;
+    // Asking for food: the food need (thousandths) from which a person may ask. A neighbour who can be
+    // asked holds AskSpareDays of their own household's rations, keeps AskKeepDays and gives up to
+    // AskGiftDays of the asker's. A refused or empty search waits AskWaitDays.
+    int AskNeedQ=850,AskWaitDays=2;
+    double AskSpareDays=5,AskKeepDays=3,AskGiftDays=3;
     // Forage: capacity in food units at the reference habitat rate, logistic regrowth per growing day.
     double ForageUnits=24000,ReferenceForageRate=.05,MinForageScale=.45,MaxForageScale=1.8,RainReference=.5;
     double ForageRegrowth=.11,SeedBank=.025,ForagePerDay=3.2,DepletionCover=.5;
@@ -55,8 +62,8 @@ struct FFolkLaw
     int DaysPerFrame=8;
 };
 inline constexpr FFolkLaw FolkLaw{};
-enum class EFolkAct:uint8 { None,Forage,Gather,Study,Make,Build,Teach,Learn,Rest,Court,Raise,Explore,Share,Keep };
-enum class EFolkNeed:uint8 { None,Food,Rest,Warmth,Kin,Care,Craft,Knowledge,Neighbours };
+enum class EFolkAct:uint8 { None,Forage,Gather,Study,Make,Build,Teach,Learn,Rest,Court,Raise,Explore,Share,Keep,Ask,Give,Refuse,Take,Leave };
+enum class EFolkNeed:uint8 { None,Food,Rest,Warmth,Kin,Care,Craft,Knowledge,Neighbours,Asker }; // Asker: the food need of whoever asks
 enum class EFolkEffect:uint8 { Tools,Baskets,Keep,Shelter };
 enum class EDeath:uint8 { Starved,Exposure,Age,Mishap,Taken,Count };
 struct FFolkProduct
@@ -88,7 +95,7 @@ struct FGodAct
 struct FFolkRules
 {
     FSoulPolicy Policy;
-    int Day=-1,Surplus=-1;
+    int Day=-1,Surplus=-1,Asked=-1,Orphan=-1; // situations
     TArray<EFolkAct> Act;
     TArray<EFolkNeed> Need;
     TArray<int> Days,Tired;
@@ -96,7 +103,7 @@ struct FFolkRules
     TArray<FFolkProduct> Products;
     TArray<FFolkActRow> Acts;
     int ProductOf[32]; // study -> product row or -1
-    int OptionOf[16]; // first option running each EFolkAct
+    int OptionOf[32]; // first option running each EFolkAct
     int Base[256]; // authored worth of each option in its situation, -1 if none
     double Bonus[4]; // strongest authored amount of each EFolkEffect
     uint32 Catalog=0; // CRC of the option ids, stored in saves
@@ -112,20 +119,22 @@ struct FFolk
     float Food=0; // own pantry
     FSoul Soul;
     uint32 Known=0; // bit per Matter::Studies index
-    int16 Partner=-1,Target=-1,Mother=-1,Sire=-1,Child=-1; // village slots, checked against ids
+    int32 Keeper=0; // id of the adult who took this orphan in, 0 for none
+    int16 Partner=-1,Target=-1,Mother=-1,Sire=-1,Child=-1,Kept=-1; // village slots, checked against ids; Kept is the keeper's
     int16 Margin=0; // receipt of the last SoulSketcher decision: margin in thousandths
     uint8 Skill[Matter::TradeCount]{};
     uint8 Handled[Matter::SubstanceCount]{};
     uint8 Sex=0,Option=255,Days=0,Subject=0,Tired=0,Cold=0,Tools=0,Baskets=0,Care=0,Flags=0,Wait=0;
     uint8 Pick=255,Runner=255,Reason=uint8(ESoulReason::NoOptions); // receipt: option ids (255 none) and ESoulReason
+    uint8 Mouths=0,Feeding=0; // dependants' rations drawn on this pantry yesterday and today, in tenths of a ration
     bool Alive() const{return Life.Alive();}
     friend FArchive& operator<<(FArchive& Ar,FFolk& F);
 };
 // A village's recent history for the panel; a small ring, saved with the village.
-enum class EFolkEvent:uint8 { Birth,Death,Discovery,Lesson,Made,Act };
+enum class EFolkEvent:uint8 { Birth,Death,Discovery,Lesson,Made,Act,Given,Refused,TakenIn };
 struct FFolkEvent
 {
-    int32 Day=0,Who=0; // local day; person id, or the act's log index
+    int32 Day=0,Who=0,Whom=0; // local day; person id, or the act's log index; the other person, if any
     EFolkEvent Kind=EFolkEvent::Birth;
     uint8 Detail=0;    // death cause, study, product row or act row
 };
@@ -152,7 +161,7 @@ struct FSettlement
     int32 Made[FFolkLaw::MaxProducts]{}; // products finished here, by product row
     FFolkEvent Events[FFolkLaw::Events];
     uint8 EventNext=0,EventCount=0;
-    void Note(int Day,EFolkEvent Kind,int Who,int Detail);
+    void Note(int Day,EFolkEvent Kind,int Who,int Detail,int Whom=0);
     bool Has(int Substance) const;
     double Supply(int Substance) const; // samples available at the site
     friend FArchive& operator<<(FArchive& Ar,FSettlement& S);
@@ -160,7 +169,7 @@ struct FSettlement
 // Counters the test and README read. Not part of the saved state.
 struct FFolkStats
 {
-    int64 Decisions=0,Offers=0,Lessons=0,Discoveries=0,Shares=0,Keeps=0,Courtships=0,Finds=0,Days=0;
+    int64 Decisions=0,Offers=0,Lessons=0,Discoveries=0,Shares=0,Keeps=0,Courtships=0,Finds=0,Days=0,Asks=0,Gifts=0,Refusals=0,TakenIn=0;
     int64 Made[FFolkLaw::MaxProducts]{};
     TArray<int64> Chosen; // option * 3 + band of the option's lead axis (low, middle, high third)
 };
@@ -212,6 +221,9 @@ private:
     void Work(FSettlement& V,int Slot,FRandomStream& Dice);
     void Finish(FSettlement& V,int Slot,FRandomStream& Dice);
     void Surplus(FSettlement& V,int Slot);
+    int Answer(FSettlement& V,int Slot,int Situation,const FFolk& Asker); // a neighbour's pick, -1 for none
+    bool Provided(const FSettlement& V,const FFolk& F) const; // a living parent or keeper feeds this child
+    double Daily(const FFolk& F) const; // food units a day for the person and the dependants they fed
     int Urgency(const FSettlement& V,const FFolk& F,int Option) const;
     int Urgency(const FSettlement& V,const FFolk& F,int Option,int& Subject) const; // -1 when not possible now
     int Need(const FSettlement& V,const FFolk& F,EFolkNeed Need) const;

@@ -1,6 +1,7 @@
 #include "Folk.h"
 #include "Genesis.h"
 #include "FolkView.h"
+#include "FolkLab.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
@@ -156,34 +157,32 @@ bool FFolkLiveCheck::RunTest(const FString& Params)
             Chosen,Rule(G.Zone).Name,Knowers(C,Target),Knowers(G,Target),First,G.Ground[Metal],G.Goods[Metal],C.Living,G.Living);
         TestTrue(TEXT("Single gift reproduces the opening"),First>0&&Knowers(G,Target)>0&&!Knowers(C,Target)&&One.Valid());
     }
-    // e. Plenty: food units in a starving village's granary mean fewer starvation deaths over the next year.
+    // e. Plenty in a real famine. After a year, one village's standing forage, granary and every pantry are
+    // emptied (a blight the test makes, not balance luck). Without a gift people starve; plenty means fewer.
     {
-        const int Days=3*Year;
+        const int Village=0,Cause=int(EDeath::Starved);
         FFolkMap Fresh;Fresh.Found(P,Villages,Members);
-        FFolkMap Control=Fresh;
-        TArray<int> Starved;Starved.SetNumZeroed(Villages*(Days+1));
-        const int Cause=int(EDeath::Starved);
-        for(int D=1;D<=Days;D++){
-            Control.Advance(D);
-            for(int V=0;V<Villages;V++)Starved[V*(Days+1)+D]=Control.Villages[V].Deaths[Cause];
-        }
-        auto Count=[&](int V,int From,int To){return Starved[V*(Days+1)+To]-Starved[V*(Days+1)+From];};
-        int Village=0;
-        for(int V=1;V<Villages;V++)if(Count(V,Year,2*Year)>Count(Village,Year,2*Year))Village=V;
-        // The god acts when hunger starts: just before the first starvation death of the second year.
-        int Death=2*Year;
-        for(int D=Year+1;D<=2*Year;D++)if(Count(Village,D-1,D)){Death=D;break;}
-        const int Day=FMath::Max(Year,Death-FolkLaw.StarveDays-1);
-        FFolkMap Fed=Fresh;
-        Fed.Advance(Day);
-        const int Before=Fed.Villages[Village].Deaths[Cause];
-        Fed.Give(Village,Plenty);
-        Fed.Advance(Day+Year);
-        const int With=Fed.Villages[Village].Deaths[Cause]-Before,Without=Count(Village,Day,Day+Year);
-        UE_LOG(LogTemp,Display,TEXT("Folk plenty act=%s amount=%.0f %s village=%d habitat=%s day=%d control_starved_year=%d gift_starved_year=%d control_living=%d gift_living=%d"),
-            *Rules.Acts[Plenty].Id,Rules.Acts[Plenty].Amount,*Rules.Acts[Plenty].Unit,Village,Rule(Fed.Villages[Village].Zone).Name,Day,Without,With,
+        Fresh.Advance(Year);
+        auto& Blighted=Fresh.Villages[Village];
+        Blighted.Forage=0;Blighted.Granary=0;
+        for(auto& F:Blighted.Folk)F.Food=0;
+        const int Before=Blighted.Deaths[Cause];
+        FFolkMap Control=Fresh,Fed=Fresh;
+        FFolkCohort Watch;
+        FolkLabAttach(Control,Watch);
+        FolkLabAdvance(Control,2*Year,Watch);
+        FolkLabClose(Control,Watch);
+        // The god carries the village through the blight: plenty three times, ten local days apart.
+        for(int K=0;K<3;K++){Fed.Give(Village,Plenty);Fed.Advance(Year+10*(K+1));}
+        Fed.Advance(2*Year);
+        const int Without=Control.Villages[Village].Deaths[Cause]-Before,With=Fed.Villages[Village].Deaths[Cause]-Before;
+        const int Famine=Watch.Starve[int(EStarveCase::Famine)];
+        UE_LOG(LogTemp,Display,TEXT("Folk plenty act=%s amount=%.0f %s village=%d habitat=%s day=%d control_starved_year=%d famine_cases=%d gift_starved_year=%d control_living=%d gift_living=%d"),
+            *Rules.Acts[Plenty].Id,Rules.Acts[Plenty].Amount,*Rules.Acts[Plenty].Unit,Village,Rule(Fed.Villages[Village].Zone).Name,Year,Without,Famine,With,
             Control.Villages[Village].Living,Fed.Villages[Village].Living);
-        TestTrue(TEXT("Plenty means fewer starvation deaths than the control"),Without>0&&With<Without&&Fed.Valid());
+        TestTrue(TEXT("A real famine kills"),Without>0&&Famine>0);
+        TestTrue(TEXT("Plenty means fewer starvation deaths than the control"),With<Without&&Fed.Villages[Village].Living>Control.Villages[Village].Living&&
+            Fed.Valid()&&Control.Valid());
     }
     // f. The same seed and the same act log give identical bytes; another log does not.
     {
