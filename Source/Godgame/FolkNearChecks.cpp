@@ -853,8 +853,11 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                     for(const int32 Pa:{N.Mother,N.Father})if(Pa&&NodeOf.Contains(Pa))MissingJoin+=!Joined.Contains(uint64(uint32(Pa))<<32|uint32(N.Id));
                     // Generation: one below the tree parent (the mother if of the house, else the father), when that parent is drawn.
                     const int32 Up=N.Mother&&Member.Contains(N.Mother)?N.Mother:N.Father&&Member.Contains(N.Father)?N.Father:0;
+                    const int GenBefore=WrongGen;
                     if(Up&&NodeOf.Contains(Up))WrongGen+=N.Gen!=T.Nodes[NodeOf[Up]].Gen+1;
                     else if(!Up)WrongGen+=N.Gen!=0;
+                    if(WrongGen>GenBefore&&WrongGen<=5)UE_LOG(LogTemp,Display,TEXT("Folk near houses generation_wrong id=%d gen=%d mother=%d father=%d up=%d up_gen=%d mother_member=%d father_member=%d slot=%d row=%d"),
+                        N.Id,N.Gen,N.Mother,N.Father,Up,Up&&NodeOf.Contains(Up)?T.Nodes[NodeOf[Up]].Gen:-1,Member.Contains(N.Mother),Member.Contains(N.Father),N.Slot,N.Row);
                     if(N.Slot<0)continue;
                     const int16 Pt=V.Folk[N.Slot].Partner;
                     if(!FFolkNear::Stored(Aged,V,EFolkLink::Partner,N.Slot,Pt))continue;
@@ -1065,7 +1068,7 @@ bool FFolkNearCheck::RunTest(const FString& Params)
             ON_SCOPE_EXIT{P.Folk=Kept;P.FolkVisit=-1;P.FolkNear.Reset();P.FolkPerson=-1;};
             int BigV=0,BigS=-1,BigN=0;
             for(const auto& D:Deep)if(D.Members>BigN){BigN=D.Members;BigV=D.Village;BigS=D.Slot;}
-            double Build=1e9,Frame=1e9;int Nodes=0,Lines=0;
+            double Build=1e9,Frame=1e9,Ground=1e9,Panel=1e9;int Nodes=0,Lines=0;
             if(BigS>=0&&Visit(BigV)){
                 auto& N=*P.FolkNear;
                 for(int Run=0;Run<3;Run++){
@@ -1090,8 +1093,24 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                     }
                     Frame=FMath::Min(Frame,(FPlatformTime::Seconds()-T0)*1000./Frames);
                 }
-                UE_LOG(LogTemp,Display,TEXT("Folk near houses cost village_living=%d largest_house=%d tree_build_ms=%.4f frame_with_house_ms=%.4f tree_nodes=%d descent_lines=%d"),
-                    N.Living,BigN,Build,Frame,Nodes,Lines);
+                for(int Run=0;Run<3;Run++){
+                    const int Frames=30;
+                    double T0=FPlatformTime::Seconds();
+                    for(int F=0;F<Frames;F++){
+                        Illumination::FBrush Brush(1.f,N.Discs.Num()*FMath::Max(6,L.DiscSides)*2+8192);
+                        PaintFolkNear(Brush,1.f,FVector2D(1280,720),N,&N.Kin,-1,EFolkLines::Family,nullptr,nullptr,&N.Tree);
+                    }
+                    Ground=FMath::Min(Ground,(FPlatformTime::Seconds()-T0)*1000./Frames);
+                    T0=FPlatformTime::Seconds();
+                    for(int F=0;F<Frames;F++){
+                        Illumination::FBrush Brush(1.f,N.Tree.Nodes.Num()*40+8192);
+                        FFolkNear::PlaceTree(N.Tree,Box,N.TreeAt,N.TreeRadius);
+                        PaintFolkTree(Brush,N,N.Tree,N.TreeAt,N.TreeRadius,-1);
+                    }
+                    Panel=FMath::Min(Panel,(FPlatformTime::Seconds()-T0)*1000./Frames);
+                }
+                UE_LOG(LogTemp,Display,TEXT("Folk near houses cost village_living=%d largest_house=%d tree_build_ms=%.4f frame_with_house_ms=%.4f of_which_ground_ms=%.4f tree_panel_ms=%.4f discs=%d house_rings=%d tree_nodes=%d descent_lines=%d"),
+                    N.Living,BigN,Build,Frame,Ground,Panel,N.Discs.Num(),N.Kin.Members.Num(),Nodes,Lines);
             }
             TestTrue(TEXT("House cost measured"),Build<1e9&&Frame<1e9);
         }

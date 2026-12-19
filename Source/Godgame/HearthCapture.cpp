@@ -1318,6 +1318,107 @@ public:
                             World->FolkNearMs,World->FolkDrawMs,OnScreen,Under);
                     }
                 }
+            }else if(Watch==TEXT("folkhouse")){
+                // Houses and dynasties: the first village after HouseYears local years (the map advanced on the live clock path,
+                // AdvanceFolk), in daylight, fitted view coloured by house with the leading houses list. The adult with a living
+                // child whose house is deepest is selected; at 3 s the house opens (tree panel, ground lines, card); at 8 s and
+                // 13 s a living person in the tree is clicked through the game's click path; from 18 s the pointer rests on a
+                // dead member of the line; at 23 s the circles show regard toward the house.
+                using namespace Biosphere;
+                constexpr int HouseYears=80; // local years the village has lived before the take
+                const int Open=Frames*3/30,First=Frames*8/30,Second=Frames*13/30,Point=Frames*18/30,Regard=Frames*23/30;
+                if(Frame==-WarmupFrames){
+                    World->LiveRanges=true;World->Refresh();
+                    World->FolkClose=true;World->FolkPanels=false;World->ClockPaused=false;World->FolkRate=0;World->FolkHouse=false;
+                    if(!World->VisitVillage(0)){Test->AddError(TEXT("No folk villages on this world"));return true;}
+                    {
+                        auto& Map=*World->Folk;
+                        const int Goal=Map.Day+HouseYears*Map.DaysPerYear;
+                        const double T0=FPlatformTime::Seconds();
+                        World->SetDay(Map.Epoch+(Goal+.5)*Map.LocalDay);
+                        for(int K=0;K<1000000&&Map.Day<Goal;K++)World->AdvanceFolk(World->SystemDays);
+                        UE_LOG(LogTemp,Display,TEXT("Folk house aged years=%d day=%d living=%d seconds=%.1f"),HouseYears,Map.Day,Map.Living(),FPlatformTime::Seconds()-T0);
+                    }
+                    World->FolkTint=uint8(EFolkTint::House);
+                    const auto& Map=*World->Folk;
+                    const FVector Village=Map.Villages[0].Direction;
+                    const double Rate=FMath::Abs(World->SolarWorlds[World->ActiveWorld].SpinHours)/(24.*World->RotationSeconds);
+                    const double Ahead=31.*Rate; // no day turn during the take
+                    int Best=1;double Miss=1e9;
+                    for(int D=1;D<=Map.DaysPerYear+1;D++){
+                        World->SetDay(Map.Epoch+(Map.Day+D)*Map.LocalDay-Ahead);
+                        const double Off=FMath::Abs((World->Poses[World->ActiveWorld].LocalSun|Village)-.55);
+                        if(Off<Miss){Miss=Off;Best=D;}
+                    }
+                    World->SetDay(Map.Epoch+(Map.Day+Best)*Map.LocalDay-Ahead);
+                    World->AdvanceFolk(World->SystemDays);
+                    World->VisitVillage(0);
+                    UE_LOG(LogTemp,Display,TEXT("Folk house start day=%d sun_height_sin=%.2f"),Map.Day,World->Poses[World->ActiveWorld].LocalSun|Village);
+                }
+                if(Frame>0)World->TickVillageDay(1.f/FramesPerSecond);
+                World->AdvanceFolk(World->SystemDays);
+                auto& Near=World->FolkNear;
+                if(Frame==-2){
+                    // Of the adults with a living child, the one whose house has the most generations, then the most members.
+                    const auto& Map=*World->Folk;
+                    const auto& V=Map.Villages[World->FolkVisit];
+                    int Pick=INDEX_NONE,Gens=-1,Size=-1;
+                    TSet<int32> Tried;
+                    for(int I=0;I<V.Folk.Num();I++){
+                        const auto& F=V.Folk[I];
+                        if(!F.Alive()||!Map.Adult(F))continue;
+                        bool Child=false;for(int B=0;B<V.Folk.Num()&&!Child;B++)Child=FFolkNear::Stored(Map,V,EFolkLink::Child,I,B);
+                        if(!Child)continue;
+                        FFolkTree Tr;FFolkNear::Trees(Map,World->FolkVisit,I,Tr);
+                        if(Tr.Generations>Gens||(Tr.Generations==Gens&&Tr.Members>Size)){Gens=Tr.Generations;Size=Tr.Members;Pick=I;}
+                    }
+                    if(Pick<0){Test->AddError(TEXT("No adult with a living child"));return true;}
+                    World->FolkPerson=Pick;World->FolkJournal=true;
+                }
+                if(Frame==Open){World->FolkHouse=true;World->EnterFolkClose(false);}
+                // A click on a living member of the tree as last drawn: first the selected person's eldest living kin in the
+                // tree above them (else a living child), then a living member in another generation.
+                if((Frame==First||Frame==Second)&&Near&&Near->TreeAt.Num()==Near->Tree.Nodes.Num()){
+                    const auto& Tr=Near->Tree;
+                    int Pick=INDEX_NONE;
+                    const int Me=Tr.Find(Tr.Id);
+                    const int MyGen=Me>=0?Tr.Nodes[Me].Gen:0;
+                    for(int K=0;K<Tr.Nodes.Num();K++){
+                        const auto& N=Tr.Nodes[K];
+                        if(N.Slot<0||N.Outside||N.Slot==World->FolkPerson)continue;
+                        const bool Good=Frame==First?N.Gen<MyGen:N.Gen!=MyGen;
+                        if(Pick<0||(Good&&(Tr.Nodes[Pick].Gen==MyGen||(Frame==First?N.Gen<Tr.Nodes[Pick].Gen:FMath::Abs(N.Gen-MyGen)>FMath::Abs(Tr.Nodes[Pick].Gen-MyGen)))))Pick=K;
+                    }
+                    if(Pick>=0){
+                        const int16 Was=World->FolkPerson;
+                        World->FolkPanelClick(Near->TreeAt[Pick]*Near->TreeUnit);
+                        UE_LOG(LogTemp,Display,TEXT("Folk house click frame=%d node=%d id=%d gen=%d selected_before=%d after=%d"),Frame,Pick,Tr.Nodes[Pick].Id,Tr.Nodes[Pick].Gen,Was,World->FolkPerson);
+                    }
+                }
+                // The pointer on the dead member of the line drawn nearest the tree's middle.
+                if(Frame==Point&&Near){
+                    const auto& Tr=Near->Tree;
+                    int Pick=INDEX_NONE;double Best=1e18;
+                    const FVector2D Mid=Near->TreeBox.bIsValid?Near->TreeBox.GetCenter():FVector2D::ZeroVector;
+                    for(int K=0;K<Tr.Nodes.Num()&&K<Near->TreeAt.Num();K++)if(Tr.Nodes[K].Row>=0&&FVector2D::DistSquared(Near->TreeAt[K],Mid)<Best){Best=FVector2D::DistSquared(Near->TreeAt[K],Mid);Pick=K;}
+                    if(Pick>=0){
+                        World->FolkMouse=Near->TreeAt[Pick]*Near->TreeUnit;
+                        UE_LOG(LogTemp,Display,TEXT("Folk house points at the dead id=%d words=%s"),Tr.Nodes[Pick].Id,*FFolkNear::TreeWords(*World->Folk,World->Folk->Villages[World->FolkVisit],Tr,Pick));
+                    }
+                }
+                if(Frame==Regard){World->FolkMouse=FVector2D(-1,-1);World->FolkTint=uint8(EFolkTint::HouseRegard);}
+                World->TickFolkNear(Frame>0?1.f/FramesPerSecond:0.f);
+                World->PlaceVillageCamera(1.);World->Refresh();
+#if WITH_EDITOR
+                if(Frame==-WarmupFrames&&GShaderCompilingManager)GShaderCompilingManager->FinishAllCompilation();
+#endif
+                if(Frame>=0&&(Frame%30==0||Frame==Frames-1)&&Near){
+                    const auto& Tr=Near->Tree;
+                    int OnScreen=0,Under=0,Crowded=0;World->MeasureFolkNear(OnScreen,Under,Crowded);
+                    UE_LOG(LogTemp,Display,TEXT("Folk house frame=%d day=%d person=%d house=%d shown=%d tint=%d generations=%d members=%d living=%d dead=%d not_shown=%d nodes=%d descent=%d standing=%lld rank=%d of %d warm=%d cold=%d resents=%d resented_by=%d heirs=%d tree_ms=%.3f draw_ms=%.3f on_screen=%d under_panel=%d"),
+                        Frame,World->Folk->Day,World->FolkPerson,Tr.House,World->FolkHouse,World->FolkTint,Tr.Generations,Tr.Members,Tr.Living,Tr.Dead,Tr.Hidden,Tr.Nodes.Num(),Tr.Descent.Num(),
+                        Tr.Standing,Tr.Rank,Tr.Houses,Tr.Warm,Tr.Cold,Tr.Resents.Num(),Tr.ResentedBy.Num(),Tr.Heirs.Num(),Tr.Ms,World->FolkDrawMs,OnScreen,Under);
+                }
             }else if(Watch==TEXT("bloodscar")||Watch.StartsWith(TEXT("bloodwater"))||Watch.StartsWith(TEXT("bloodland"))){
                 if(!TrailShot(*World)){Test->AddError(TEXT("Trail setup or replay failed"));return true;}
             }else if(Watch.StartsWith(TEXT("wake"))){
