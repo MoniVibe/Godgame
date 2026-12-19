@@ -265,8 +265,10 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
         int Members[5][3]{};
         for(int I=0;I<Day.Count;I++){
             const auto& A=Day.Life[I];
-            const int Class=A.Local()?4:Day.Hunter(I)?3:A.Mother>=0?0:1;
-            Members[Class==1?2:Class][Tercile(A.Soul)]++;
+            bool Keeps=false;
+            for(int J=0;J<Day.Count&&!Keeps;J++)Keeps=Day.Life[J].Mother==I;
+            const int Class=A.Local()?4:Day.Hunter(I)?3:A.Mother>=0?0:Keeps?1:2;
+            Members[Class][Tercile(A.Soul)]++;
         }
         const int Total=FMath::FloorToInt(R.Duration/R.Step+1.e-7);
         for(int T=1;T<=Total;T++){

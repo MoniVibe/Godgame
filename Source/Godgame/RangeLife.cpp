@@ -101,13 +101,15 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
     const auto& R=Pasture;
     const auto& H=HuntLaw;
     const auto& Souls=FFaunaSouls::Shared();
+    TArray<int> Herd; // living elk this step, in a shuffled order
+    Herd.Reserve(Elk.Num());
     while(Step<Goal){
         if(!Living()&&!Living(true)&&Cover()>=1.){Step=Goal;break;}
         FRandomStream Dice(Key+uint32(++Step)*0x9e3779b9u);
         const double Capacity=Founders*R.StorageSteps;
         Grass=FMath::Min(Capacity,Grass+Capacity*R.Regrowth*(Cover()+R.SeedBank)*(1.-Cover())*(1.-R.SeedBank*Dry));
         const double Date=Origin+Step*Year/R.StepsPerYear;
-        TArray<int> Herd;
+        Herd.Reset();
         for(int I=0;I<Elk.Num();I++)if(Elk[I].Alive())Herd.Add(I);
         for(int I=Herd.Num()-1;I>0;--I)Herd.Swap(I,Dice.RandRange(0,I));
         for(auto* Group:{&Elk,&Wolves})for(auto& A:*Group)if(A.Alive())A.Damage=FMath::Max(0.f,A.Damage-H.HealPerStep);
@@ -395,15 +397,11 @@ bool FRangeMap::Restore()
 void FRangeMap::Within(const AGenesis& P,FVector Place,double RadiusM,bool Wolves,TArray<FRangeContact>& Out) const
 {
     Out.Reset();
-    const auto& R=RangeRules;
+    // Every member is placed and measured: a village asks on events, not every frame.
     for(int T=0;T<Tracks.Num();T++){
         const auto& C=Tracks[T];
         if(!C.Life.Active())continue;
         const auto H=Locate(P,T);
-        // A herd and its packs stay within its formation of rows behind the
-        // herd's centre; skip the members of herds that cannot reach.
-        const double Formation=(double(C.Members)/R.Columns+R.PackSize)*R.SpacingM+R.TrailWidthM+R.PackDistanceM+VitalLaw.StraggleM;
-        if(FVector::Dist(Place,H.D*P.Radius())>RadiusM+Formation)continue;
         const auto& Group=Wolves?C.Life.Wolves:C.Life.Elk;
         for(int Slot=0;Slot<Group.Num();Slot++){
             const auto& A=Group[Slot];

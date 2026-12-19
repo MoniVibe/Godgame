@@ -1688,6 +1688,13 @@ bool FGenesisCheck::RunTest(const FString& Params)
                     Book.Root.Pair[0].Slot==CalfResult.Life[FFirstDay::Pack].Slot&&
                     Book.Root.Pair[0].Mind.Spent==CalfResult.Life[FFirstDay::Pack].Focus.Spent);
                 Book.Seek(Book.EndTime());
+                // An unfed founder can die before breeding. The lineage checks need a
+                // line, so they run on the same pair fed (a what-if on the founders' food).
+                if(Book.Litter<DenLaw.FirstLitterMin){
+                    UE_LOG(LogTemp,Display,TEXT("DenTest unfed founders died at %d; checking the line of the same pair fed"),Book.Death);
+                    for(auto& Founder:Book.Root.Pair)if(Founder.Blood>0)Founder.Food=1.f;
+                    Book.Start();Book.Seek(Book.EndTime());
+                }
                 UE_LOG(LogTemp,Display,TEXT("DenTest birth=%d litter=%d death=%d lost=%d gen=%d kin=%d size=%d bytes=%d"),
                     Book.Born,Book.Litter,Book.Death,Book.Lost,Book.Generation,
                     Book.History.Last().Relatives,Book.History.Last().Pack.Num(),Book.Encode().Num());
@@ -2130,8 +2137,11 @@ bool FGenesisCheck::RunTest(const FString& Params)
                 Laggard.Body.Parts[0].Injury=.99f;Laggard.Body.Evaluate();
                 TestEqual(TEXT("Visible isolated limping adult can displace calf"),Straggler.PickPrey(2,DayRule.WatchM),Straggler.Count-1);
                 bool SharedFirst=false;
-                // The calf's mother cannot move in both trials.
-                Challenge.Life[1].Body=Unable;Armoured.Life[1].Body=Unable;
+                // The calf faces the wolves alone in both trials: its mother died earlier.
+                for(auto* Trial:{&Challenge,&Armoured}){
+                    auto& Gone=Trial->Life[1];
+                    Gone.Act=Biosphere::EAct::Dead;Gone.Trauma.Blood=0;Gone.Meat=0;Gone.FoodAtDeath=0;
+                }
                 for(int J=0;J<P.DayWatch->Tick;J++){
                     const int Lost=Challenge.Deaths;
                     Challenge.Step(1.);

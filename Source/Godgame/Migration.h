@@ -113,7 +113,7 @@ struct FHuntLaw
     int MeetSample=6;              // elk a hunting wolf comes across in one step
     int AssistMax=1;               // hunting packmates that join one wolf's hunt
     double AssistShare=.5;         // strength a joining packmate adds, per unit of its condition
-    double KillRate=.174;          // kill hazard per unit of party strength and victim exposure
+    double KillRate=.55;          // kill hazard per unit of party strength and victim exposure
     double YoungExposure=1.5;      // added exposure of a newborn, falling to 0 at adulthood
     double OldExposure=1.2;        // added exposure per OldSteps of age beyond OldSteps
     int OldSteps=120;              // age in steps after which an elk counts as old (ten years)
