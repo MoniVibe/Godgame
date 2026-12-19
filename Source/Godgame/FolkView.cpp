@@ -77,6 +77,23 @@ FString OptionName(const FFolkRules& R,int Option)
     const auto& O=R.Policy.Options[Option];
     return O.Label.IsEmpty()?O.Id:O.Label;
 }
+// A tie's target in words: a person, a house, the village or a god.
+FString TieName(int32 Target)
+{
+    const int32 Id=TieId(Target);
+    switch(TieKind(Target)){
+    case ETieTarget::House: return FString::Printf(TEXT("house #%d"),Id);
+    case ETieTarget::Village: return TEXT("the village");
+    case ETieTarget::God: return FString::Printf(TEXT("god %d"),Id);
+    default: return FString::Printf(TEXT("#%d"),Id);
+    }
+}
+// What the view calls a regard; words only (the ties file's words), no rule reads them.
+const TCHAR* RegardWord(const FFolkTies& X,int Regard,bool God)
+{
+    if(God)return Regard>=X.Believe?TEXT("believes in"):Regard>0?TEXT("leans to"):TEXT("doubts");
+    return Regard>=X.Close?TEXT("close to"):Regard<=X.Resent?TEXT("resents"):Regard>=0?TEXT("warm to"):TEXT("cool to");
+}
 FString Event(const FFolkMap& M,const FSettlement& V,const FFolkEvent& E)
 {
     const auto& R=M.Catalogue();
@@ -103,6 +120,15 @@ FString Event(const FFolkMap& M,const FSettlement& V,const FFolkEvent& E)
     case EFolkEvent::Given: return FString::Printf(TEXT("#%d gave food to #%d"),E.Who,E.Whom);
     case EFolkEvent::Refused: return FString::Printf(TEXT("#%d refused #%d food"),E.Who,E.Whom);
     case EFolkEvent::TakenIn: return FString::Printf(TEXT("#%d took in orphan #%d"),E.Who,E.Whom);
+    case EFolkEvent::Taken: return FString::Printf(TEXT("#%d took food from #%d"),E.Who,E.Whom);
+    case EFolkEvent::Paired: return FString::Printf(TEXT("#%d and #%d paired"),E.Who,E.Whom);
+    case EFolkEvent::Bond: case EFolkEvent::Grudge:
+        return FString::Printf(TEXT("#%d %s %s"),E.Who,E.Kind==EFolkEvent::Bond?TEXT("grew close to"):TEXT("began to resent"),*TieName(E.Whom));
+    case EFolkEvent::Inherited:{
+        const FString What=FString::Printf(TEXT("%s food%s%s"),*Whole(E.Amount),E.Detail&15?*FString::Printf(TEXT(", %d tools"),E.Detail&15):TEXT(""),
+            E.Detail>>4?*FString::Printf(TEXT(", %d baskets"),E.Detail>>4):TEXT(""));
+        return E.Who?FString::Printf(TEXT("#%d inherited from #%d: %s"),E.Who,E.Whom,*What):FString::Printf(TEXT("granary inherited from #%d: %s"),E.Whom,*What);
+    }
     case EFolkEvent::Act:{
         if(!R.Acts.IsValidIndex(E.Detail))return TEXT("A god acted");
         const auto& Row=R.Acts[E.Detail];
@@ -235,6 +261,60 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
     Houses.ValueSort([](int A,int B){return A>B;});
     int Shown=0;
     for(const auto& House:Houses){if(Shown++==FolkView.HousesShown)break;Lines.Add(FString::Printf(TEXT("#%d %d"),House.Key,House.Value));}
+    // Ties: standing of people and houses, grudges held both ways between houses, believers of each god.
+    {
+        const auto& X=R.Ties;
+        TMap<int32,int16> SlotOf;
+        TMap<int32,int64> HouseStanding;
+        TArray<int16> People;
+        for(int I=0;I<V.Folk.Num();I++)if(V.Folk[I].Alive()){
+            const auto& F=V.Folk[I];
+            SlotOf.Add(F.Life.Id,int16(I));HouseStanding.FindOrAdd(F.House)+=F.Standing;
+            if(F.Standing>0)People.Add(int16(I));
+        }
+        People.Sort([&](int16 A,int16 B){return V.Folk[A].Standing!=V.Folk[B].Standing?V.Folk[A].Standing>V.Folk[B].Standing:A<B;});
+        auto& Most=Row(TEXT("Regarded"));
+        for(int K=0;K<FMath::Min(FolkView.HousesShown,People.Num());K++){
+            const auto& F=V.Folk[People[K]];
+            Most.Add(FString::Printf(TEXT("#%d (house #%d) %d"),F.Life.Id,F.House,F.Standing));
+        }
+        if(Most.IsEmpty())Most.Add(TEXT("nobody yet"));
+        else Most.Add(TEXT("the first leads in name only"));
+        HouseStanding.ValueSort([](int64 A,int64 B){return A>B;});
+        auto& Top=Row(TEXT("House standing"));
+        for(const auto& H:HouseStanding){if(Top.Num()==FolkView.HousesShown||H.Value<=0)break;Top.Add(FString::Printf(TEXT("#%d %lld"),H.Key,H.Value));}
+        if(Top.IsEmpty())Top.Add(TEXT("none"));
+        TMap<TPair<int32,int32>,int64> Between; // a holder house toward another house: stored ties to it and to its people
+        TMap<int32,int> Believers;
+        for(const auto& T:V.Ties){
+            const int16* S=SlotOf.Find(T.Who);
+            if(!S)continue;
+            const auto& H=V.Folk[*S];
+            const int Q=M.Stored(H,T);
+            int32 Other=0;
+            switch(TieKind(T.Target)){
+            case ETieTarget::House: Other=TieId(T.Target);break;
+            case ETieTarget::Person: if(FFolkMap::Linked(V,T.Slot,T.Target))Other=V.Folk[T.Slot].House;break;
+            case ETieTarget::God: if(M.Regard(V,H,T.Target)>=X.Believe)Believers.FindOrAdd(TieId(T.Target))++;break;
+            default: break;
+            }
+            if(Other&&Other!=H.House)Between.FindOrAdd({H.House,Other})+=Q;
+        }
+        TArray<TPair<int64,FString>> Feuds;
+        for(const auto& P:Between)if(P.Key.Key<P.Key.Value&&P.Value<=X.Resent){
+            const int64* Back=Between.Find({P.Key.Value,P.Key.Key});
+            if(Back&&*Back<=X.Resent)Feuds.Add({P.Value+*Back,FString::Printf(TEXT("#%d and #%d"),P.Key.Key,P.Key.Value)});
+        }
+        Feuds.Sort([](const TPair<int64,FString>& A,const TPair<int64,FString>& B){return A.Key!=B.Key?A.Key<B.Key:A.Value<B.Value;});
+        auto& Grudges=Row(TEXT("House grudges"));
+        for(int K=0;K<FMath::Min(FolkView.HousesShown,Feuds.Num());K++)Grudges.Add(Feuds[K].Value);
+        if(Feuds.Num()>FolkView.HousesShown)Grudges.Add(FString::Printf(TEXT("%d more"),Feuds.Num()-FolkView.HousesShown));
+        if(Grudges.IsEmpty())Grudges.Add(TEXT("none both ways"));
+        auto& Faith=Row(TEXT("Belief"));
+        Believers.KeySort([](int32 A,int32 B){return A<B;});
+        for(const auto& B:Believers)Faith.Add(FString::Printf(TEXT("god %d: %d believe"),B.Key,B.Value));
+        if(Faith.IsEmpty())Faith.Add(TEXT("nobody believes"));
+    }
     auto& Deaths=Row(TEXT("Deaths"));
     for(int D=0;D<int(EDeath::Count);D++)if(V.Deaths[D])Deaths.Add(FString::Printf(TEXT("%s %d"),DeathNames[D],V.Deaths[D]));
     if(Deaths.IsEmpty())Deaths.Add(TEXT("none"));
@@ -295,6 +375,36 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
         }
         if(Extra)Kids.Add(FString::Printf(TEXT("%d more"),Extra));
         if(Kids.IsEmpty())Kids.Add(TEXT("none living"));
+        // Ties: the strongest four regards (kin base plus what happened), in words.
+        {
+            const auto& X=R.Ties;
+            TArray<TPair<int,int32>,TInlineAllocator<16>> Held; // regard, target
+            auto Add=[&](int32 Target,int Hint){
+                for(const auto& H:Held)if(H.Value==Target)return;
+                Held.Add({M.Regard(V,F,Target,Hint),Target});
+            };
+            for(const auto& T:V.TiesOf(F.Life.Id))Add(T.Target,T.Slot);
+            if(Paired)Add(V.Folk[F.Partner].Life.Id,F.Partner);
+            for(const int16 P:{F.Mother,F.Sire})if(V.Folk.IsValidIndex(P)&&V.Folk[P].Alive()&&(V.Folk[P].Life.Id==F.Life.Parent||V.Folk[P].Life.Id==F.Father))Add(V.Folk[P].Life.Id,P);
+            Held.Sort([](const TPair<int,int32>& A,const TPair<int,int32>& B){return FMath::Abs(A.Key)!=FMath::Abs(B.Key)?FMath::Abs(A.Key)>FMath::Abs(B.Key):A.Value<B.Value;});
+            auto& Ties=Line(TEXT("Ties"));
+            for(int K=0;K<FMath::Min(4,Held.Num());K++){
+                const int32 Target=Held[K].Value;
+                FString Kin;
+                if(TieKind(Target)==ETieTarget::Person){
+                    const int32 Id=TieId(Target);
+                    Kin=Paired&&V.Folk[F.Partner].Life.Id==Id?TEXT(", partner"):Id==F.Life.Parent?TEXT(", mother"):Id==F.Father?TEXT(", father"):TEXT("");
+                }
+                Ties.Add(FString::Printf(TEXT("%s %s%s"),RegardWord(X,Held[K].Key,TieKind(Target)==ETieTarget::God),*TieName(Target),*Kin));
+            }
+            if(Ties.IsEmpty())Ties.Add(TEXT("none yet"));
+            int Rank=1,Count=0;
+            for(const auto& O:V.Folk)if(O.Alive()){Count++;Rank+=O.Standing>F.Standing;}
+            Line(TEXT("Standing"))={FString::Printf(TEXT("%d"),F.Standing),FString::Printf(TEXT("%d of %d"),Rank,Count)};
+            TArray<int16,TInlineAllocator<16>> Heirs;
+            M.Heirs(V,Person,Heirs);
+            Line(TEXT("Heir")).Add(X.Heirs.IsEmpty()||Heirs.IsEmpty()?FString(TEXT("the granary")):FString::Printf(TEXT("#%d"),V.Folk[Heirs[0]].Life.Id));
+        }
         int Axes[SoulAxes];
         for(int A=0;A<SoulAxes;A++)Axes[A]=A;
         Algo::Sort(Axes,[&](int A,int B){return FMath::Abs(F.Soul.Q[A])!=FMath::Abs(F.Soul.Q[B])?FMath::Abs(F.Soul.Q[A])>FMath::Abs(F.Soul.Q[B]):A<B;});

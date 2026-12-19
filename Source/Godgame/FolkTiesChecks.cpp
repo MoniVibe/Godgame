@@ -164,9 +164,9 @@ struct FTiesRun
     double PersonYears=0,MsPerDay=0;
     int Deaths[int(EDeath::Count)]{};
     // e. Asked: given and refused by the giver's regard toward the asker (regarded, stranger, resented, other).
-    int64 Asked[4][2]{};
+    int64 Asked[5][2]{};
     int64 Lessons=0,FromTop=0;
-    int64 Takes=0,TakerLaw[3]{},TakerGood[3]{},VictimBy[4]{};
+    int64 Takes=0,TakerLaw[3]{},TakerGood[3]{},VictimBy[5]{};
     double VictimRank=0,VictimFood=0,TakerFood=0;
     int64 PeopleLaw[3]{},PeopleGood[3]{};
     // f.
@@ -269,7 +269,9 @@ void Tell(FVillageBook& C,const FFolkMap& M,const FSettlement& V,const FFolkEven
         C.Line(FString::Printf(TEXT("  Day %d: %s %s %s (%d)."),E.Day,*Who(V,E.Who),E.Kind==EFolkEvent::Bond?TEXT("grew close to"):TEXT("began to resent"),*Target(E.Whom),FMath::RoundToInt(E.Amount)));
         break;
     case EFolkEvent::Inherited:{
-        const FString What=FString::Printf(TEXT("%.1f food, %d tools, %d baskets"),E.Amount,E.Detail&15,E.Detail>>4);
+        FString What=FString::Printf(TEXT("%.1f food"),E.Amount);
+        if(E.Detail&15)What+=FString::Printf(TEXT(", %d tool%s"),E.Detail&15,(E.Detail&15)==1?TEXT(""):TEXT("s"));
+        if(E.Detail>>4)What+=FString::Printf(TEXT(", %d basket%s"),E.Detail>>4,(E.Detail>>4)==1?TEXT(""):TEXT("s"));
         if(E.Who)C.Line(FString::Printf(TEXT("  Day %d: %s inherited from %s: %s."),E.Day,*Who(V,E.Who),*Who(V,E.Whom),*What));
         else C.Line(FString::Printf(TEXT("  Day %d: the granary took what %s left: %.1f food."),E.Day,*Who(V,E.Whom),E.Amount));
         break;
@@ -292,6 +294,7 @@ void RunLab(FFolkMap& M,int Goal,FTiesRun& R,FVillageBook* Chronicle,bool Watch=
     struct FHeld {double Food=0;int Tools=0,Baskets=0;int Notes=0;double FoodGot=0;int ToolsGot=0;};
     TMap<int64,FHeld> Held; // village << 32 | id
     TMap<TPair<int32,int32>,FWrong> First; // unordered house pair, smaller first
+    TSet<int64> Heirs; // village << 32 | id of every person heir
     int TopDay=-1;TArray<int> Top; // per village: the least standing in the top tenth today
     auto TopOf=[&](const FSettlement& V,int Index){
         if(TopDay!=M.Day){TopDay=M.Day;Top.Init(INT32_MAX,M.Villages.Num());}
@@ -306,7 +309,8 @@ void RunLab(FFolkMap& M,int Goal,FTiesRun& R,FVillageBook* Chronicle,bool Watch=
         const int G=M.Regard(V,H,Target,Hint);
         if(G>=X.Close)return 0;
         if(G<=X.Resent)return 2;
-        return !M.StoredToward(V,H,Target)&&M.BaseRegard(V,H,Target,Hint)==X.Base[int(ETieKin::Village)]?1:3;
+        if(!M.StoredToward(V,H,Target)&&M.BaseRegard(V,H,Target,Hint)==X.Base[int(ETieKin::Village)])return 1;
+        return G<0?3:4;
     };
     if(Watch){
         M.Dying=[&](const FSettlement& V,int Slot,EDeath){
@@ -349,6 +353,7 @@ void RunLab(FFolkMap& M,int Goal,FTiesRun& R,FVillageBook* Chronicle,bool Watch=
             case EFolkEvent::Grudge: R.Villages[Index].Grudges++;break;
             case EFolkEvent::Inherited:
                 if(auto* H=Held.Find(int64(Index)<<32|E.Whom)){H->Notes++;H->FoodGot+=E.Amount;H->ToolsGot+=(E.Detail&15)+(E.Detail>>4);}
+                if(E.Who)Heirs.Add(int64(Index)<<32|E.Who);
                 break;
             default: break;
             }
@@ -429,6 +434,13 @@ void RunLab(FFolkMap& M,int Goal,FTiesRun& R,FVillageBook* Chronicle,bool Watch=
     R.Inside=AllSum>0?InsideSum/AllSum:0.;
     R.TopPerson=Counted?TopP/Counted:0.;R.TopHouse=Counted?TopH/Counted:0.;
     R.Heritable=Pearson(Kin);R.Pairs=Kin.Num();
+    // Heirs: their standing rank in their village at the end (0.5 is the middle).
+    for(const int64 H:Heirs){
+        const auto& V=M.Villages[int(H>>32)];
+        const int S=SlotOf(V,int32(H&0xffffffff));
+        if(S>=0&&V.Folk[S].Alive()){R.HeirRank+=Rank(V,V.Folk[S].Standing);R.Heirs++;}
+    }
+    R.HeirRank=R.Heirs?R.HeirRank/R.Heirs:0.;
     for(int I=0;I<M.Villages.Num();I++)for(const auto& F:M.Villages[I].Folk)if(F.Alive()){
         auto Third=[](int Q){return Q<-TiesLab.Third?0:Q>TiesLab.Third?2:1;};
         R.PeopleLaw[Third(F.Soul[ESoulAxis::Law])]++;R.PeopleGood[Third(F.Soul[ESoulAxis::Good])]++;
@@ -444,8 +456,8 @@ void LogRun(const FString& Label,const FTiesRun& R)
     const auto& S=R.Stats;
     UE_LOG(LogTemp,Display,TEXT("Folk ties lab %s counts asks=%lld gifts=%lld refusals=%lld takes=%lld shares=%lld keeps=%lld lessons=%lld courtships=%lld taken_in=%lld bonds=%lld grudges=%lld inherited=%lld to_granary=%lld tie_moves=%lld tie_inserts=%lld evictions=%lld"),
         *Label,S.Asks,S.Gifts,S.Refusals,S.Takes,S.Shares,S.Keeps,S.Lessons,S.Courtships,S.TakenIn,S.Bonds,S.Grudges,S.Inherited,S.ToGranary,S.TieMoves,S.TieInserts,S.TieEvictions);
-    const TCHAR* Cat[]={TEXT("regarded"),TEXT("stranger"),TEXT("resented"),TEXT("kin_or_warm")};
-    for(int C=0;C<4;C++){
+    const TCHAR* Cat[]={TEXT("regarded"),TEXT("stranger"),TEXT("resented"),TEXT("cool"),TEXT("warm_or_kin")};
+    for(int C=0;C<5;C++){
         const int64 N=R.Asked[C][0]+R.Asked[C][1];
         UE_LOG(LogTemp,Display,TEXT("Folk ties lab %s e_asked whom=%s asked=%lld given=%lld give_rate=%.3f"),*Label,Cat[C],N,R.Asked[C][0],N?double(R.Asked[C][0])/N:0.);
     }
@@ -454,10 +466,10 @@ void LogRun(const FString& Label,const FTiesRun& R)
     UE_LOG(LogTemp,Display,TEXT("Folk ties lab %s e_takers takes=%lld law_thirds low/mid/high=%.3f/%.3f/%.3f (living %.3f/%.3f/%.3f) good_thirds=%.3f/%.3f/%.3f (living %.3f/%.3f/%.3f)"),
         *Label,R.Takes,R.TakerLaw[0]/TP,R.TakerLaw[1]/TP,R.TakerLaw[2]/TP,R.PeopleLaw[0]/Pop,R.PeopleLaw[1]/Pop,R.PeopleLaw[2]/Pop,
         R.TakerGood[0]/TP,R.TakerGood[1]/TP,R.TakerGood[2]/TP,R.PeopleGood[0]/Pop,R.PeopleGood[1]/Pop,R.PeopleGood[2]/Pop);
-    UE_LOG(LogTemp,Display,TEXT("Folk ties lab %s e_victims regarded=%.3f stranger=%.3f resented=%.3f kin_or_warm=%.3f mean_standing_rank=%.3f victim_food=%.1f taker_food=%.1f"),
-        *Label,R.VictimBy[0]/TP,R.VictimBy[1]/TP,R.VictimBy[2]/TP,R.VictimBy[3]/TP,R.VictimRank/TP,R.VictimFood/TP,R.TakerFood/TP);
-    UE_LOG(LogTemp,Display,TEXT("Folk ties lab %s f_structure ties_per_person=%.2f bytes_per_person=%.1f bytes_per_tie=%d regard_inside_house=%.3f house_pairs_grudging_both_ways=%d top_person_share=%.3f top_house_share=%.3f child_parent_standing_r=%.3f pairs=%d"),
-        *Label,R.TiesPerPerson,R.BytesPerPerson,int(sizeof(FFolkTie)),R.Inside,R.Feuds,R.TopPerson,R.TopHouse,R.Heritable,R.Pairs);
+    UE_LOG(LogTemp,Display,TEXT("Folk ties lab %s e_victims regarded=%.3f stranger=%.3f resented=%.3f cool=%.3f warm_or_kin=%.3f mean_standing_rank=%.3f victim_food=%.1f taker_food=%.1f"),
+        *Label,R.VictimBy[0]/TP,R.VictimBy[1]/TP,R.VictimBy[2]/TP,R.VictimBy[3]/TP,R.VictimBy[4]/TP,R.VictimRank/TP,R.VictimFood/TP,R.TakerFood/TP);
+    UE_LOG(LogTemp,Display,TEXT("Folk ties lab %s f_structure ties_per_person=%.2f bytes_per_person=%.1f bytes_per_tie=%d regard_inside_house=%.3f house_pairs_grudging_both_ways=%d top_person_share=%.3f top_house_share=%.3f child_parent_standing_r=%.3f pairs=%d living_heirs=%d heir_standing_rank=%.3f"),
+        *Label,R.TiesPerPerson,R.BytesPerPerson,int(sizeof(FFolkTie)),R.Inside,R.Feuds,R.TopPerson,R.TopHouse,R.Heritable,R.Pairs,R.Heirs,R.HeirRank);
     for(const auto& W:R.FirstWrongs)UE_LOG(LogTemp,Display,TEXT("Folk ties lab %s f_first_wrong %s"),*Label,*W);
     UE_LOG(LogTemp,Display,TEXT("Folk ties lab %s i_inheritance deaths_with_belongings=%lld named_heir_or_granary=%lld food_dead=%.1f food_passed=%.1f food_mismatches=%lld items_dead=%lld items_passed=%lld items_no_heir_could_hold=%lld"),
         *Label,R.WithBelongings,R.Named,R.FoodDead,R.FoodPassed,R.FoodOff,R.ToolsDead,R.ToolsHeld,R.ToolsLost);
@@ -603,9 +615,11 @@ bool FFolkTiesCheck::RunTest(const FString& Params)
                     M.Tie(V,I,TieTarget(ETieTarget::Village,0),Strong);
                     if(T.Life.Parent!=V.Folk[I].Life.Id)M.Tie(V,I,T.Life.Parent,Strong,T.Mother);
                     const auto& F=V.Folk[I];
+                    // The target is the asker, the orphan, or the one who offers a lesson or a courtship (Offer).
+                    const int Aim=Target;
                     TArray<FSoulChoice,TInlineAllocator<16>> Choices;
                     for(const auto& Offer:Rules.Policy.Situations[Situation].Options)
-                        Choices.Add({Offer.Option,FMath::Clamp(Rules.Base[Offer.Option]+M.Shift(V,F,Offer.Option,Target),0,1000)});
+                        Choices.Add({Offer.Option,FMath::Clamp(Rules.Base[Offer.Option]+M.Shift(V,F,Offer.Option,Aim),0,1000)});
                     const auto Verdict=Rules.Policy.Evaluate(F.Soul,Choices);
                     Trials[Side]++;Picks[Side]+=Verdict.HasPick&&Verdict.Pick.Option==W.Option;
                 }
@@ -757,6 +771,11 @@ bool FFolkTiesCheck::RunTest(const FString& Params)
             BestControl=FMath::Min(BestControl,MsControl);
             UE_LOG(LogTemp,Display,TEXT("Folk ties cost run=%d folk=%d ms_per_day=%.4f no_ties_ms_per_day=%.4f decisions=%lld/%lld lessons=%lld/%lld asks=%lld/%lld tie_moves=%lld tie_inserts=%lld"),Run+1,Living,Ms,MsControl,
                 Timed.Stats.Decisions,Plain.Stats.Decisions,Timed.Stats.Lessons,Plain.Stats.Lessons,Timed.Stats.Asks,Plain.Stats.Asks,Timed.Stats.TieMoves,Timed.Stats.TieInserts);
+            if(!Run){
+                FString Each;
+                for(int E=0;E<int(ETieEvent::Count);E++)Each+=FString::Printf(TEXT(" %d"),int(Timed.Stats.Happened[E]));
+                UE_LOG(LogTemp,Display,TEXT("Folk ties cost events_per_kind (given refused taken lesson takenIn partnered born shared granary act):%s refreshes=%lld"),*Each,Timed.Stats.Refreshes);
+            }
         }
         UE_LOG(LogTemp,Display,TEXT("Folk ties cost best_ms_per_day=%.4f no_ties_best=%.4f folk=%d sizeof_folk=%d budget=256 ties=%d ties_per_person=%.2f bytes_per_tie=%d bytes_per_person=%.1f"),
             Best,BestControl,Living,int(sizeof(FFolk)),TiesEnd,double(TiesEnd)/FMath::Max(1,Living),int(sizeof(FFolkTie)),double(TiesEnd)*sizeof(FFolkTie)/FMath::Max(1,Living));
@@ -857,21 +876,22 @@ bool FFolkTiesCheck::RunTest(const FString& Params)
         FFolkMap Off;
         Off.Found(P,TiesLab.Villages,TiesLab.Members,R.Salt,&NoInherit);
         RunLab(Off,Years*Off.DaysPerYear,Q,nullptr);
-        UE_LOG(LogTemp,Display,TEXT("Folk ties lab %s f_inheritance_share on: child_parent_standing_r=%.3f top_house_share=%.3f; off (SoulsLab/NoInherit): child_parent_standing_r=%.3f top_house_share=%.3f"),
-            *Label,R.Heritable,R.TopHouse,Q.Heritable,Q.TopHouse);
+        UE_LOG(LogTemp,Display,TEXT("Folk ties lab %s f_inheritance_share on: child_parent_standing_r=%.3f top_house_share=%.3f heir_standing_rank=%.3f; off (SoulsLab/NoInherit): child_parent_standing_r=%.3f top_house_share=%.3f heir_standing_rank=%.3f"),
+            *Label,R.Heritable,R.TopHouse,R.HeirRank,Q.Heritable,Q.TopHouse,Q.HeirRank);
     }
     // Held-out and tuning totals, and g: the kindest against the hardest villages.
     for(int Group=0;Group<2;Group++){
         FTiesRun Sum;
         TArray<FTiesRun::FVillage> All;
-        int N=0;double OffR=0,OnR=0,OffH=0,OnH=0;
+        int N=0;double OffR=0,OnR=0,OffH=0,OnH=0,OnHeir=0,OffHeir=0;
         for(int K=0;K<Runs.Num();K++){
             const auto& R=Runs[K];
             if((R.Salt>=3)!=(Group==1))continue;
             N++;
             Sum.Days=R.Days;Sum.Living+=R.Living;Sum.Births+=R.Births;Sum.PersonYears+=R.PersonYears;Sum.MsPerDay+=R.MsPerDay;
             for(int D=0;D<int(EDeath::Count);D++)Sum.Deaths[D]+=R.Deaths[D];
-            for(int C=0;C<4;C++){Sum.Asked[C][0]+=R.Asked[C][0];Sum.Asked[C][1]+=R.Asked[C][1];Sum.VictimBy[C]+=R.VictimBy[C];}
+            for(int C=0;C<5;C++){Sum.Asked[C][0]+=R.Asked[C][0];Sum.Asked[C][1]+=R.Asked[C][1];Sum.VictimBy[C]+=R.VictimBy[C];}
+            Sum.HeirRank+=R.HeirRank;Sum.Heirs+=R.Heirs;
             Sum.Lessons+=R.Lessons;Sum.FromTop+=R.FromTop;Sum.Takes+=R.Takes;
             for(int T=0;T<3;T++){Sum.TakerLaw[T]+=R.TakerLaw[T];Sum.TakerGood[T]+=R.TakerGood[T];Sum.PeopleLaw[T]+=R.PeopleLaw[T];Sum.PeopleGood[T]+=R.PeopleGood[T];}
             Sum.VictimRank+=R.VictimRank;Sum.VictimFood+=R.VictimFood;Sum.TakerFood+=R.TakerFood;
@@ -884,13 +904,13 @@ bool FFolkTiesCheck::RunTest(const FString& Params)
             S.Asks+=O.Asks;S.Gifts+=O.Gifts;S.Refusals+=O.Refusals;S.Takes+=O.Takes;S.Shares+=O.Shares;S.Keeps+=O.Keeps;S.Lessons+=O.Lessons;S.Courtships+=O.Courtships;
             S.TakenIn+=O.TakenIn;S.Bonds+=O.Bonds;S.Grudges+=O.Grudges;S.Inherited+=O.Inherited;S.ToGranary+=O.ToGranary;S.TieMoves+=O.TieMoves;S.TieInserts+=O.TieInserts;S.TieEvictions+=O.TieEvictions;
             All.Append(R.Villages);
-            OnR+=R.Heritable;OffR+=Plain[K].Heritable;OnH+=R.TopHouse;OffH+=Plain[K].TopHouse;
+            OnR+=R.Heritable;OffR+=Plain[K].Heritable;OnH+=R.TopHouse;OffH+=Plain[K].TopHouse;OnHeir+=R.HeirRank;OffHeir+=Plain[K].HeirRank;
         }
         if(!N)continue;
-        Sum.MsPerDay/=N;Sum.TiesPerPerson/=N;Sum.BytesPerPerson/=N;Sum.Inside/=N;Sum.TopPerson/=N;Sum.TopHouse/=N;Sum.Heritable/=N;
+        Sum.HeirRank/=N;Sum.MsPerDay/=N;Sum.TiesPerPerson/=N;Sum.BytesPerPerson/=N;Sum.Inside/=N;Sum.TopPerson/=N;Sum.TopHouse/=N;Sum.Heritable/=N;
         const FString Label=Group?TEXT("heldout"):TEXT("tuning");
         LogRun(Label,Sum);
-        UE_LOG(LogTemp,Display,TEXT("Folk ties lab %s f_inheritance_share mean child_parent_standing_r on=%.3f off=%.3f top_house_share on=%.3f off=%.3f"),*Label,OnR/N,OffR/N,OnH/N,OffH/N);
+        UE_LOG(LogTemp,Display,TEXT("Folk ties lab %s f_inheritance_share mean child_parent_standing_r on=%.3f off=%.3f top_house_share on=%.3f off=%.3f heir_standing_rank on=%.3f off=%.3f"),*Label,OnR/N,OffR/N,OnH/N,OffH/N,OnHeir/N,OffHeir/N);
         All.Sort([](const FTiesRun::FVillage& A,const FTiesRun::FVillage& B){return A.Good>B.Good;});
         auto Ends=[&](int From,const TCHAR* Name){
             double G=0,T=0,Gr=0,F=0,Top=0,PY=0;

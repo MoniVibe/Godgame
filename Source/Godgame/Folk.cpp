@@ -943,19 +943,28 @@ int FFolkMap::ShiftBy(const FSettlement& V,const FFolk& H,int W,int Target) cons
     const auto& X=Catalogue().Ties;
     const auto& R=X.Weights[W];
     // Regard is read against a fellow villager's: a stranger next door moves nothing, kin and history do.
-    const int Neutral=X.Base[int(ETieKin::Village)];
+    const int Neutral=X.Base[int(ETieKin::Village)],Max=X.Max;
+    const bool Aimed=V.Folk.IsValidIndex(Target)&&V.Folk[Target].Alive();
+    if(!R.Village&&!Aimed)return 0; // a row about a person, weighed with nobody in mind
+    // The holder's ties are found once; each regard below is its base plus the stored part found among them.
+    const TArrayView<const FFolkTie> Held=(H.Flags&FFolk::TieFlag)?V.TiesOf(H.Life.Id):TArrayView<const FFolkTie>();
+    auto Toward=[&](int32 Aim,int Hint){
+        int Part=0;
+        for(const auto& T:Held)if(T.Target==Aim){Part=Stored(H,T);break;}
+        return FMath::Clamp(BaseRegard(V,H,Aim,Hint)+Part,-Max,Max);
+    };
     double S=0;
-    if(R.Village)S+=R.Village*(Regard(V,H,TieTarget(ETieTarget::Village,0))-Neutral)/1000.;
-    if(V.Folk.IsValidIndex(Target)&&V.Folk[Target].Alive()){
+    if(R.Village)S+=R.Village*(Toward(TieTarget(ETieTarget::Village,0),INDEX_NONE)-Neutral)/1000.;
+    if(Aimed){
         const auto& T=V.Folk[Target];
-        if(R.Regard)S+=R.Regard*(Regard(V,H,T.Life.Id,Target)-Neutral)/1000.;
-        if(R.House)S+=R.House*Regard(V,H,TieTarget(ETieTarget::House,T.House))/1000.;
+        if(R.Regard)S+=R.Regard*(Toward(T.Life.Id,Target)-Neutral)/1000.;
+        if(R.House)S+=R.House*Toward(TieTarget(ETieTarget::House,T.House),INDEX_NONE)/1000.;
         if(R.Standing)S+=R.Standing*(T.Standing-V.MeanStanding)/X.StandingUnit*StandingWeight(H); // above the village's mean helps, below hurts
         if(R.Parents){
             // The orphan's parents: regard for them stays in the store after they die.
             int Best=INDEX_NONE;bool Any=false;
             const int32 Ids[]={T.Life.Parent,T.Father};const int16 Slots[]={T.Mother,T.Sire};
-            for(int K=0;K<2;K++)if(Ids[K]){const int Q=Regard(V,H,Ids[K],Slots[K]);Best=Any?FMath::Max(Best,Q):Q;Any=true;}
+            for(int K=0;K<2;K++)if(Ids[K]){const int Q=Toward(Ids[K],Slots[K]);Best=Any?FMath::Max(Best,Q):Q;Any=true;}
             if(Any)S+=R.Parents*(Best-Neutral)/1000.;
         }
     }
@@ -975,9 +984,8 @@ int FFolkMap::Seek(FSettlement& V,int Slot,EFolkAct Act,TFunctionRef<bool(const 
     const int Max=X.Max;
     auto Try=[&](int O,int Held){
         const auto& T=V.Folk[O];
-        if(!Fits(T))return;
         const int Q=FMath::RoundToInt(S.Regard*FMath::Clamp(BaseRegard(V,F,T.Life.Id,O)+Held,-Max,Max)+Prestige*T.Standing);
-        if(Q<S.Least||(Best>=0&&Q<=Score))return;
+        if(Q<S.Least||(Best>=0&&Q<=Score)||!Fits(T))return; // the score first: the fit is asked only of a better one
         Best=O;Score=Q;
     };
     if(F.Flags&FFolk::TieFlag)for(const auto& T:V.TiesOf(F.Life.Id)){
