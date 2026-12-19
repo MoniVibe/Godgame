@@ -249,6 +249,120 @@ Still weak:
 
 **Moving the elk onto the same data later.** The elk already mean the same things. `FBodyEvent` is a mark, `FOrganState::Capacity` is a part's state, and `FOrganKit` hearts are a group. A quadruped plan in `folk-bodies.json` could name the elk organs, with capacities for moving, breathing, blood and digestion scaling the elk rules. `FVitalBody::Evaluate` would then call `FolkEvaluate` over the elk's marks, and `FOrganKit` would become plan rows. Two things need care: the elk combine sickness by multiplying, and their rules are not yet read through one `Scale`. Their behaviour must not move, so it needs its own before-and-after gate. The module now builds without unity files, because several existing files share file-scope names.
 
+### Ties (2026-12-19)
+
+**Built on.** Regard as a running sum of remembered events that fades, as in RimWorld's opinion system and Crusader Kings' opinion modifiers. Preferring to learn from and ask the well regarded is prestige-biased learning (Henrich and Gil-White, 2001). Belief earned by a god's own acts, by what it did for people when they needed it, follows Black and White. Inheritance by an ordered list of heirs is the usual succession-law shape (Crusader Kings again); nothing else here is new.
+
+**What a tie is.** A person's regard toward someone or something: another person, a house, their village, or a god. Regard runs from −1000 to +1000. It has two parts:
+- a **base**, derived from kinship and never stored (partner 500, child 500, parent 400, sibling 250, same house 120, same village 40; the strongest row counts);
+- a **stored part**, the running sum of what really happened between them, which fades back toward the base.
+
+Only the stored part is kept: a sparse list per village, sorted by holder, like body marks. A tie is 16 bytes (holder, target, last day moved, strength, slot hint). A person holds at most 8; when full, the weakest leaves, and only for something stronger. Nobody holds anything at founding. After a local year at 10,000 folk there are about 1.8 ties a person (28 bytes a person); after five years about 2.0. A person with ties has one flag bit, and standing fits the old padding, so `sizeof(FFolk)` stays 180.
+
+**What moves a tie.** Rows in `Content/Seed/Souls/folk-ties.json`, `events`, each naming something the simulation really does:
+
+| Event | Who moves toward whom |
+|---|---|
+| food given when asked | the asker toward the giver (+160, `good` scales it), the giver toward the asker (+50) |
+| food refused | the asker toward the one who refused (−140, `veng` scales it) |
+| food taken from a pantry | the victim toward the taker (−420, `veng`) |
+| a lesson | the pupil toward the teacher (+180, `auth`), the teacher toward the pupil (+60) |
+| an orphan taken in | the orphan toward the keeper (+500), the keeper toward the orphan (+250) |
+| partnering, a child born | partners toward each other (+300), parents toward the newborn (+150) |
+| food put in the granary, fed from it | the person toward the village (+60, +30, `law`) |
+| a god's act | each person it touches toward that god (see Gods) |
+
+A row can also send a share of the move to the other person's house and to the village: people generalise from one member to the group. Nursing the sick has no row: nobody nurses anyone yet, so there is nothing real to count.
+
+**Fading.** Each kind of target fades toward its base at its own rate a day, affection and grudges separately (`fade`). People: affection 2.0, grudges 1.2 a day. Houses and the village fade slower; belief fades at 2.0. Fading is computed when read, from the day the tie last moved, so an untouched tie costs nothing.
+
+**Soul axes with real work** (all as data; SoulSketcher's weights and scorer are unchanged):
+- `veng` (vengeful against forgiving): how hard a refusal or a taking lands, and how slowly grudges fade. A −500 grudge takes 268 days to fade for a forgiving soul and 947 for a vengeful one.
+- `xeno`: how much warmth stays inside the house: positive regard toward housemates is multiplied by up to 1.5, toward outsiders by as little as 0.5.
+- `auth`: how much another's standing weighs in whom a person learns from, courts and asks, and how much a lesson raises regard for the teacher.
+- `spirit`: how strongly a god's act lands and how slowly belief fades.
+- `good` and `law`: thanks for a gift, warmth from a lesson or a shared meal; the tags on taking food.
+
+**What ties change.** No rule reads "friend", "enemy" or "leader": those are words the view puts on a number (`words`). Ties work in two places, both through the existing decision path:
+- **Worth of an option** (`weights`): a tie adds worth to an option weighed about someone: give or refuse food to an asker, take in an orphan (regard for the dead parents counts), accept a lesson or a courtship from the one who offers. The village tie adds worth to putting surplus in the granary (+700 at full regard) and takes it from taking food (−400). SoulSketcher `Evaluate` then picks as before.
+- **Whom a person tries first** (`seek`): asking for food, looking for a teacher or a pupil, courting, and choosing whom to take from. The score is regard plus standing (scaled by `auth`). Nobody asks someone they regard below −150. The kin bar on courting stays.
+
+**Taking food.** A hungry adult can now take from another's pantry without asking: one option row, `take-food`, in the day situation, tagged against `law`, `good` and `pure` and toward `bold`. Only someone the taker already holds a grudge or a cool regard toward, never their own household, and only if the victim holds at least 5 days of food. The taker takes up to 3 days of their own rations and leaves the victim 2 days. The victim knows who did it and the grudge lands at once.
+
+**Standing** is the sum of what others hold toward a person. It is refreshed per village at most every 8 local days, and only when ties moved. A house's standing is its living members' standing summed. The four most regarded people in a village are kept for the seek rows. The most regarded person is the village's leader in name only: no village-wide choice exists yet, and no rule branches on it.
+
+**Heirs** (`heirs`). When someone dies, their food, tools and baskets go to the first heir in the rows' order: partner, then children (oldest first), then the oldest adult of the house, then the granary (food only; tools no heir can carry are lost). Half of the regard others held for the dead passes to a person heir (`regardShare`). A newborn starts with half of its parents' ties to houses, the village and gods, never to individual people (`upbringing`).
+
+**Gods.** A logged god act now carries who acted: a god id, default 1, saved and replayed. Act rows move the ties of the people the act touches toward that god, scaled by their need at the time: food in a village lands by each person's food need (hard on the hungry, a tenth as hard on the fed), mending lands on those it eased, an ore gift lands lightly on everyone. Belief fades without acts and passes on by upbringing. It changes no decision yet and no act costs anything; what belief buys a god is the owner's next choice.
+
+**How to add things.**
+- **An event:** a row in `events` with `on` (given, refused, taken, lesson, takenIn, partnered, born, shared, granary, act), `holder` (doer or done), `toward` (other, house, village, god), `amount`, optional `axis` and `scale`, `house` and `village` shares; for acts, `act`, `need` (food, eased, none) and `low`.
+- **An option weight:** a row in `weights` naming an option and worth per full regard toward the target (`regard`), the orphan's dead parents (`parents`), the target's standing (`standing`), the target's house (`house`), the village (`village`).
+- **A seek row:** in `seek`, for ask, learn, teach, court or seize: `regard`, `standing`, `least`, `leaders`.
+- **An inheritance rule:** an entry in `heirs.order` (partner, child, house with optional `adult`, granary). The granary must be last, so every death names one.
+- Loading fails with file, row and field named, for example `folk-ties.json: thanks: on: unknown event gifted`.
+
+`SoulsLab/NoTies` switches ties and taking off; it reproduces the held-out totals before ties exactly (living 45,681, 11.2 deaths per 1,000 person-years). `SoulsLab/NoInherit` is production with the inheritance share of regard at 0.
+
+**Chronicle.** `-FolkChronicle=<village index|kindest|hardest>` (several joined with `+`) next to the FolkTies gate writes one village's run, season by season, to `Saved/Automation/chronicle-salt<S>-village<V>.txt`: births, deaths and causes, refusals and takings with the regard at the time, orphans taken in, partners, bonds and grudges begun, inheritances, the season's gifts and lessons, the three most regarded and what the village believes. It is built from the simulation's hooks, not the panel feed. Example:
+
+```
+UnrealEditor-Cmd.exe Godgame.uproject /Game/Hearth/Genesis -game -unattended -nullrhi -nosound -nop4 -FolkLab -FolkLabSalts=0 -FolkLabYears=5 -FolkChronicle=kindest+hardest "-ExecCmds=Automation RunTests Godgame.Genesis.FolkTies" "-TestExit=Automation Test Queue Empty"
+```
+
+**Gate.** `Godgame.Genesis.FolkTies` takes seconds and is in `Tools\Verify.ps1`. It checks that nothing is stored at founding; one loop over every event row (each moves exactly the ties it names, the right way, and its axis scales it the right way, 17 of 17); one loop over every weighted option (a strong tie for against a strong tie against the same target moves its pick rate the right way, 9 of 9, through Shift and `Evaluate`); the cap; fading to base in the stated time; forgiving souls letting go sooner; belief (the same gift lands 275 in a hungry village and 40 in a full one, fades, is carried by children, stays with its own god across two villages, and the act log replays byte for byte); every death with belongings names an heir or the granary and food is conserved; determinism, save, restore and continue, `Valid()`, refusal of FOL6 files; a day under 3 ms; eleven malformed files each fail with the right message. Save format is FOL7.
+
+**Measured.** Tuned on salts 0 to 2; the tables come from held-out salts 3 to 6, run once (10,000 folk in 40 villages, 5 years; logs `Saved/Automation/ties-heldout.log`, `lives-heldout-ties.log`, `noties-heldout.log`).
+
+| Held-out salts 3-6 | No ties (`SoulsLab/NoTies`) | Ties |
+|---|---|---|
+| Living at the end | 45,681 | 45,643 |
+| Births | 8,083 | 8,058 |
+| Deaths per 1,000 person-years: starved / injury / wear / sickness | 0.55 / 6.99 / 3.00 / 0.64 | 0.51 / 7.06 / 3.05 / 0.63 |
+| All deaths per 1,000 person-years | 11.2 | 11.25 |
+| Asked / given / refused | 38,904 / 24,290 / 10,332 | 71,925 / 58,309 / 4,917 |
+| Surplus put in the granary (share-food) | 26 | 21,712 (5.6% of surplus choices) |
+| Food taken | 0 | 761 |
+| Known heads (studies known, summed) | 195,731 | 238,869 |
+| Choice share: rest / forage / learn / teach / raise-child | .430 / .165 / .171 / .078 / .082 | .418 / .175 / .174 / .078 / .076 |
+
+| Behaviour, held-out | |
+|---|---|
+| Give rate when asked by someone well regarded / a stranger / kin or warm | 0.999 / 0.767 / 0.979 (the resented are almost never asked: 6 times, never given) |
+| Lessons taken from the most regarded tenth | 44% |
+| Takers by `law` third, low / middle / high | 78% / 22% / 0% (living 23% / 54% / 23%) |
+| Takers by `good` third, low / middle / high | 41% / 49% / 10% (living 22% / 54% / 23%) |
+| Victims: cool regard / resented / stranger / well regarded | 80% / 13% / 4% / 0% |
+
+| Structure that emerged, held-out | |
+|---|---|
+| Ties per person | 1.97 (31.5 bytes) |
+| Share of positive regard toward one's own house | 0.41 |
+| House pairs holding grudges both ways (160 villages) | 28; every sampled first wrong was a refusal of food, none a taking |
+| Top person's share of village standing / top house's | 0.081 / 0.094 |
+| Adult child's standing against the parent's (r) | 0.145 with the inheritance share, 0.151 without |
+| Heirs' standing rank in the village at the end (0.5 is the middle) | 0.40 with the inheritance share, 0.29 without |
+
+| Kindest five against hardest five villages (mean `good`), held-out | Kindest (+321) | Hardest (−297) |
+|---|---|---|
+| Takings per 1,000 person-years | 1.0 | 1.0 |
+| Grudges begun per 1,000 person-years | 1.8 | 4.6 |
+| Top person's share of standing | 0.078 | 0.092 |
+
+Cost: 2.92 to 2.95 ms per local day at 10,000 (best of three; 2.44 for the same year with ties off, measured in the same run). A regard read is about 50 ns, a tie move about 100 to 170 ns.
+
+**What emerged, in words.** Giving more than doubled, because people ask those they are close to and the close give; refusals halved. Surplus now flows into the granary through the village tie (from 26 to 21,712). People learn mostly from the well regarded, so knowledge spreads faster (22% more known heads). Takers are lawless and hard souls and take from people they already resent or hold cool. Feuds between houses begin with a refused meal. Starvation did not rise.
+
+Still weak:
+- Inheriting regard lifts an heir's own standing (rank 0.40 against 0.29) but does not yet make standing run in houses: a child's standing barely follows the parent's either way. Standing comes mostly from what a person does (teaching, giving), and five years is short.
+- Hard villages begin more than twice as many grudges, but on held-out salts they took no more often than kind ones (1.0 against 1.0 per 1,000 person-years; on the tuning salts 5.6 against 0.9). Takings are rare (761 in 214,626 person-years), so five villages a side is a small sample.
+- Standing is not very concentrated (the top person holds about 8% of a village's). There is no village-wide choice yet to concentrate it.
+- One tuning village (salt 2, village 24) starves in a winter after outgrowing its forage. It does so with ties off as well, about twenty days later.
+- Nobody nurses the sick, so the sickness row is missing. The chronicle shows no belief because the lab makes no god acts.
+- Every number in the ties file is a first pass. The cost margin under 3 ms is thin (about 0.05 ms) and the gates read above 3 when another build is compiling.
+
+**What a village-wide choice would need from standing.** The adversaries step will add the first choice a whole village makes (to flee, fight or pay). Standing already gives it what it needs without a new label: whose regard counts and by how much. A village choice could weigh each person's own pick by their standing, scaled by the listener's `auth` (so authoritarian souls follow the most regarded and egalitarian ones count heads), and the leader in name only would become the person whose pick weighs most. It would need standing refreshed on the day of the choice, a rule for when the most regarded disagree, and a row naming what a choice that goes against someone's pick does to their ties toward those who carried it.
+
 ## Day Zero · Let there be light
 
 Press **B** at the Aurum star map before selecting a planet. The default 30-second flight starts inside a molecular cloud. Look for a brightening core, a rotating disk, glowing rock collecting in orbit and the gaps opening between bands of dust. A turquoise ring follows the selected world once its core forms. Choose a destination while the material is gathering, then follow it to the ground. The normal planetary controls take over on landing.
