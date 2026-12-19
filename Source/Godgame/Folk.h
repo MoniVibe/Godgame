@@ -5,6 +5,7 @@
 #include "Soul.h"
 #include "FolkGenes.h"
 #include "FolkBody.h"
+#include "FolkTies.h"
 
 class AGenesis;
 namespace Biosphere
@@ -65,7 +66,8 @@ struct FFolkLaw
     int DaysPerFrame=8;
 };
 inline constexpr FFolkLaw FolkLaw{};
-enum class EFolkAct:uint8 { None,Forage,Gather,Study,Make,Build,Teach,Learn,Rest,Court,Raise,Explore,Share,Keep,Ask,Give,Refuse,Take,Leave };
+// Seize: take food from another's pantry without asking (Take is taking an orphan in).
+enum class EFolkAct:uint8 { None,Forage,Gather,Study,Make,Build,Teach,Learn,Rest,Court,Raise,Explore,Share,Keep,Ask,Give,Refuse,Take,Leave,Seize };
 enum class EFolkNeed:uint8 { None,Food,Rest,Warmth,Kin,Care,Craft,Knowledge,Neighbours,Asker }; // Asker: the food need of whoever asks
 enum class EFolkEffect:uint8 { Tools,Baskets,Keep,Shelter };
 // Age and Mishap were dice causes; bodies replaced them and they stay zero. A body death names what landed
@@ -94,7 +96,8 @@ struct FGodAct
     int32 Day=0,Village=0; // local day it lands on, village index
     uint8 Act=0;           // folk-acts.json row
     double Amount=0;       // in the row's unit, as given
-    friend FArchive& operator<<(FArchive& Ar,FGodAct& A){return Ar<<A.Day<<A.Village<<A.Act<<A.Amount;}
+    int32 God=1;           // who acted; many gods may share a galaxy
+    friend FArchive& operator<<(FArchive& Ar,FGodAct& A){return Ar<<A.Day<<A.Village<<A.Act<<A.Amount<<A.God;}
 };
 // Loaded once per data folder: the shared SoulSketcher contract plus the folk catalogue, products,
 // god acts, genes, traits and kinds.
@@ -103,6 +106,7 @@ struct FFolkRules
     FSoulPolicy Policy;
     FFolkHeredity Heredity;
     FFolkAnatomy Body;
+    FFolkTies Ties;
     uint8 Plan[FFolkCaps::Kinds]{}; // body plan of each kind
     int Day=-1,Surplus=-1,Asked=-1,Orphan=-1; // situations
     TArray<EFolkAct> Act;
@@ -138,6 +142,7 @@ struct FFolk
     int32 House=0;  // a line of descent: the id of its founder
     int16 Partner=-1,Target=-1,Mother=-1,Sire=-1,Child=-1,Kept=-1; // village slots, checked against ids; Kept is the keeper's
     int16 Margin=0; // receipt of the last SoulSketcher decision: margin in thousandths
+    int16 Standing=0; // what others' stored ties toward this person add up to, as of the village's last refresh (saved, so a restore continues exactly)
     uint8 Trait[FFolkCaps::Traits]{};      // expressed trait bytes, derived from Genes at birth and read every day; not saved
     uint8 Skill[Matter::TradeCount]{};
     uint8 Handled[Matter::SubstanceCount]{};
@@ -147,6 +152,7 @@ struct FFolk
     uint8 Kind=0;                          // folk-kinds.json row
     uint8 Genes[FFolkCaps::Genes][2]{};    // copy 0 from the mother, copy 1 from the father; read only at conception
     static constexpr uint8 BodyFlag=16;    // in Flags: the person has marks in the village list (FFolkMap::Bodies holds what they can do)
+    static constexpr uint8 TieFlag=32;     // in Flags: the person holds stored ties in the village list
     bool Alive() const{return Life.Alive();}
     friend FArchive& operator<<(FArchive& Ar,FFolk& F);
 };
@@ -159,12 +165,15 @@ struct FFolkDeath
     friend FArchive& operator<<(FArchive& Ar,FFolkDeath& D){return Ar<<D.Id<<D.Mother<<D.Father<<D.House<<D.Born<<D.Died<<D.Kind<<D.Cause<<D.Failed<<D.Part;}
 };
 // A village's recent history for the panel; a small ring, saved with the village.
-enum class EFolkEvent:uint8 { Birth,Death,Discovery,Lesson,Made,Act,Given,Refused,TakenIn,Injured,Caught,Recovered };
+// Taken: Who took food from Whom. Bond, Grudge: Who's regard toward Whom (a packed tie target) crossed the close or
+// resent word (feed and chronicle only; no rule reads them). Inherited: Who (0 the granary) inherited from Whom. Paired: Who and Whom became partners.
+enum class EFolkEvent:uint8 { Birth,Death,Discovery,Lesson,Made,Act,Given,Refused,TakenIn,Injured,Caught,Recovered,Taken,Bond,Grudge,Inherited,Paired };
 struct FFolkEvent
 {
-    int32 Day=0,Who=0,Whom=0; // local day; person id, or the act's log index; the other person, if any
+    int32 Day=0,Who=0,Whom=0; // local day; person id, or the act's log index; the other person, if any (a lesson's teacher)
     EFolkEvent Kind=EFolkEvent::Birth;
-    uint8 Detail=0;    // death cause, study, product row, act row, the injured part, illness row or recovered part
+    uint8 Detail=0;    // death cause, study, product row, act row, the injured part, illness row or recovered part; tools and baskets inherited (tools + 16 x baskets)
+    float Amount=0;    // food given, taken or inherited; the regard after a bond or grudge
 };
 struct FSettlement
 {
@@ -185,15 +194,22 @@ struct FSettlement
     TArray<int16> Vacant;
     TArray<FFolkDeath> Dead; // ledger of everyone who died here, sorted by id
     TArray<FFolkMark> Marks; // body marks of the living, sorted by person id; a healthy body has none
+    TArray<FFolkTie> Ties;   // stored ties of the living, sorted by holder id then target; no history stores nothing
+    int32 StandingDay=0;     // local day standing was last refreshed
+    uint8 TiesMoved=0;       // a tie moved since then
+    TArray<int16> Leaders;   // the most regarded living slots, by standing; derived from Standing, not saved
+    int MeanStanding=0;      // the living's mean standing at the last refresh; derived with Leaders, not saved
     const FFolkDeath* Buried(int32 Id) const;
     TArrayView<const FFolkMark> MarksOf(int32 Id) const;
+    TArrayView<const FFolkTie> TiesOf(int32 Id) const;
+    int TieRange(int32 Id,int& Last) const; // first index of the holder's ties; Last one past them
     int Founders=0,Living=0,Births=0;
     int Deaths[int(EDeath::Count)]{};
     float Hungry=0,Stored=0; // yesterday's unfed share and food held
     int32 Made[FFolkLaw::MaxProducts]{}; // products finished here, by product row
     FFolkEvent Events[FFolkLaw::Events];
     uint8 EventNext=0,EventCount=0;
-    void Note(int Day,EFolkEvent Kind,int Who,int Detail,int Whom=0);
+    void Note(int Day,EFolkEvent Kind,int Who,int Detail,int Whom=0,float Amount=0);
     bool Has(int Substance) const;
     double Supply(int Substance) const; // samples available at the site
     friend FArchive& operator<<(FArchive& Ar,FSettlement& S);
@@ -204,6 +220,8 @@ struct FFolkStats
     int64 Decisions=0,Offers=0,Lessons=0,Discoveries=0,Shares=0,Keeps=0,Courtships=0,Finds=0,Days=0,Asks=0,Gifts=0,Refusals=0,TakenIn=0;
     int64 Made[FFolkLaw::MaxProducts]{};
     int64 Injuries=0,Bleeds=0,Losses=0,Wears=0,Caught=0,Passed=0,Recovered=0,Mended=0;
+    int64 Takes=0,TieMoves=0,TieInserts=0,TieEvictions=0,Bonds=0,Grudges=0,Inherited=0,ToGranary=0,Refreshes=0;
+    int64 Happened[int(ETieEvent::Count)]{};
     TArray<int64> Chosen; // option * 3 + band of the option's lead axis (low, middle, high third)
     // What each trait-scaled rule gave each time it ran, by the person's kind: yield factor, tiredness
     // gained, ration, mishap chance, age risk, conceiving chance, handling per study, days per product, find chance.
@@ -222,8 +240,9 @@ struct FFolkMap
     double Through() const{return Epoch+Day*LocalDay;} // system day (Earth days) the map has lived to
     TArray<FGodAct> Acts; // every god act, in order; Applied of them have landed
     int Applied=0;
-    // A god's act on a village, recorded in the log and applied now. Changes a stock only.
-    bool Give(int Village,int Act);
+    // A god's act on a village, recorded in the log and applied now. Changes a stock only (and, through the ties
+    // file's act rows, the regard of the people it touched toward that god).
+    bool Give(int Village,int Act,int32 God=1);
     void Land(); // applies logged acts whose day has come
     // Test hooks, not saved. Audit sees every decision after its receipt is stored, with the choices it
     // weighed and its situation (FFolkRules situation index, -1 for a reply to someone's offer).
@@ -232,6 +251,30 @@ struct FFolkMap
     TFunction<void(const FSettlement&,int Slot,EDeath Cause)> Dying;
     TFunction<void(const FSettlement&,int Slot)> Born; // a child placed in its slot
     TFunction<void(const FSettlement&,const FFolkMark&,int32 From)> Marked; // a mark landed (From: who passed a sickness on)
+    TFunction<void(const FSettlement&,const FFolkEvent&)> Told; // every event noted in a village, before what follows from it
+    // Ties. Regard is the derived kinship base plus the stored event part, faded to today. Target is packed (TieTarget);
+    // Hint is the target person's slot if known (-1 looks it up from the store or the ledger).
+    int BaseRegard(const FSettlement& V,const FFolk& Holder,int32 Target,int Hint=-1) const;
+    int Stored(const FFolk& Holder,const FFolkTie& T) const; // the event part faded to today
+    int Regard(const FSettlement& V,const FFolk& Holder,int32 Target,int Hint=-1) const;
+    int StoredToward(const FSettlement& V,const FFolk& Holder,int32 Target) const;
+    // A tie moves: the holder's regard toward Target by Delta (faded first, clamped, capped; the weakest leaves when full).
+    void Tie(FSettlement& V,int Holder,int32 Target,double Delta,int Hint=-1);
+    // Something happened between two people (or a god and a person): every row of the ties file naming it moves.
+    // An act names its row in folk-acts.json and God; Eased is how much the act eased the done's body (0 or 1).
+    void Happen(FSettlement& V,ETieEvent Event,int Doer,int Done,int32 God=0,double Eased=0,int Act=-1);
+    // Worth a tie adds to an option weighed by Holder about Target (a slot or -1), per the option's weight row.
+    int Shift(const FSettlement& V,const FFolk& Holder,int Option,int Target) const{
+        const int W=Option>=0&&Option<256?Catalogue().Ties.WeightOf[Option]:INDEX_NONE;
+        return W<0?0:ShiftBy(V,Holder,W,Target);
+    }
+    int ShiftBy(const FSettlement& V,const FFolk& Holder,int Row,int Target) const; // one weight row
+    double StandingWeight(const FFolk& Holder) const; // the holder's authority multiplier on others' standing
+    void RefreshStanding(FSettlement& V);              // standing and leaders from the store now
+    void Lead(FSettlement& V) const;                   // leaders from the stored standing
+    int64 HouseStanding(const FSettlement& V,int32 House) const;
+    // Who would inherit from this person now, in the order of the heir rows (the granary, last, is not listed).
+    void Heirs(const FSettlement& V,int Slot,TArray<int16,TInlineAllocator<16>>& Out) const;
     // What each person with marks can do now, by id; derived from the village marks, rebuilt on restore, not saved.
     TMap<int32,FFolkBody> Bodies;
     // Founds Count villages of Members on habitable sites of the active world. Salt picks another
@@ -287,11 +330,17 @@ private:
     void Live(FSettlement& V,FRandomStream& Dice);
     void Decide(FSettlement& V,int Slot,FRandomStream& Dice);
     bool Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStream& Dice);
-    bool Offer(FSettlement& V,int Slot,int Option);
+    bool Offer(FSettlement& V,int Slot,int Option,int From);
+    int Seek(FSettlement& V,int Slot,EFolkAct Act,TFunctionRef<bool(const FFolk&)> Fits); // best tied or regarded candidate, -1 none
+    int Victim(const FSettlement& V,int Slot) const; // whom a hungry person would take from (seize row), -1 none
+    void Inherit(FSettlement& V,int Slot); // the dead's belongings and a share of the regard held for them pass on
+    void Raised(FSettlement& V,int Slot);  // a newborn takes a share of its parents' group and god ties
+    void Note(FSettlement& V,EFolkEvent Kind,int Who,int Detail,int Whom=0,float Amount=0);
+    void Word(FSettlement& V,const FFolk& Holder,int32 Target,int Before,int After); // bond and grudge feed lines
     void Work(FSettlement& V,int Slot,FRandomStream& Dice);
     void Finish(FSettlement& V,int Slot,FRandomStream& Dice);
     void Surplus(FSettlement& V,int Slot);
-    int Answer(FSettlement& V,int Slot,int Situation,const FFolk& Asker); // a neighbour's pick, -1 for none
+    int Answer(FSettlement& V,int Slot,int Situation,int Asker); // a neighbour's pick about the asker's slot, -1 for none
     bool Provided(const FSettlement& V,const FFolk& F) const; // a living parent or keeper feeds this child
     double Daily(const FFolk& F) const; // food units a day for the person and the dependants they fed
     int Urgency(const FSettlement& V,const FFolk& F,int Option) const;
@@ -312,7 +361,7 @@ private:
     bool Catch(FSettlement& V,int Slot,int Illness,int32 From,FRandomStream* Dice=nullptr); // true when they died of it
     bool Injure(FSettlement& V,int Slot,bool Grown,FRandomStream& Dice);
     bool WearDown(FSettlement& V,int Slot,int Lived,FRandomStream& Dice);
-    void Mend(FSettlement& V,double Share);
+    void Mend(FSettlement& V,double Share,TArray<int16>& Eased); // Eased: the slots whose bodies it eased
     double InjuryChance(const FFolk& F,bool Grown) const;
     double WearAt(int Lived,int Row) const; // daily wear steps of one row at a body age in days
     bool Resting(const FFolk& F) const;

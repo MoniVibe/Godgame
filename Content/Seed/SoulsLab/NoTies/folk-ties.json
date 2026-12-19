@@ -1,0 +1,23 @@
+{
+  "schemaKind": "GodgameFolkTiesV1",
+  "schemaVersion": 1,
+  "$comment": "Control: ties switched off. No bases, no event rows, no weights, no seeking, no heirs (food of the dead goes to the granary and tools go with them, as before ties), and folk-situations.json in this folder has no take-food option. The lab must reproduce the totals from before ties exactly.",
+  "store": { "cap": 0, "max": 1000, "minFade": 0.1 },
+  "bases": { "partner": 0, "parent": 0, "child": 0, "sibling": 0, "house": 0, "village": 0 },
+  "fade": [
+    { "target": "person", "up": 0, "down": 0 },
+    { "target": "house", "up": 0, "down": 0 },
+    { "target": "village", "up": 0, "down": 0 },
+    { "target": "god", "up": 0, "down": 0 }
+  ],
+  "inside": { "scale": 0 },
+  "standing": { "scale": 0, "unit": 1000, "days": 4, "leaders": 0 },
+  "events": [],
+  "weights": [],
+  "seek": [],
+  "ask": { "floor": -1000 },
+  "take": { "days": 0, "leaveDays": 0, "fromDays": 0 },
+  "heirs": { "order": [], "regardShare": 0 },
+  "upbringing": 0,
+  "words": { "close": 300, "resent": -150, "believe": 100 }
+}
