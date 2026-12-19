@@ -11,6 +11,9 @@
 #include "Serialization/MemoryWriter.h"
 #include "Kismet/GameplayStatics.h"
 #include "Engine/Engine.h"
+#include "Misc/SecureHash.h"
+#include "Misc/Crc.h"
+#include "Async/TaskGraphInterfaces.h"
 
 // Mind gate (Godgame.Genesis.FolkMind): needs as rows, mood, memories and names. Its lab section runs behind -FolkLab
 // (mind on against SoulsLab/NoMind, per salt), and one person's whole life behind
@@ -177,45 +180,52 @@ void RunMind(FFolkMap& M,int Days,FMindRun& R)
     M.Audit=[&,PrevAudit](const FSettlement& V,const FFolk& F,TConstArrayView<FSoulChoice> Choices,int Standing,int Situation){
         if(PrevAudit)PrevAudit(V,F,Choices,Standing,Situation);
         if(Situation<0)return;
+        // What the decision shows is read now; the lab's own records move in the ordered part (FFolkMap::Later),
+        // since villages live at the same time.
         const int64 K=Key(V,F.Life.Id);
+        const uint8 Pick=F.Pick;const int Bold=F.Soul[ESoulAxis::Bold];
         if(Situation==Rules.Day){
             bool Offered=false;
             for(const auto& C:Choices)Offered|=C.Option==Forage;
-            if(Offered){
-                const int32* Day=Hurt.Find(K);
-                const bool After=Day&&M.Day-*Day<=MindLab.HurtDays;
-                const int B=Band(V,F);
-                (After?R.HurtOffered:R.CalmOffered)[B]++;
-                if(F.Pick==Forage)(After?R.HurtPicked:R.CalmPicked)[B]++;
-            }
-            if(F.Pick==Forage)if(const int32* Day=Hurt.Find(K)){
-                if(!Returned.Contains(K)){
-                    Returned.Add(K);
-                    const int S=F.Soul[ESoulAxis::Bold];
-                    if(FMath::Abs(S)>MindLab.Third){R.Returns[S>0]++;R.ReturnDays[S>0]+=M.Day-*Day;}
-                }
-            }
+            const int B=Offered?Band(V,F):0;
             const int T=M.Scale(F,EFolkScale::Learning)<Cut[0]?0:M.Scale(F,EFolkScale::Learning)<Cut[1]?1:2;
-            R.Third[T]++;R.ThirdLearn[T]+=F.Pick==Study||F.Pick==Learn;
-            const int32* L=Lost.Find(K);
-            const bool Grieving=L&&M.Day-*L<=MindLab.After;
-            (Grieving?R.LostDecisions:R.OtherDecisions)++;
-            (Grieving?R.LostMood:R.OtherMood)+=M.MoodOf(V,F);
-            if(F.Pick!=255)(Grieving?R.LostPicks:R.OtherPicks)[F.Pick]++;
+            const int Mood=M.MoodOf(V,F);
+            M.Later(V,[&,K,Pick,Bold,Offered,B,T,Mood]{
+                if(Offered){
+                    const int32* Day=Hurt.Find(K);
+                    const bool After=Day&&M.Day-*Day<=MindLab.HurtDays;
+                    (After?R.HurtOffered:R.CalmOffered)[B]++;
+                    if(Pick==Forage)(After?R.HurtPicked:R.CalmPicked)[B]++;
+                }
+                if(Pick==Forage)if(const int32* Day=Hurt.Find(K)){
+                    if(!Returned.Contains(K)){
+                        Returned.Add(K);
+                        if(FMath::Abs(Bold)>MindLab.Third){R.Returns[Bold>0]++;R.ReturnDays[Bold>0]+=M.Day-*Day;}
+                    }
+                }
+                R.Third[T]++;R.ThirdLearn[T]+=Pick==Study||Pick==Learn;
+                const int32* L=Lost.Find(K);
+                const bool Grieving=L&&M.Day-*L<=MindLab.After;
+                (Grieving?R.LostDecisions:R.OtherDecisions)++;
+                (Grieving?R.LostMood:R.OtherMood)+=Mood;
+                if(Pick!=255)(Grieving?R.LostPicks:R.OtherPicks)[Pick]++;
+            });
         }
         if(Situation==Rules.Surplus){
-            const int32* Day=Hungry.Find(K);
-            const bool After=Day&&M.Day-*Day<=MindLab.HungryDays;
             const int B=FMath::Min(MindLab.Bands-1,FMath::Clamp(F.Soul[ESoulAxis::Good]+1000,0,1999)*MindLab.Bands/2000); // matched on the good axis: a full pantry has no food need
-            (After?R.HungryOffered:R.FedOffered)[B]++;
-            if(F.Pick==Keep)(After?R.HungryKept:R.FedKept)[B]++;
+            M.Later(V,[&,K,Pick,B]{
+                const int32* Day=Hungry.Find(K);
+                const bool After=Day&&M.Day-*Day<=MindLab.HungryDays;
+                (After?R.HungryOffered:R.FedOffered)[B]++;
+                if(Pick==Keep)(After?R.HungryKept:R.FedKept)[B]++;
+            });
         }
     };
     auto PrevDying=M.Dying;
     M.Dying=[&,PrevDying](const FSettlement& V,int Slot,EDeath Cause){
         if(PrevDying)PrevDying(V,Slot,Cause);
         const auto& D=V.Folk[Slot];
-        for(const int32 Parent:{D.Life.Parent,D.Father})if(Parent&&MindSlot(V,Parent)>=0){Lost.Add(Key(V,Parent),M.Day);R.ChildrenLost++;}
+        for(const int32 Parent:{D.Life.Parent,D.Father})if(Parent&&MindSlot(V,Parent)>=0)M.Later(V,[&,K=Key(V,Parent)]{Lost.Add(K,M.Day);R.ChildrenLost++;});
     };
     M.Told=[&](const FSettlement& V,const FFolkEvent& E){
         if(E.Kind==EFolkEvent::Injured){
@@ -223,24 +233,27 @@ void RunMind(FFolkMap& M,int Days,FMindRun& R)
             if(S>=0){
                 const auto& F=V.Folk[S];
                 if(F.Days&&F.Option==Forage){
-                    const int64 K=Key(V,E.Who);
-                    Hurt.Add(K,M.Day);Returned.Remove(K);R.HurtTotal++;
                     const int B=F.Soul[ESoulAxis::Bold];
-                    if(FMath::Abs(B)>MindLab.Third)R.Hurts[B>0]++;
+                    M.Later(V,[&,K=Key(V,E.Who),B]{
+                        Hurt.Add(K,M.Day);Returned.Remove(K);R.HurtTotal++;
+                        if(FMath::Abs(B)>MindLab.Third)R.Hurts[B>0]++;
+                    });
                 }
             }
         }
         if(E.Kind==EFolkEvent::Bond&&TieKind(E.Whom)==ETieTarget::Person){
-            R.Bonds++;
             const int32 A=E.Who,B=TieId(E.Whom);
-            const uint8* F=First.Find(uint64(uint32(FMath::Min(A,B)))<<32|uint32(FMath::Max(A,B))^uint64(&V-M.Villages.GetData())<<58);
-            R.BondsByVisit+=F&&*F==uint8(ETieEvent::Visited);
+            M.Later(V,[&,Pair=uint64(uint32(FMath::Min(A,B)))<<32|uint32(FMath::Max(A,B))^uint64(&V-M.Villages.GetData())<<58]{
+                R.Bonds++;
+                const uint8* F=First.Find(Pair);
+                R.BondsByVisit+=F&&*F==uint8(ETieEvent::Visited);
+            });
         }
     };
     M.Happened=[&](const FSettlement& V,ETieEvent E,int Doer,int Done,int){
         if(!V.Folk.IsValidIndex(Doer)||!V.Folk.IsValidIndex(Done)||Doer==Done)return;
         const int32 A=V.Folk[Doer].Life.Id,B=V.Folk[Done].Life.Id;
-        First.FindOrAdd(uint64(uint32(FMath::Min(A,B)))<<32|uint32(FMath::Max(A,B))^uint64(&V-M.Villages.GetData())<<58,uint8(E));
+        M.Later(V,[&,E,Pair=uint64(uint32(FMath::Min(A,B)))<<32|uint32(FMath::Max(A,B))^uint64(&V-M.Villages.GetData())<<58]{First.FindOrAdd(Pair,uint8(E));});
     };
     while(M.Day<Days){
         FolkLabAdvance(M,M.Day+1,R.C);
@@ -496,7 +509,7 @@ FString WriteLife(const AGenesis& P,const FFolkRules& Rules,int Salt,int Years,c
         FFolkMap Pick=Fresh;
         TMap<int64,int> Losses;
         Pick.Happened=[&](const FSettlement& V,ETieEvent E,int,int Done,int){
-            if((E==ETieEvent::Bereaved||E==ETieEvent::Orphaned)&&V.Folk.IsValidIndex(Done))Losses.FindOrAdd(int64(&V-Pick.Villages.GetData())<<32|uint32(V.Folk[Done].Life.Id))++;
+            if((E==ETieEvent::Bereaved||E==ETieEvent::Orphaned)&&V.Folk.IsValidIndex(Done))Pick.Later(V,[&Losses,K=int64(&V-Pick.Villages.GetData())<<32|uint32(V.Folk[Done].Life.Id)]{Losses.FindOrAdd(K)++;});
         };
         Pick.Advance(Days);
         Pick.Happened=nullptr;
@@ -665,6 +678,50 @@ bool FFolkMindCheck::RunTest(const FString& Params)
     FFolkMap Small;
     if(!TestTrue(TEXT("A small map founds"),Small.Found(P,MindLab.Small,MindLab.Members)>0&&Small.Valid()))return false;
     const int Year=Small.DaysPerYear;
+    // Cost lab: a day's cost with the mind and with NoMind (best of three), and the history fingerprint a speed pass
+    // must keep: the saved bytes of salt 3 after two local years at 10,000 folk (length, CRC, SHA-1). A lab check, not an
+    // assertion: any rule or data change moves it. -FolkCost runs it after the gate; -FolkCostOnly runs only it.
+    // Per worker count (1, 2, 4, 8 and every worker, or -FolkThreads=N alone): best of three with the mind and with
+    // NoMind, every run's saved bytes against the first run's, and the fingerprint.
+    auto CostLab=[&](){
+        FFolkMap Mind0,Control;
+        Mind0.Found(P,MindLab.Villages,MindLab.Members);
+        Control.Found(P,MindLab.Villages,MindLab.Members,0,&NoMind);
+        const int Every=FTaskGraphInterface::Get().GetNumWorkerThreads()+1;
+        int Named=0;FParse::Value(FCommandLine::Get(),TEXT("FolkThreads="),Named);
+        TArray<int> Counts;
+        if(Named>0)Counts.Add(Named);else for(int N:{1,2,4,8,Every})Counts.AddUnique(N);
+        TArray<uint8> FirstMind,FirstControl,FirstPrint;
+        int Runs=0,Matched=0;
+        for(const int Workers:Counts){
+            double Best=1e9,BestControl=1e9;
+            for(int Run=0;Run<3;Run++){
+                FFolkMap A=Mind0;A.Threads=Workers;
+                double T0=FPlatformTime::Seconds();
+                A.Advance(Year);
+                Best=FMath::Min(Best,(FPlatformTime::Seconds()-T0)*1000./Year);
+                FFolkMap B=Control;B.Threads=Workers;
+                T0=FPlatformTime::Seconds();
+                B.Advance(Year);
+                BestControl=FMath::Min(BestControl,(FPlatformTime::Seconds()-T0)*1000./Year);
+                const TArray<uint8> BytesA=MindBytes(A),BytesB=MindBytes(B);
+                if(FirstMind.IsEmpty()){FirstMind=BytesA;FirstControl=BytesB;}
+                Runs+=2;Matched+=(BytesA==FirstMind)+(BytesB==FirstControl);
+            }
+            UE_LOG(LogTemp,Display,TEXT("Folk cost workers=%d best_ms_per_day=%.4f no_mind_best=%.4f"),Workers,Best,BestControl);
+            FFolkMap Print;
+            Print.Found(P,MindLab.Villages,MindLab.Members,3);
+            Print.Threads=Workers;
+            Print.Advance(2*Year);
+            const TArray<uint8> Bytes=MindBytes(Print);
+            if(FirstPrint.IsEmpty())FirstPrint=Bytes;
+            Runs++;Matched+=Bytes==FirstPrint;
+            const FSHAHash Sha=FSHA1::HashBuffer(Bytes.GetData(),Bytes.Num());
+            UE_LOG(LogTemp,Display,TEXT("Folk cost fingerprint workers=%d salt=3 days=%d folk=%d bytes=%d crc=%08x sha1=%s"),Workers,2*Year,Print.Living(),Bytes.Num(),FCrc::MemCrc32(Bytes.GetData(),Bytes.Num()),*Sha.ToString());
+        }
+        UE_LOG(LogTemp,Display,TEXT("Folk cost same_bytes runs=%d matched=%d every_worker=%d"),Runs,Matched,Every);
+    };
+    if(FParse::Param(FCommandLine::Get(),TEXT("FolkCostOnly"))){CostLab();return true;}
 
     // b. One loop over every need row: a source row reads its mechanic in range; a meter rises as its row says (axis,
     // trait and age band) and every ease lowers it by its amount; meters stay in range over a year.
@@ -1055,11 +1112,24 @@ bool FFolkMindCheck::RunTest(const FString& Params)
         FFolkMap A=Fresh,B=Fresh;
         A.Advance(Year);B.Advance(Year);
         TestTrue(TEXT("Same seed gives identical bytes"),MindBytes(A)==MindBytes(B)&&A.Valid());
+        // Any number of workers gives the same history: the same year on one worker and on every worker, compared
+        // byte for byte, with the counts and the rule sums (each village's day sum, added in village order).
+        {
+            const int Every=FTaskGraphInterface::Get().GetNumWorkerThreads()+1;
+            FFolkMap One=Fresh,All=Fresh;One.Threads=1;All.Threads=Every;
+            One.Advance(Year);All.Advance(Year);
+            const TArray<uint8> BytesOne=MindBytes(One),BytesAll=MindBytes(All);
+            const bool Sums=!FMemory::Memcmp(One.Stats.Rule,All.Stats.Rule,sizeof(One.Stats.Rule))&&!FMemory::Memcmp(One.Stats.Ran,All.Stats.Ran,sizeof(One.Stats.Ran))&&
+                One.Stats.Decisions==All.Stats.Decisions&&One.Stats.Remembered==All.Stats.Remembered&&One.Stats.Chosen==All.Stats.Chosen&&One.Next==All.Next;
+            UE_LOG(LogTemp,Display,TEXT("Folk mind workers one=1 all=%d days=%d bytes=%d/%d same_bytes=%d same_counts_and_sums=%d decisions=%lld"),
+                Every,Year,BytesOne.Num(),BytesAll.Num(),BytesOne==BytesAll,Sums,All.Stats.Decisions);
+            TestTrue(TEXT("One worker and every worker live the same history"),BytesOne==BytesAll&&Sums&&All.Valid());
+        }
         // The latest day's events (for the view): every event noted that day, none saved.
         {
             FFolkMap E=Fresh;E.Advance(Year-1);
             TMap<int,int> Told;int ToldDay=-1;
-            E.Told=[&](const FSettlement& V,const FFolkEvent& Ev){const int I=int(&V-E.Villages.GetData());if(Ev.Day!=ToldDay){Told.Reset();ToldDay=Ev.Day;}Told.FindOrAdd(I)++;};
+            E.Told=[&](const FSettlement& V,const FFolkEvent& Ev){E.Later(V,[&,I=int(&V-E.Villages.GetData()),Day=Ev.Day]{if(Day!=ToldDay){Told.Reset();ToldDay=Day;}Told.FindOrAdd(I)++;});};
             E.Advance(Year);E.Told=nullptr;
             int Kept=0,Ring=0,Lost=0,Most=0;bool All=true;
             for(int I=0;I<E.Villages.Num();I++){
@@ -1091,7 +1161,7 @@ bool FFolkMindCheck::RunTest(const FString& Params)
         TMap<int64,FString> Seen[2];
         auto Watch=[&](FFolkMap& Map,TMap<int64,FString>& Out){Map.Audit=[&Map,&Out](const FSettlement& V,const FFolk& F,TConstArrayView<FSoulChoice> Choices,int,int Situation){
             FString S=FString::Printf(TEXT("sit=%d mood=%d"),Situation,F.Mood);for(const auto& C:Choices)S+=FString::Printf(TEXT(" %d:%d"),C.Option,C.Worth);
-            Out.FindOrAdd(int64(&V-Map.Villages.GetData())<<32|int64(&F-V.Folk.GetData()))+=S+TEXT(" |");};};
+            Map.Later(V,[&Out,K=int64(&V-Map.Villages.GetData())<<32|int64(&F-V.Folk.GetData()),S=MoveTemp(S)]{Out.FindOrAdd(K)+=S+TEXT(" |");});};};
         Watch(Before,Seen[0]);Watch(After,Seen[1]);
         for(int D=0;D<Year&&Same;D++){
             Seen[0].Reset();Seen[1].Reset();
@@ -1196,6 +1266,22 @@ bool FFolkMindCheck::RunTest(const FString& Params)
         }
         UE_LOG(LogTemp,Display,TEXT("Folk mind cost best_ms_per_day=%.4f no_mind_best=%.4f added=%.4f goal=%.2f within_goal=%d guard=%.2f folk=%d"),
             Best,BestControl,Best-BestControl,MindLab.Target,Best<=MindLab.Target,FolkLaw.DayBudgetMs,Living);
+        // The work per core: the same day on one worker (the village part runs villages on every worker above).
+        {
+            double One=1e9,OneControl=1e9;
+            for(int Run=0;Run<3;Run++){
+                FFolkMap Timed=Fresh;Timed.Threads=1;
+                double T0=FPlatformTime::Seconds();
+                Timed.Advance(Year);
+                One=FMath::Min(One,(FPlatformTime::Seconds()-T0)*1000./Year);
+                FFolkMap Plain=Control;Plain.Threads=1;
+                T0=FPlatformTime::Seconds();
+                Plain.Advance(Year);
+                OneControl=FMath::Min(OneControl,(FPlatformTime::Seconds()-T0)*1000./Year);
+            }
+            UE_LOG(LogTemp,Display,TEXT("Folk mind cost one_worker best_ms_per_day=%.4f no_mind_best=%.4f per_person_us=%.3f (every worker: %.4f, workers=%d)"),
+                One,OneControl,One*1000./FMath::Max(1,Living),Best,FTaskGraphInterface::Get().GetNumWorkerThreads()+1);
+        }
         // Where the added cost goes: the same founding under what-if folders that each take one part away (diagnostic).
         for(const TCHAR* Folder:{TEXT("SoulsLab/MindNoVisit"),TEXT("SoulsLab/MindNoMemory"),TEXT("SoulsLab/MindNoMood"),TEXT("SoulsLab/MindLean")}){
             const auto& Split=FFolkRules::From(Folder);
@@ -1214,6 +1300,7 @@ bool FFolkMindCheck::RunTest(const FString& Params)
         }
         TestTrue(TEXT("A day at 10,000 folk costs under the day budget (best of three)"),Best<FolkLaw.DayBudgetMs);
     }
+    if(FParse::Param(FCommandLine::Get(),TEXT("FolkCost")))CostLab();
 
     // The lab section (-FolkLab) and one life (-FolkLife).
     FString Life;

@@ -200,12 +200,12 @@ bool FFolkLiveCheck::RunTest(const FString& Params)
     {
         FFolkMap Audited;Audited.Found(P,Villages,Members);
         int Checked=0,Wrong=0,Runners=0;
-        Audited.Audit=[&](const FSettlement&,const FFolk& F,TConstArrayView<FSoulChoice> Choices,int Standing,int){
+        Audited.Audit=[&](const FSettlement& At,const FFolk& F,TConstArrayView<FSoulChoice> Choices,int Standing,int){
             const auto V=FFolkRules::Shared().Policy.Evaluate(F.Soul,Choices,Standing);
             const uint8 Pick=V.HasPick?uint8(V.Pick.Option):255,Runner=V.HasRunnerUp?uint8(V.RunnerUp.Option):255;
             const int16 Margin=int16(FMath::Clamp(V.Margin,-MAX_int16,int(MAX_int16)));
-            Checked++;Runners+=Runner!=255;
-            Wrong+=F.Pick!=Pick||F.Runner!=Runner||F.Margin!=Margin||F.Reason!=uint8(V.Reason);
+            const bool Bad=F.Pick!=Pick||F.Runner!=Runner||F.Margin!=Margin||F.Reason!=uint8(V.Reason);
+            Audited.Later(At,[&,Runner,Bad]{Checked++;Runners+=Runner!=255;Wrong+=Bad;});
         };
         Audited.Advance(Year);
         Audited.Audit=nullptr;

@@ -128,7 +128,8 @@ void Watch(FFolkMap& M,FResemblance& R,int Trait)
     M.Born=[&M,&R,Trait](const FSettlement& V,int Slot){
         const auto& C=V.Folk[Slot];
         if(!V.Folk.IsValidIndex(C.Mother)||!V.Folk.IsValidIndex(C.Sire))return;
-        R.Child.Add(M.Trait(C,Trait));R.Mid.Add(.5*(M.Trait(V.Folk[C.Mother],Trait)+M.Trait(V.Folk[C.Sire],Trait)));
+        const double Child=M.Trait(C,Trait),Mid=.5*(M.Trait(V.Folk[C.Mother],Trait)+M.Trait(V.Folk[C.Sire],Trait));
+        M.Later(V,[&R,Child,Mid]{R.Child.Add(Child);R.Mid.Add(Mid);}); // tallied in the ordered part: villages live at the same time
     };
 }
 // d. Lives by kind.
@@ -162,24 +163,33 @@ void KindsCohort(FFolkMap& M,int Days,FKindLives& K)
     M.Born=[&](const FSettlement& V,int Slot){
         const auto& C=V.Folk[Slot];
         const auto& Mo=V.Folk[C.Mother];
-        if(!V.Folk.IsValidIndex(C.Sire)){K.NoFather++;return;}
+        if(!V.Folk.IsValidIndex(C.Sire)){M.Later(V,[&K]{K.NoFather++;});return;}
         const auto& Fa=V.Folk[C.Sire];
-        K.Births[Mo.Kind][Fa.Kind]++;
+        const int MoKind=Mo.Kind,FaKind=Fa.Kind;
         const bool Pair=(Mo.Kind==Folk&&Fa.Kind==Stout)||(Mo.Kind==Stout&&Fa.Kind==Folk);
-        if(!Pair)return;
-        K.MixedBirths++;K.ChildKindWrong+=C.Kind!=Mixed;
-        for(int G=0;G<H.Genes.Num();G++)for(int Copy=0;Copy<2;Copy++){
+        int Foreign=0,Exact=0,Mutated_=0;
+        if(Pair)for(int G=0;G<H.Genes.Num();G++)for(int Copy=0;Copy<2;Copy++){
             bool Mutated=false;
             const bool Ok=FromParent(H,G,C.Genes[G][Copy],Copy?Fa:Mo,Mutated);
-            K.CopiesForeign+=!Ok;K.CopiesExact+=Ok&&!Mutated;K.CopiesMutated+=Ok&&Mutated;
+            Foreign+=!Ok;Exact+=Ok&&!Mutated;Mutated_+=Ok&&Mutated;
         }
+        const bool Wrong=C.Kind!=Mixed;
+        M.Later(V,[&K,MoKind,FaKind,Pair,Wrong,Foreign,Exact,Mutated_]{ // tallied in the ordered part
+            K.Births[MoKind][FaKind]++;
+            if(!Pair)return;
+            K.MixedBirths++;K.ChildKindWrong+=Wrong;
+            K.CopiesForeign+=Foreign;K.CopiesExact+=Exact;K.CopiesMutated+=Mutated_;
+        });
     };
     M.Dying=[&](const FSettlement& V,int Slot,EDeath Cause){
         const auto& F=V.Folk[Slot];
-        K.Deaths[F.Kind]++;
+        const int Kind=F.Kind;
         const double Years=double(M.Age(F))/M.DaysPerYear;
-        if(Years>=FolkLaw.AdultYears){K.AdultDeaths[F.Kind]++;K.AdultYearsAtDeath[F.Kind]+=Years;}
-        if(Cause==EDeath::Wear){K.AgeDeaths[F.Kind]++;K.AgeYearsAtDeath[F.Kind]+=double(M.Age(F))/M.DaysPerYear;}
+        M.Later(V,[&K,Kind,Years,Cause]{ // tallied in the ordered part
+            K.Deaths[Kind]++;
+            if(Years>=FolkLaw.AdultYears){K.AdultDeaths[Kind]++;K.AdultYearsAtDeath[Kind]+=Years;}
+            if(Cause==EDeath::Wear){K.AgeDeaths[Kind]++;K.AgeYearsAtDeath[Kind]+=Years;}
+        });
     };
     while(M.Day<Days){
         M.Advance(M.Day+1);
@@ -220,8 +230,10 @@ void Generations(FFolkMap& M,int Days,double& MeanGen,int& MaxGen,int& Exposure,
     for(const auto& V:M.Villages)for(const auto& F:V.Folk)if(F.Alive())Gen.Add(F.Life.Id,F.Life.Parent||F.Father?1:0);
     M.Born=[&](const FSettlement& V,int Slot){
         const auto& C=V.Folk[Slot];
-        const uint8* A=Gen.Find(C.Life.Parent);const uint8* B=Gen.Find(C.Father);
-        Gen.Add(C.Life.Id,uint8(FMath::Min(255,1+FMath::Max(A?*A:0,B?*B:0))));
+        M.Later(V,[&Gen,Parent=C.Life.Parent,Father=C.Father,Id=C.Life.Id]{ // in the ordered part: parents are always older
+            const uint8* A=Gen.Find(Parent);const uint8* B=Gen.Find(Father);
+            Gen.Add(Id,uint8(FMath::Min(255,1+FMath::Max(A?*A:0,B?*B:0))));
+        });
     };
     while(M.Day<Days){
         M.Advance(FMath::Min(Days,M.Day+M.DaysPerYear));
@@ -334,7 +346,8 @@ bool FFolkHeredityCheck::RunTest(const FString& Params)
             Carried.Born=[&](const FSettlement& V,int Slot){
                 const auto& C=V.Folk[Slot];
                 if(!V.Folk.IsValidIndex(C.Sire)||!Carrier(V.Folk[C.Mother])||!Carrier(V.Folk[C.Sire]))return;
-                Children++;Hidden+=H.Expressed(C,Low)>128;
+                const bool Shown=H.Expressed(C,Low)>128;
+                Carried.Later(V,[&Children,&Hidden,Shown]{Children++;Hidden+=Shown;});
             };
             Carried.Advance(2*Year);
             Carried.Born=nullptr;

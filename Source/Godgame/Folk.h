@@ -164,7 +164,7 @@ struct FFolk
     uint8 Mouths=0,Feeding=0; // dependants' rations drawn on this pantry yesterday and today, in tenths of a ration
     uint8 Kind=0;                          // folk-kinds.json row
     uint8 Genes[FFolkCaps::Genes][2]{};    // copy 0 from the mother, copy 1 from the father; read only at conception
-    static constexpr uint8 BodyFlag=16;    // in Flags: the person has marks in the village list (FFolkMap::Bodies holds what they can do)
+    static constexpr uint8 BodyFlag=16;    // in Flags: the person has marks in the village list (the village's Bodies hold what they can do)
     static constexpr uint8 TieFlag=32;     // in Flags: the person holds stored ties in the village list
     static constexpr uint8 MemoryFlag=64;  // in Flags: the person holds memories in the village list
     bool Alive() const{return Life.Alive();}
@@ -211,6 +211,7 @@ struct FSettlement
     TArray<FFolkMark> Marks; // body marks of the living, sorted by person id; a healthy body has none
     TArray<FFolkTie> Ties;   // stored ties of the living, sorted by holder id then target; no history stores nothing
     TArray<FFolkMemory> Memories; // memories of the living, sorted by holder id, oldest first within a holder; capped per person
+    TMap<int32,FFolkBody> Bodies; // what each person with marks can do now, by id; derived from Marks, rebuilt on restore, not saved
     int32 StandingDay=0;     // local day standing was last refreshed
     uint8 TiesMoved=0;       // a tie moved since then
     TArray<int16> Leaders;   // the most regarded living slots, by standing, as of the last refresh; saved (deriving them on restore read another living set)
@@ -251,6 +252,21 @@ struct FFolkStats
     // gained, ration, mishap chance, age risk, conceiving chance, handling per study, days per product, find chance.
     double Rule[int(EFolkScale::Count)][FFolkCaps::Kinds]{};
     int64 Ran[int(EFolkScale::Count)][FFolkCaps::Kinds]{};
+    void Add(const FFolkStats& O); // every count and sum of O (one village's day, added in village order)
+};
+// A child conceived today, placed at the day's end: genes, kind, traits and house already drawn.
+struct FFolkConception {int16 Mother=-1,Father=-1;int32 FatherId=0;FSoul Soul;FFolk Child;};
+// One village's share of a day. A day runs in two parts (FFolkMap::Advance): the village part lives every village at
+// once on several workers, each reading and writing only its own village; the ordered part then commits, one village
+// after another in village order, everything that is shared. Not saved.
+struct FFolkDayPart
+{
+    FFolkStats Stats;                  // this village's counts and rule sums today, added to the map's in the ordered part
+    TArray<TFunction<void()>> Later;   // listeners' writes to shared things (FFolkMap::Later), run in the ordered part
+    FRandomStream Dice;                // the village's dice for today, carried from its day to its births
+    TArray<FFolkConception,TInlineAllocator<16>> Conceived;
+    int Hungry=0;double Stored=0;      // today's unfed count and food held, for the village's tail
+    int32 FirstId=0;                   // the first id today's births here take, given out in village order
 };
 struct FFolkMap
 {
@@ -268,9 +284,15 @@ struct FFolkMap
     // file's act rows, the regard of the people it touched toward that god).
     bool Give(int Village,int Act,int32 God=1);
     void Land(); // applies logged acts whose day has come
-    // Test hooks, not saved. Audit sees every decision after its receipt is stored, with the choices it
+    // Hooks, not saved. Audit sees every decision after its receipt is stored, with the choices it
     // weighed and its situation (FFolkRules situation index, -1 for a reply to someone's offer).
     // Dying sees a death before it is applied.
+    // A hook is called at the moment it names, on the worker living that village, and may read anything in that
+    // village and the map: it sees exactly what a one-village-at-a-time day would show. Calls for one village come in
+    // order; different villages run at the same time. So a listener keeps per-village state, or writes anything
+    // shared (a tally, a list, a file line) through Later, which runs it in the ordered part in village order.
+    void Later(const FSettlement& V,TFunction<void()>&& Then) const;
+    int Threads=0; // workers for a day's village part; 0 takes -FolkThreads=N or every worker. A property of the run: any count gives the same history
     TFunction<void(const FSettlement&,const FFolk&,TConstArrayView<FSoulChoice>,int Standing,int Situation)> Audit;
     TFunction<void(const FSettlement&,int Slot,EDeath Cause)> Dying;
     TFunction<void(const FSettlement&,int Slot)> Born; // a child placed in its slot
@@ -306,7 +328,7 @@ struct FFolkMap
     // The same dispatch forms memories and eases need meters (folk-mind.json, folk-needs.json); Detail is the event's detail.
     void Happen(FSettlement& V,ETieEvent Event,int Doer,int Done,int32 God=0,double Eased=0,int Act=-1,int Detail=-1);
     // Worth a tie adds to an option weighed by Holder about Target (a slot or -1), per the option's weight row.
-    int Shift(const FSettlement& V,const FFolk& Holder,int Option,int Target) const{
+    FORCEINLINE int Shift(const FSettlement& V,const FFolk& Holder,int Option,int Target) const{
         if(Option<0||Option>=256)return 0;
         const auto& X=Catalogue().Ties;
         const int W=X.WeightOf[Option];
@@ -320,16 +342,15 @@ struct FFolkMap
     int64 HouseStanding(const FSettlement& V,int32 House) const;
     // Who would inherit from this person now, in the order of the heir rows (the granary, last, is not listed).
     void Heirs(const FSettlement& V,int Slot,TArray<int16,TInlineAllocator<16>>& Out) const;
-    // What each person with marks can do now, by id; derived from the village marks, rebuilt on restore, not saved.
-    TMap<int32,FFolkBody> Bodies;
+    int BodyCount() const; // people with marks across the map (each village's Bodies)
     // Founds Count villages of Members on habitable sites of the active world. Salt picks another
     // founding draw on the same planet; 0 is the canonical one. With picks another data folder's rules.
     // Returns how many distinct sites were found; the rest reuse them with new keys.
     int Found(const AGenesis& P,int Count,int Members,int Salt=0,const FFolkRules* With=nullptr);
-    const FFolkRules& Catalogue() const{return Rules?*Rules:FFolkRules::Shared();}
+    FORCEINLINE const FFolkRules& Catalogue() const{return Rules?*Rules:FFolkRules::Shared();}
     // Trait multiplier: the one read every rule makes. Scale is the product of the traits that feed a rule.
-    double Trait(const FFolk& F,int Index) const{return Catalogue().Heredity.Traits[Index].Factor[F.Trait[Index]];}
-    double Scale(const FFolk& F,EFolkScale Rule) const{
+    FORCEINLINE double Trait(const FFolk& F,int Index) const{return Catalogue().Heredity.Traits[Index].Factor[F.Trait[Index]];}
+    FORCEINLINE double Scale(const FFolk& F,EFolkScale Rule) const{
         const auto& H=Catalogue().Heredity;
         const int Only=H.Only[int(Rule)];
         if(Only>=0)return H.Traits[Only].Factor[F.Trait[Only]];
@@ -339,7 +360,11 @@ struct FFolkMap
     }
     // The one read a body-fed rule makes: the trait factor beside it times the capacity factor from the body.
     double Scale(const FFolk& F,EBodyRule Rule) const;
-    const FFolkBody* BodyOf(const FFolk& F) const{return F.Flags&FFolk::BodyFlag?Bodies.Find(F.Life.Id):nullptr;}
+    FORCEINLINE const FFolkBody* BodyOf(const FFolk& F) const{
+        if(&F==Here.PeekFor)return Here.Peek.Marks;
+        if(!(F.Flags&FFolk::BodyFlag))return nullptr;
+        return Here.V?Here.V->Bodies.Find(F.Life.Id):FindBody(F);
+    }
     bool Unable(const FFolk& F) const{const auto* B=BodyOf(F);return B&&B->Unable;}
     int Plan(const FFolk& F) const{return Catalogue().Plan[F.Kind];}
     // A mark lands on a person: merged with their marks, their body re-evaluated; a fatal capacity at zero
@@ -365,14 +390,17 @@ struct FFolkMap
     friend FArchive& operator<<(FArchive& Ar,FFolkMap& M);
     int Age(const FFolk& F) const{return Day-F.Life.Born;}
     // Age of the body in local days: lived days at the person's pace of ageing. Life stages and age risk read it.
-    int BodyAge(const FFolk& F) const{return FMath::FloorToInt(Age(F)*Scale(F,EFolkScale::Ageing));}
-    bool Adult(const FFolk& F) const{return BodyAge(F)>=Years(FolkLaw.AdultYears);}
+    FORCEINLINE int BodyAge(const FFolk& F) const{return &F==Here.PeekFor?Here.Peek.Body:FMath::FloorToInt(Age(F)*Scale(F,EFolkScale::Ageing));}
+    FORCEINLINE bool Adult(const FFolk& F) const{return BodyAge(F)>=Years(FolkLaw.AdultYears);}
     int Years(double Y) const{return FMath::RoundToInt(Y*DaysPerYear);}
-    static bool Linked(const FSettlement& V,int16 Other,int Id){
+    static FORCEINLINE bool Linked(const FSettlement& V,int16 Other,int Id){
         return Other>=0&&Other<V.Folk.Num()&&V.Folk[Other].Alive()&&V.Folk[Other].Life.Id==Id;
     }
 private:
-    void Live(FSettlement& V,FRandomStream& Dice);
+    void Live(FSettlement& V,FFolkDayPart& Part);   // the village part of a day: everything up to the births
+    void Bear(FSettlement& V,FFolkDayPart& Part);   // the births (ids given out in the ordered part) and the day's tail
+    void Each(void (FFolkMap::*Step)(FSettlement&,FFolkDayPart&)); // one step over every village, on the workers
+    const FFolkBody* FindBody(const FFolk& F) const; // outside a day: the village holding F, then its body
     void Decide(FSettlement& V,int Slot,FRandomStream& Dice);
     bool Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStream& Dice);
     bool Offer(FSettlement& V,int Slot,int Option,int From);
@@ -393,6 +421,30 @@ private:
     void Ease(FFolk& F,int Row,int Ease);
     void Grieve(FSettlement& V,int Slot);              // the dying's close kin: bereaved and orphaned
     bool Hangs(ETieEvent E) const{return Rules->Hangs>>int(E)&1;}
+    // One decision reads the same few things about the person many times (body age, marks, hunger, the village's
+    // shelter need). They are worked out once while the decision is weighed, a span in which nothing they depend on
+    // changes; the scope ends before the pick is acted on. Hunger is keyed by the mood it was read under (a mood
+    // row may scale the ration rule), so taking stock cannot leave a stale value.
+    struct FFolkLook{int Body=0;const FFolkBody* Marks=nullptr;int Hunger=-1;int16 HungerMood=0;int Shelter=-1;};
+    // What the worker running this thread is living now: the village, its share of the day, and the look of the one
+    // person deciding. Per thread, so villages on different workers never share it; empty outside a day.
+    struct FFolkHere{FSettlement* V=nullptr;FFolkDayPart* Part=nullptr;FFolkLook Peek;const FFolk* PeekFor=nullptr;};
+    static thread_local FFolkHere Here;
+    struct FHereScope{
+        FHereScope(FSettlement& V,FFolkDayPart* Part){Here.V=&V;Here.Part=Part;Here.PeekFor=nullptr;}
+        ~FHereScope(){Here.V=nullptr;Here.Part=nullptr;Here.PeekFor=nullptr;}
+    };
+    struct FLookScope{
+        FLookScope(const FFolkMap& Map,const FFolk& F){
+            Here.PeekFor=nullptr;
+            FFolkLook L;L.Body=Map.BodyAge(F);L.Marks=Map.BodyOf(F);
+            Here.Peek=L;Here.PeekFor=&F;
+        }
+        ~FLookScope(){Here.PeekFor=nullptr;}
+    };
+    TArray<FFolkDayPart> DayParts; // one per village, reused day after day
+    // Counts go to the village's share of the day inside it, to the map's outside (god acts, direct calls).
+    FORCEINLINE FFolkStats& Tally(){FFolkDayPart* P=Here.Part;return P?P->Stats:Stats;}
     int EffectNeed(const FSettlement& V,const FFolk& F,EFolkEffect Effect) const;
     int ChooseGather(const FSettlement& V,const FFolk& F,int& Urge) const;
     int ChooseStudy(const FSettlement& V,const FFolk& F) const;
@@ -413,7 +465,10 @@ private:
     double WearAt(int Lived,int Row) const; // daily wear steps of one row at a body age in days
     bool Resting(const FFolk& F) const;
     void Practice(FFolk& F,int Trade,double Gain=1) const;
-    void Ran(const FFolk& F,EFolkScale Rule,double Value){Stats.Rule[int(Rule)][F.Kind]+=Value;Stats.Ran[int(Rule)][F.Kind]++;}
+    void Ran(const FFolk& F,EFolkScale Rule,double Value){
+        FFolkStats& S=Tally();
+        S.Rule[int(Rule)][F.Kind]+=Value;S.Ran[int(Rule)][F.Kind]++;
+    }
     bool Busy(const FFolk& F) const;
     TArray<double> WearRisk; // daily chance of any wear step by body age in days; derived from the rows, not saved
     const FFolkRules* Rules=nullptr;
