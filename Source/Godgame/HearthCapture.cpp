@@ -1261,7 +1261,8 @@ public:
             }else if(Watch==TEXT("folkweb")){
                 // Ties and things happening, the first village in daylight in the fitted view. The village's most regarded adult
                 // is selected with their regard lines; the circles show standing for the first 8 seconds, then regard toward that
-                // person; from 16 seconds local days pass at the fastest village rate, so each day turn's events show as marks.
+                // person; from 16 seconds local days pass at the village rate x16 (a local day in about 11 s, so the light does
+                // not flicker), and each day turn's events show as marks.
                 using namespace Biosphere;
                 const int Regard=Frames*8/30,Faster=Frames*16/30;
                 if(Frame==-WarmupFrames){
@@ -1300,7 +1301,7 @@ public:
                     World->FolkPerson=Pick;World->FolkJournal=true;
                 }
                 if(Frame==Regard)World->FolkTint=uint8(EFolkTint::Regard);
-                if(Frame==Faster)World->FolkRate=uint8(FFolkNearLaw::Rates-1);
+                if(Frame==Faster)World->FolkRate=uint8(FMath::Min(2,FFolkNearLaw::Rates-1));
                 World->TickFolkNear(Frame>0?1.f/FramesPerSecond:0.f);
                 World->PlaceVillageCamera(1.);World->Refresh();
 #if WITH_EDITOR

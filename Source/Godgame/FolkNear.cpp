@@ -1231,10 +1231,15 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
         FBrush Brush(UI.U,4096);
         PaintHappenings(Brush,UI.U,Near,Eye,&Labels);
         Brush.Submit(UI.Hud);
+        // Words that would overlap words already placed move down a row until they are clear.
+        TArray<FBox2D> Placed;
         for(const auto& B:Labels){
-            const float Wd=UI.Measure(*B.Text,L.HappeningU)+16;
-            UI.Rect(B.At.X-Wd*.5f,B.At.Y-11,Wd,22,Ink.CopyWithNewOpacity(B.Fade*.9f));
-            UI.Text(*B.Text,B.At.X-Wd*.5f+8,B.At.Y,L.HappeningU,FLinearColor::FromSRGBColor(L.HappeningInk).CopyWithNewOpacity(B.Fade));
+            const float Wd=UI.Measure(*B.Text,L.HappeningU)+16,Hd=22;
+            FBox2D Box(FVector2D(B.At.X-Wd*.5f,B.At.Y-Hd*.5f),FVector2D(B.At.X+Wd*.5f,B.At.Y+Hd*.5f));
+            for(int Try=0;Try<12&&Placed.ContainsByPredicate([&](const FBox2D& O){return O.Intersect(Box);});Try++)Box=Box.ShiftBy(FVector2D(0,Hd+2));
+            Placed.Add(Box);
+            UI.Rect(Box.Min.X,Box.Min.Y,Wd,Hd,Ink.CopyWithNewOpacity(B.Fade*.9f));
+            UI.Text(*B.Text,Box.Min.X+8,Box.Min.Y+Hd*.5f,L.HappeningU,FLinearColor::FromSRGBColor(L.HappeningInk).CopyWithNewOpacity(B.Fade));
         }
     }
     // The hovered person: label, age and what they are doing, beside the pointer.
@@ -1287,10 +1292,10 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
             if(Show!=EFolkLines::Family){
                 int Held[2]{},Toward[2]{};
                 for(const auto& W:Bonds.Lines)++(W.Theirs?Toward:Held)[W.Regard<0];
-                Links.Add({L.Warm,FString::Printf(TEXT("warm to %d"),Held[0]),ESwatch::Line});
-                Links.Add({L.Cold,FString::Printf(TEXT("cold to %d"),Held[1]),ESwatch::Line});
-                Links.Add({L.Warm,FString::Printf(TEXT("warm to them %d"),Toward[0]),ESwatch::Dashed});
-                Links.Add({L.Cold,FString::Printf(TEXT("cold to them %d"),Toward[1]),ESwatch::Dashed});
+                Links.Add({L.Warm,FString::Printf(TEXT("warm to others %d"),Held[0]),ESwatch::Line});
+                Links.Add({L.Cold,FString::Printf(TEXT("cold to others %d"),Held[1]),ESwatch::Line});
+                Links.Add({L.Warm,FString::Printf(TEXT("others warm to them %d"),Toward[0]),ESwatch::Dashed});
+                Links.Add({L.Cold,FString::Printf(TEXT("others cold to them %d"),Toward[1]),ESwatch::Dashed});
             }
         }
         constexpr float Pad=14,Row=20,Size=13,Swatch=14;

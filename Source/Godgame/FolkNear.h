@@ -71,7 +71,7 @@ struct FFolkNearLaw
     // colour blindness); lines the selected person holds are solid, lines others hold toward them dashed.
     FColor Warm{255,160,40},Cold{80,150,255};
     float WebU=3.4f,WebMinU=1.f;    // line width at full regard and at none, design units
-    float WebAlphaMin=.45f;         // line opacity at no regard (full regard: 1)
+    float WebAlphaMin=.75f;         // line opacity at no regard (full regard: 1); lower turns weak lines grey over the rim
     float DashU=7,GapU=5;           // dashes of a line someone else holds
     // Colour by standing: a sequential scale, dark (no standing) to light (the village's most); the leaders also get a
     // pip above the disc. Colour by regard toward the selected person: a diverging scale, purple (cold) through pale grey
