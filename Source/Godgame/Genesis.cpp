@@ -162,6 +162,7 @@ void AGenesis::Refresh()
     if(ActiveWorld>=0&&!InSystem&&Inspect<0&&!Migration)PrepareRanges();
     if(ActiveWorld>=0&&!InSystem&&Inspect<0)SettleFolk();
     RenderWisps();
+    RenderFolkNear();
     if(EyeMetres.Equals(LastEye,.00001)){
         Air->SetVectorParameterValue(TEXT("Solar"),FLinearColor(Light.X,Light.Y,Light.Z));UpdateEcology();RenderMigration();RenderForest();UpdateShade();return;
     }

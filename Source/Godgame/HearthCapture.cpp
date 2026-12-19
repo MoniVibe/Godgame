@@ -3,6 +3,7 @@
 #include "Genesis.h"
 #include "Folk.h"
 #include "FolkView.h"
+#include "FolkNear.h"
 #include "Winter.h"
 #include "PackHistory.h"
 #if WITH_DEV_AUTOMATION_TESTS
@@ -1114,6 +1115,58 @@ public:
                     const auto& Panel=World->BuildVillagePanel();
                     UE_LOG(LogTemp,Display,TEXT("Folk capture frame=%d day=%d village=%d living=%d person=%d panel_build_ms=%.3f altitude=%.0f"),Frame,World->Folk->Day,
                         World->FolkVisit,World->Folk->Villages[World->FolkVisit].Living,World->FolkPerson,Panel.BuildMs,World->Altitude);
+                }
+            }else if(Watch==TEXT("folkcircles")||Watch==TEXT("folkcircleshouse")||Watch==TEXT("folkcirclesfar")){
+                // Folk up close with isolated state: the first village at the close height (or the overview),
+                // the clock running, a person at work selected, coloured by doing (or by house). The take starts three seconds
+                // before a local day ends on a day whose end falls in daylight, so new tasks set people walking.
+                using namespace Biosphere;
+                if(Frame==-WarmupFrames){
+                    World->LiveRanges=true;World->Refresh();
+                    World->FolkClose=Watch!=TEXT("folkcirclesfar");World->FolkPanels=false;
+                    if(!World->VisitVillage(0)){Test->AddError(TEXT("No folk villages on this world"));return true;}
+                    World->FolkTint=uint8(Watch==TEXT("folkcircles")?EFolkTint::Doing:EFolkTint::House);
+                    const auto& Map=*World->Folk;
+                    const FVector Village=Map.Villages[0].Direction;
+                    const double Rate=FMath::Abs(World->SolarWorlds[World->ActiveWorld].SpinHours)/(24.*World->RotationSeconds); // Earth days per real second
+                    const double Ahead=3.*Rate;
+                    int Best=1;double Miss=1e9;
+                    for(int D=1;D<=Map.DaysPerYear+1;D++){
+                        World->SetDay(Map.Epoch+(Map.Day+D)*Map.LocalDay-Ahead);
+                        const double Off=FMath::Abs((World->Poses[World->ActiveWorld].LocalSun|Village)-.55);
+                        if(Off<Miss){Miss=Off;Best=D;}
+                    }
+                    World->SetDay(Map.Epoch+(Map.Day+Best)*Map.LocalDay-Ahead);
+                    UE_LOG(LogTemp,Display,TEXT("Folk circles start day=%d lead_s=3 sun_height_sin=%.2f close=%d"),Map.Day+Best,World->Poses[World->ActiveWorld].LocalSun|Village,World->FolkClose);
+                }
+                if(Frame>0)World->TickDay(1.f/FramesPerSecond);
+                World->AdvanceFolk(World->SystemDays);
+                if(Frame==-2){
+                    // Select an adult at work at the commons (teaching, making or building), else any adult at work.
+                    const auto& V=World->Folk->Villages[World->FolkVisit];
+                    int Pick=INDEX_NONE;
+                    for(int Pass=0;Pass<2&&Pick<0;Pass++)for(int I=0;I<V.Folk.Num()&&Pick<0;I++){
+                        const auto& F=V.Folk[I];
+                        if(!F.Alive()||!World->Folk->Adult(F))continue;
+                        const auto A=FFolkNear::Act(*World->Folk,F);
+                        if(Pass==0?(A==EFolkAct::Teach||A==EFolkAct::Make||A==EFolkAct::Build):(A!=EFolkAct::None&&A!=EFolkAct::Rest))Pick=I;
+                    }
+                    if(Pick>=0)World->FolkPerson=Pick;
+                    World->FolkJournal=true;
+                }
+                // Profile takes hide the circles for the second half, to compare frame cost.
+                World->FolkCirclesOff=Profile&&Frame>=Frames/2;
+                World->TickFolkNear(Frame>0?1.f/FramesPerSecond:0.f);
+                World->PlaceVillageCamera(1.);World->Refresh();
+#if WITH_EDITOR
+                if(Frame==-WarmupFrames&&GShaderCompilingManager)GShaderCompilingManager->FinishAllCompilation();
+#endif
+                if(Frame>=0&&(Frame%30==0||Frame==Frames-1)&&World->FolkNear){
+                    const auto& N=*World->FolkNear;
+                    int OnScreen=0,Under=0,Crowded=0;World->MeasureFolkNear(OnScreen,Under,Crowded); // panels as drawn in the previous frame
+                    UE_LOG(LogTemp,Display,TEXT("Folk circles frame=%d day=%d living=%d circles=%d walking=%d night=%d person=%d near_ms=%.4f altitude=%.0f shown=%d on_screen=%d under_panel=%d overlap_over_half=%d share=%.3f"),Frame,World->Folk->Day,
+                        World->Folk->Villages[World->FolkVisit].Living,N.Living,N.Walking,N.Night,World->FolkPerson,World->FolkNearMs,World->Altitude,!World->FolkCirclesOff,
+                        OnScreen,Under,Crowded,OnScreen?double(Crowded)/OnScreen:0.);
                 }
             }else if(Watch==TEXT("bloodscar")||Watch.StartsWith(TEXT("bloodwater"))||Watch.StartsWith(TEXT("bloodland"))){
                 if(!TrailShot(*World)){Test->AddError(TEXT("Trail setup or replay failed"));return true;}
