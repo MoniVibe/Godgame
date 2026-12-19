@@ -32,7 +32,7 @@ Run **Godgame.Genesis.RangeContinuity** for the paired control, close-up death, 
 
 ## First folk
 
-Folk are the first people: each one is a stored individual with a mother, a father, an age, a body condition, a ten-axis SoulSketcher soul inherited from both parents, a skill in each trade, the studies they know and the materials they have handled. They live in villages founded on habitable sites of Haven. One step is one local day (Haven turns once every 10 Earth days, so its year is 37 local days). Each day their hunger, tiredness and cold move. A person only decides when a task ends, a need crosses its threshold or something happens at home: the options possible right now (`Content/Seed/Souls/folk-situations.json`) are weighed by how urgent their need is and the person's soul picks, with the same scorer the elk family uses. There are no jobs. Knowledge lives in heads: handling a material reveals its studies, a study spreads only by teaching, and when the last knower dies the village can no longer make that product (`folk-products.json`). Couples form by courting, fed couples have children, and people die of hunger, cold, age or mishap.
+Folk are the first people: each one is a stored individual with a mother, a father, an age, a body condition, a ten-axis SoulSketcher soul inherited from both parents, a skill in each trade, the studies they know and the materials they have handled. They live in villages founded on habitable sites of Haven. One step is one local day (Haven turns once every 10 Earth days, so its year is 37 local days). Each day their hunger, tiredness and cold move. A person only decides when a task ends, a need crosses its threshold or something happens at home: the options possible right now (`Content/Seed/Souls/folk-situations.json`) are weighed by how urgent their need is and the person's soul picks, with the same scorer the elk family uses. There are no jobs. Knowledge lives in heads: handling a material reveals its studies, a study spreads only by teaching, and when the last knower dies the village can no longer make that product (`folk-products.json`). Couples form by courting, fed couples have children, and people die of hunger, cold or a body that fails (injury, wear or sickness; see Bodies below).
 
 ### Live on the planet
 
@@ -172,7 +172,82 @@ With `-FolkData=SoulsLab/Flat` (every trait exactly 1.0) the lab reproduces the 
 
 Still weak: selection is barely visible. In 60 years only about two generations turn over, exposure is a fifth to a third of deaths, and hardiness also cuts mishap everywhere, so it rises in the mild habitat too (by +0.002 to +0.01 against the founders, in both habitats). Cold minus mild was positive on 3 of 4 held-out salts but small (mean +0.0016); a 15 °C colder habitat or a wider founder spread did not make it clearer on the tuning salts. "They evolve" will need longer runs or stronger cold, not a hidden term. Orphan cases tripled (unexplained so far; slow-ageing children staying young longer is the likely cause). Founding couples' house is chosen by the woman's kind. Every gene and kind number is a first pass.
 
-Not covered yet: bodies, huts or any drawing beyond text and map marks, paths, travel or trade between villages, body parts or implants, adversaries or raids, first-pass balance only. The module now builds without unity files, because several existing files share file-scope names.
+Not covered yet: huts or any drawing beyond text and map marks, paths, travel or trade between villages, implants and surgery, adversaries or raids, first-pass balance only.
+
+### Bodies (2026-12-19)
+
+**What a body is.** A person is a body plan, a list of parts. Each part supplies one or more **capacities**: sight, hearing, moving, handling, breathing, blood, digestion, thought, speech and bearing young. A capacity combines its parts in one of two ways. In "mean", groups of parts back each other up: losing one eye halves sight. In "min", the weakest group decides: a ruined spine stops moving even with good legs. Each capacity scales named rules. For example, moving scales foraging, gathering, finding and building; blood scales every physical rule and tiredness; digestion scales rations. Rules read a capacity only through `FFolkMap::Scale(person, rule)`, which multiplies the trait factor by the capacity factor. No rule reads a part, and there is no code for any one part, capacity or plan. Breathing, blood and thought are fatal: a person dies only when one of them reaches zero. The ledger of the dead records the capacity and part that failed. The old `mishap` and `age` dice are gone: deaths from them are zero.
+
+**A healthy body stores nothing.** Damage is a list of **marks** kept per village, sorted by person: who, day, part, kind (wound, scar, loss, bleed, wear, sick, immune), severity, and a spare row byte for later kinds such as an implant. A mark is 12 bytes. A person with marks has one flag bit set in `Flags`, and their capacities and rule factors are cached in a 76-byte entry that is rebuilt only when a mark lands or heals. `sizeof(FFolk)` stays 180 bytes. After a year at 10,000 folk about 2,800 marks sit on about 2,000 people.
+
+**What happens to a body.**
+- **Injury.** The task being done decides which parts are at risk (rows in `injuries`). Severity is skewed toward small hurts. A large injury also bleeds into the blood pool, and a very large one destroys the part.
+- **Wear.** From an onset age, parts wear by rows in `wear`: heart, lungs, legs, eyes and ears. Pace-of-ageing and hardiness scale it. The old see, hear and walk less and tire sooner, and die when the heart wears out.
+- **Sickness.** Illness comes from causes: a chill from being cold, flux from spoiled granary food, fever from an open wound. It rises over a few days, then heals. Chill and flux pass to the household and to a few sampled neighbours a day. Villages do not travel, so sickness never crosses between them. Sickness adds to the damage a part already carries, so a worn lung that catches a chill can fail. (The elk multiply instead; this is the one meaning that differs.)
+- **Healing.** Wounds, bleeds and sickness heal over their days. Healing is faster for the hardy and for those resting, and much slower when unfed. Scars and losses stay.
+- **The unable.** Someone whose moving or handling falls below its `unable` threshold is offered no work. They live on what the household and the asking and giving rules bring them; nothing is scripted.
+- **Mending.** A god's act (row 3 in `folk-acts.json`) eases every wound, bleed and sickness in a village by 60% through the same `Give` path and act log. It never touches a decision.
+
+**The bodies file.** `Content/Seed/Souls/folk-bodies.json`:
+- **Add a part:** add a row to a plan's `parts`, with its supplies and weights, exposure, recovery days and optional group or sex.
+- **Add a capacity:** add a row to `capacities`, with how it combines, whether it is fatal and which rules it scales. Every plan must then supply it. A capacity that scales nothing fails to load.
+- **Add a plan:** add a row to `plans`, then name it in a kind row's `"plan"` in `folk-kinds.json`. Injury, wear and illness rows name parts by id, group or `*`, and must match a part in every plan.
+- Loading fails with file, row and field named, for example `folk-kinds.json: folk: plan: unknown plan quadruped`.
+
+`SoulsLab/Hearts` is a what-if folder with a second plan whose two hearts form one group. Its people lose a heart and live on at half blood, where the baseline dies. No code changed for it.
+
+Gate: `Godgame.Genesis.FolkBody`, which takes seconds and is in `Tools\Verify.ps1`. It checks that:
+- every part of the plan lowers exactly the capacities it supplies, and moves each rule they feed the right way (50 of 50, both sexes);
+- each capacity forced low moves only its own rules, and a year at half capacity moves the recorded rule averages;
+- wounds heal and scars and losses stay;
+- dice deaths are zero, and every body death names a fatal capacity and a part;
+- an outbreak stays in its village;
+- the unable are never offered work;
+- mending lowers deaths, and the same act log replays byte for byte;
+- two hearts survive the heart loss that kills one heart;
+- determinism, save and restore, and FOL5 refusal all hold;
+- a day stays under 3 ms;
+- ten malformed rows each fail with the right message.
+
+Save format is FOL6.
+
+The lab runs with `-FolkLab` (`-FolkLabSalts`, `-FolkLabYears`). Body numbers were tuned on salts 0 to 2. The tables below come from held-out salts 3 to 6, which ran once (10,000 folk in 40 villages, 5 years, log `Saved/Automation/body-heldout.log`):
+
+| Held-out salts 3-6 | Before (247e29b, from the table above) | After |
+|---|---|---|
+| Living at the end | 45,367 | 45,681 |
+| Births | 8,097 | 8,083 |
+| Deaths per 1,000 person-years: starved / mishap / age | 0.5 / 10.8 / 1.5 | 0.55 / 0 / 0 |
+| Deaths per 1,000 person-years: injury / wear / sickness | — | 6.99 / 3.00 / 0.64 |
+| All deaths per 1,000 person-years | 12.8 | 11.2 |
+| Choice share: rest / learn / forage / raise-child / teach | .431 / .173 / .155 / .087 / .081 | .430 / .171 / .165 / .082 / .078 |
+| Orphans met / taken in | 214 / 101 | 480 / 266 |
+
+| What failed (held-out, per 1,000 person-years) | |
+|---|---|
+| Wear: blood, heart | 2.97 |
+| Injury: blood, a limb bleeding (hands, legs, feet, arms) | 5.66 |
+| Injury: blood, other parts | 1.33 |
+| Sickness: blood, wound fever after a bleed | about 0.6 |
+| Wear: breathing, lung | under 0.02 |
+
+| The unable, held out (10 per village made unable, 1 year) | Kindest five villages | Hardest five villages |
+|---|---|---|
+| Mean `good` | +267 | −249 |
+| Alive after the year | 195 of 200 (0.975) | 182 of 200 (0.910) |
+| Starved | 4 | 18 |
+
+Hurt includes scars and wear, so at any time about a third of people carry a mark, and 0.13% are sick. One outbreak of the largest kind, salt 3, village 4, sick per day around its peak: 3,2,2,2,3,5,4,3,4,6,5,6,4,7,8,9,9,14,16,18,21,19,17,17,14,16,15,14,12,9,8,8,6,5,4,… down to 0.
+
+Total deaths land at 11.2 per 1,000 person-years, inside the 10 to 16 aimed for and a little under the 12.8 before. Injury now does about two thirds of what the mishap dice did. Heart wear kills twice as many as the old age dice did. The 5-year cohort is mostly young founders, so wear will matter more in longer runs. Orphans doubled because injury deaths now fall on working-age parents.
+
+Still weak:
+- Sickness kills almost only through wound fever on top of a bleed. Chill and flux rarely kill healthy people, and flux kills nobody, because digestion is not fatal.
+- Mending lowered all deaths in the gate's outbreak (control 305, mended 250; 22 villages fewer, 11 more) but not sickness deaths (12 against 15). A mending during the rise only lowers where the rise ends.
+- People made unable by chance are rare (a handful per run), because moving and handling are "min" capacities and one lost leg leaves moving at half. The comparison above therefore makes them on purpose.
+- Every body number is a first pass. Cost is 2.4 to 2.5 ms per local day at 10,000 (best of three; 2.05 before).
+
+**Moving the elk onto the same data later.** The elk already mean the same things. `FBodyEvent` is a mark, `FOrganState::Capacity` is a part's state, and `FOrganKit` hearts are a group. A quadruped plan in `folk-bodies.json` could name the elk organs, with capacities for moving, breathing, blood and digestion scaling the elk rules. `FVitalBody::Evaluate` would then call `FolkEvaluate` over the elk's marks, and `FOrganKit` would become plan rows. Two things need care: the elk combine sickness by multiplying, and their rules are not yet read through one `Scale`. Their behaviour must not move, so it needs its own before-and-after gate. The module now builds without unity files, because several existing files share file-scope names.
 
 ## Day Zero · Let there be light
 
