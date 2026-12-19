@@ -10,6 +10,30 @@ The creatures are nobodies doing village work. They learn, discover resources an
 
 Fauna and thinking beings have limbs and organs that do things, as in RimWorld. Implants, bionics and surgery let them upgrade themselves; doctrines for and against that should emerge from their souls, and so should what follows from it.
 
+## The individual (owner, 2026-12-19)
+
+Logic first. On screen a person is a plain circle and a body is a list; nobody designs how folk look until the owner says so. One baseline humanoid comes first. Elves, orcs, humans, dwarfs, gnomes and halflings come later as rows of the same data, never as code.
+
+Every person carries one sheet. Each line is real stored state or is derived from it; nothing on the sheet is a label that code branches on.
+
+| Part | What it holds | State today |
+|---|---|---|
+| Kin | id, mother, father, birth, partner, children, household (who shares a pantry), house (a line of descent with a founder) | parents, partner, children exist; house does not |
+| Genes | two copies of every gene, one from each parent, with small exact mutation (`Allele.h`) | not built; the elk have one herd-level trait (`FRangeGenes`) |
+| Traits | what the genes express: body (strength, stamina, size, pace of ageing, fertility, senses, hardiness) and mind (learning, memory, deftness). A trait word ("Strong", "Frail") is only a name for a strong expression | not built |
+| Kind | a template row: a starting spread for every gene, a body plan, a pace of life. Two kinds can have children if their pair row allows it; the child mixes gene by gene | not built |
+| Body | parts and organs from the kind's body plan. Each part supplies capacities (sight, moving, handling, breathing, blood, digestion, thought, speech, bearing young). A healthy body stores nothing; a wound, sickness, loss, wear of age or implant is an event on a part (`Vitality.h` pattern). Capacities scale work, needs and survival | elk only, with a fixed seven-part list |
+| Soul | ten SoulSketcher axes, stored and inherited. Axes drift from experience, as SoulSketcher states; drift is an event with a cause, never a timer | stored and inherited; no drift |
+| Mind | studies known, skill per trade, and a short memory of what happened to them and who did it | knowledge and skills exist; no memory |
+| Bonds and loyalties | a short capped list of ties, each to a person (kin, partner, friend, teacher, rival, enemy) or to a group (household, house, village, later guild, faith, realm) or to a god. A tie has a strength and a sign, is made and moved by events, and tilts the worth of options toward or against its target. Belief in a god is a tie to that god | not built |
+| Holdings and standing | what they own (pantry, tools, later a home, land, heirlooms) and who inherits it by a rule that is data. Standing is what others' ties to them add up to; a leader is whoever the ties point at, never an appointed role | pantry and tools exist |
+
+Later on the same sheet: abilities (the rogue and mage things) are techniques in heads gated by traits; implants are body events with their own weaknesses; a doctrine is what a group's souls and ties add up to.
+
+Budget: at most 256 bytes for the fixed person record; rare things (body events, memories) live in a sparse list per village; ties are capped per person. State the measured size and cost per person with every step.
+
+Build order, one step per brief (do only the step your brief names): lives that make sense (hunger, asking, soul expression); heredity (genes, traits, kinds, houses); body (plans, capacities, wounds, illness, age); ties (bonds, loyalties, standing, belief). After that: adversaries, travel and trade, abilities, implants.
+
 ## Laws every change follows
 
 1. **Every creature is an individual with a stored soul.** Its record (id, parents, birth, soul, needs, skills, knowledge, body history) is saved and its soul is inherited. A crowd that is only a head-count or a dice roll is a defect.
