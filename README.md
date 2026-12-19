@@ -607,7 +607,7 @@ What follows from it here:
 - Upbringing is its own cause: each day of raising one's own child moves the child toward the raiser's current soul by `upbringing.share` of the gap, at most `upbringing.most` (2% and 3 points). SoulSketcher is silent on upbringing.
 - Receipts: every drift fires the `Drifted` hook. Current minus inborn equals the sum of a person's drift receipts (gate: 1,021 of 1,021 people closed). The journal shows "born ... / now ..." and what moved it; `-FolkLife` names the moves season by season; the chronicle prints each year's village mean per axis and what moved it most.
 
-**A say in courtship.** The courted person answers through the `courted` situation in `folk-situations.json` (`court` against `decline-suitor`), picked like a food request. Worth comes from regard and standing toward the suitor (`folk-ties.json` weights), their own longing, mood and memory tilts. A fresh loss tilts against it (`lost-partner` tilt `decline-suitor +220` while the grief is felt). A refusal is the tie event `declined`: the suitor remembers "turned down", the decliner remembers "declined". Without the situation (the control), the old path says yes always.
+**A say in courtship.** The courted person answers through the `courted` situation in `folk-situations.json` (`court` against `decline-suitor`), picked like a food request. Worth comes from regard and standing toward the suitor (`folk-ties.json` weights), their own longing, mood and memory tilts. A fresh loss tilts against it: while a partner's death is still felt, `lost-partner` tilts `decline-suitor` by +220 and `court` by -400, so the bereaved neither accept nor go courting soon. A refusal is the tie event `declined`: the suitor remembers "turned down", the decliner remembers "declined". Without the situation (the control), the old path says yes always.
 
 **People differ more.** `folk-kinds.json`: gene spread 96 and pool spread 24 (were 40 and 8). The genes of survival keep spread 40: frost and vigour (hardiness), span (ageing), brood (fertility). At 96 wear and sickness deaths doubled (`SoulsLab/ChangeOldSpread`). Strength's range in `folk-genes.json` widened to 0.45 to 1.6.
 
@@ -625,41 +625,42 @@ Five years:
 
 | | Souls | `NoChange` |
 |---|---|---|
-| births | 8,836 | 7,592 |
-| starved | 198 (0.91 per 1,000 person-years) | 111 (0.51) |
-| exposure deaths | 204 (0.94) | 0 |
-| injury deaths | 534 | 549 |
-| wear deaths | 780 | 683 |
-| sickness deaths | 221 | 116 |
-| lessons | 59,147 | 65,928 |
-| gifts | 46,424 | 47,881 |
-| takes | 764 | 607 |
-| ties per person | 2.43 | 2.44 |
+| births | 8,800 | 7,592 |
+| starved | 199 (0.91 per 1,000 person-years) | 111 (0.51) |
+| exposure deaths | 205 (0.94) | 0 |
+| injury deaths | 565 | 549 |
+| wear deaths | 767 | 683 |
+| sickness deaths | 261 | 116 |
+| lessons | 59,317 | 65,928 |
+| gifts | 47,573 | 47,881 |
+| takes | 767 | 607 |
+| ties per person | 2.44 | 2.44 |
+| mood mean | 5.02 | 5.65 |
 
 Twenty-five years:
 
 | | Souls | `NoChange` |
 |---|---|---|
-| starved per 1,000 person-years | 3.89 | 2.84 |
-| exposure | 1.62 | 1.22 |
-| wear | 9.32 | 10.42 |
-| share without a bed, year 25 | 22% | 73% |
-| mood, year 25 | -6.0 | -14.4 |
+| starved per 1,000 person-years | 3.66 | 2.84 |
+| exposure | 1.58 | 1.22 |
+| wear | 9.39 | 10.42 |
+| share without a bed, year 25 | 23% | 73% |
+| mood, year 25 | -5.9 | -14.4 |
 | Gini of household stores, year 25 | 0.31 | 0.49 |
-| pairings / births | 22,742 / 50,227 | 18,715 / 43,287 |
+| pairings / births | 22,321 / 49,852 | 18,715 / 43,287 |
 
-- How much souls move: village means move little. Over 25 years the mean moved 18 points toward Xenophilic (on ±1000: visits and being fed) and 4 toward Good, against 5 or less from births and deaths. Over 25 years a single village moves up to 158 points on one axis, mostly from who is born and who dies. Single people move far: the most vengeful drift is +759 (robbed by one neighbour about 50 times), the most good +588.
+- How much souls move: village means move little. Over 25 years the mean moved 16 points toward Xenophilic (on ±1000: visits and being fed) and 4 toward Good, against 5 or less from births and deaths. Over 25 years a single village moves up to 158 points on one axis, mostly from who is born and who dies. Single people move far: the most vengeful drift is +795 (robbed by one neighbour about 50 times), the most good +541.
 - What limits it: the ±15 per happening and the gates. A person meets only a few drifting events a season, so the mean barely moves while individuals with a repeated story move a lot.
-- Courtship: about 33% of offers are declined in five years (80% by the freshly bereaved, 22% by others). Widows remarry faster than under always-yes (median 34 days against 43), because they are courted more often.
+- Courtship: 41% of offers are declined in five years (91% by the freshly bereaved, 22% by others). The answer equals the pick every time (8,931 of 8,931). The bereaved pair again later than under always-yes: median 66 days against 43 over five years, 81 against 96 over 25 years. Pairings rise (4,823 against 3,383) and so do births (8,800 against 7,592); I did not trace why pairings rise.
 - Traits: strength 10th/90th percentile 0.81/1.20 (was 0.94/1.06), learning 0.83/1.22. Village strength means span 0.92 to 1.11. Stat points: 10th percentile 7, 90th 14; 3 or fewer 0.5%, 18 or more 0.4%.
-- The weakest strength tenth starves most over 25 years (4.7 per 1,000 against 3.2 for the strongest), and is given the most food by neighbours (57,000 gifts against 32,000). The strongest tenth teaches and leads more (22 leaders against 8). Under `Hardship` the weakest tenth starves at 71 per 1,000 against 38.
+- The weakest strength tenth starves most over 25 years (4.5 per 1,000 against 2.8 for the strongest), and is given the most food by neighbours (56,000 gifts against 33,000). The strongest tenth teaches and leads more (31 leaders against 8). Under `Hardship` the weakest tenth starves at 74 per 1,000 against 35.
 - Callings: 5.3 distinct per village (4.0 before). "Master brewer" still holds 85% of adults with a calling.
-- Cost: a day at 10,000 costs 0.70 ms on every worker (NoChange 0.63; guard 1.5) and 5.38 ms on one worker (NoChange 4.67; guard 6.0). Household beds are most of the added cost: 0.59 of the 0.71 ms on one worker, timed against `SoulsLab/ChangeVillageBeds`.
+- Cost: a day at 10,000 costs 0.68 to 0.70 ms on every worker (NoChange 0.63 to 0.64; guard 1.5) and 5.38 to 5.77 ms on one worker across quiet runs (NoChange 4.67 to 4.79; guard 6.0). Household beds are most of the added cost: 0.59 of the 0.71 ms on one worker, timed against `SoulsLab/ChangeVillageBeds`. The one-worker margin to the guard is thin.
 
 Still weak:
-- Starvation over 25 years is higher than the control (3.89 against 2.84 per 1,000 person-years): more births, and the weakest starve more.
+- Starvation over 25 years is higher than the control (3.66 against 2.84 per 1,000 person-years): more births, and the weakest starve more. Sickness deaths over five years doubled (261 against 116).
 - A chronic thief can rob one neighbour for two years; the victim's soul moves, nothing else happens. That waits for conflict.
-- Mood still falls with village age (5.0 in year 1, -6.0 in year 25), now mostly from the one in five without a bed: wood regrows but slowly.
+- Mood still falls with village age (5.0 in year 1, -5.9 in year 25), now mostly from the one in five without a bed: wood regrows but slowly.
 - A tie to a house can flip and form again within days ("began to resent house X" twice).
 
 ## Day Zero · Let there be light

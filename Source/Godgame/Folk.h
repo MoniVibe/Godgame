@@ -283,7 +283,7 @@ struct FFolkDayPart
 };
 // The kin a roofless adult lodges with, indexed once a day (Homes): the lowest slot of a living, bedded adult per
 // mother id and per father id. Gives exactly the answers of RoofOf's scan over the village.
-struct FRoofKin { TMap<int32,int16> ByMother,ByFather; void Build(const struct FFolkMap& M,const FSettlement& V); };
+struct FRoofKin { TMap<int32,int16> ByMother,ByFather; bool Built=false; void Build(const struct FFolkMap& M,const FSettlement& V); };
 struct FFolkMap
 {
     int Seed=0,World=-1,DaysPerYear=0,Day=0,Next=1;
@@ -341,7 +341,7 @@ struct FFolkMap
     void Upbring(FSettlement& V,int Raiser,int Child);           // a raising day nudges the child toward the raiser's current soul
     void Homes(FSettlement& V) const; // each person's Cover from their household's beds and members (household beds only)
     int HouseholdOf(const FSettlement& V,int Slot) const; // the slot whose beds the person sleeps under (themselves, partner pair's lower slot, or their provider's)
-    int RoofOf(const FSettlement& V,int Slot,int Step,const struct FRoofKin* Kin=nullptr) const; // HouseholdOf's search, Step providers up; Kin answers the kin scan from an index
+    int RoofOf(const FSettlement& V,int Slot,int Step,struct FRoofKin* Kin=nullptr) const; // HouseholdOf's search, Step providers up; Kin answers the kin scan from an index
     void Meters(FSettlement& V,int Slot,bool& Event); // daily (Live): meters rise and household eases land; a crossed wake wakes a decision
     // Ties. Regard is the derived kinship base plus the stored event part, faded to today. Target is packed (TieTarget);
     // Hint is the target person's slot if known (-1 looks it up from the store or the ledger).

@@ -355,6 +355,8 @@ struct FLifeBook
     int Made=0,Asked=0;
     // Takings within a season, per person: the first is told on its day, the rest are counted into the season line.
     TMap<int32,TPair<int,float>> RobbedBy,Robbed;
+    TMap<int32,int> LastRaised; // raiser -> the last day counted (one count a day, though every axis moves)
+    TMap<int32,int> RaisedBy; // days of upbringing this season, per raiser (their moves are told as one cause, "upbringing")
     TMap<int32,FString> Why;      // the last thing that passed between them, in words
     TMap<int32,EDeath> Cause;     // the cause of each death in the village, as it happens
     // Soul drift, from the drift hook (exact receipts): this season's moves per axis and cause, and the whole life's.
@@ -363,19 +365,23 @@ struct FLifeBook
     void Line(const FString& S){Text+=S;Text+=TEXT("\n");}
 };
 // "more Vengeful +12 (robbed twice, turned away when hungry once)", strongest first; empty when nothing moved.
-FString SoulMoves(TMap<FString,int>* Moves,TMap<FString,int>* Times)
+FString SoulMoves(TMap<FString,int>* Moves,TMap<FString,int>* Times,int Most=SoulAxes)
 {
     TArray<FString> Out;
     int Order[SoulAxes];for(int A=0;A<SoulAxes;A++)Order[A]=A;
     auto Sum=[&](int A){int S=0;for(const auto& K:Moves[A])S+=K.Value;return S;};
     Algo::StableSort(Order,[&](int X,int Y){return FMath::Abs(Sum(X))>FMath::Abs(Sum(Y));});
+    int Told=0,Rest=0;
     for(const int A:Order){
         const int S=Sum(A);
         if(!S)continue;
+        if(Told>=Most){Rest++;continue;}
+        Told++;
         TArray<FString> Why;
         for(const auto& K:Moves[A])if((K.Value>0)==(S>0))Why.Add(K.Key+TEXT(" ")+FolkTimes(Times[A].FindRef(K.Key)));
         Out.Add(FString::Printf(TEXT("more %s %+d (%s)"),*::FolkPoleWord(A,S>0),S,*FString::Join(Why,TEXT(", "))));
     }
+    if(Rest)Out.Add(FString::Printf(TEXT("a little on %d more"),Rest));
     return FString::Join(Out,TEXT("; "));
 }
 FString SoulSummary(FLifeBook& B,const FFolk& F)
@@ -407,6 +413,7 @@ void Flush(FLifeBook& B,const FFolkMap& M,const FSettlement& V)
     if(B.GotFrom.Num())Parts.Add(TEXT("was given food by ")+Tally(R,V,B.GotFrom));
     if(B.Asked)Parts.Add(FString::Printf(TEXT("asked for food %s"),*Times(B.Asked)));
     if(B.Made)Parts.Add(FString::Printf(TEXT("made things %s"),*Times(B.Made)));
+    if(B.RaisedBy.Num())Parts.Add(TEXT("was raised by ")+Tally(R,V,B.RaisedBy).Replace(TEXT(" once"),TEXT(" one day")).Replace(TEXT(" times"),TEXT(" days")).Replace(TEXT(" twice"),TEXT(" two days")));
     for(const auto& K:B.RobbedBy)if(K.Value.Key>1)Parts.Add(FString::Printf(TEXT("had food taken from their pantry by %s %s, %.0f food in all"),*FolkName(R,V,K.Key),*Times(K.Value.Key),K.Value.Value));
     for(const auto& K:B.Robbed)if(K.Value.Key>1)Parts.Add(FString::Printf(TEXT("took food from %s's pantry %s, %.0f food in all"),*FolkName(R,V,K.Key),*Times(K.Value.Key),K.Value.Value));
     const int Year=FMath::Max(1,M.DaysPerYear);
@@ -424,11 +431,11 @@ void Flush(FLifeBook& B,const FFolkMap& M,const FSettlement& V)
     }
     for(int K=0;K<Parts.Num();K++)Line+=FString::Printf(TEXT("%s%s"),K?TEXT("; "):TEXT(" "),K?*Parts[K]:*(Parts[K].Left(1).ToUpper()+Parts[K].Mid(1)));
     if(Parts.Num())Line+=TEXT(".");
-    const FString Moves=SoulMoves(B.Season_,B.SeasonTimes);
+    const FString Moves=SoulMoves(B.Season_,B.SeasonTimes,3);
     if(!Moves.IsEmpty())Line+=TEXT(" Grew ")+Moves+TEXT(".");
     for(int A=0;A<SoulAxes;A++){B.Season_[A].Reset();B.SeasonTimes[A].Reset();}
     B.Line(Line);
-    B.Visited.Reset();B.Hosted.Reset();B.GaveTo.Reset();B.GotFrom.Reset();B.Taught.Reset();B.Learned.Reset();B.RobbedBy.Reset();B.Robbed.Reset();B.Made=B.Asked=0;
+    B.Visited.Reset();B.Hosted.Reset();B.GaveTo.Reset();B.GotFrom.Reset();B.Taught.Reset();B.Learned.Reset();B.RobbedBy.Reset();B.Robbed.Reset();B.RaisedBy.Reset();B.Made=B.Asked=0;
 }
 void Attach(FLifeBook& B,FFolkMap& M)
 {
@@ -540,11 +547,13 @@ void Attach(FLifeBook& B,FFolkMap& M)
         default: break;
         }
     };
-    M.Drifted=[&B,&R,Mine,Name](const FSettlement& V,const FFolk& H,int Row,int32 About,int Axis,int Delta,int Times){
+    M.Drifted=[&B,&M,&R,Mine,Name](const FSettlement& V,const FFolk& H,int Row,int32 About,int Axis,int Delta,int Times){
         if(!Mine(V)||B.Dead||H.Life.Id!=B.Id)return;
-        const FString Cause=Row>=0?R.Mind.Memories[Row].Cause:TEXT("raised by ")+Name(V,About);
+        // Upbringing is one cause in the soul lines; who raised them, and on how many days, is told beside it.
+        const FString Cause=Row>=0?R.Mind.Memories[Row].Cause:FString(TEXT("upbringing"));
         B.Season_[Axis].FindOrAdd(Cause)+=Delta;B.Life_[Axis].FindOrAdd(Cause)+=Delta;
         B.SeasonTimes[Axis].FindOrAdd(Cause)++;B.LifeTimes[Axis].FindOrAdd(Cause)++;
+        if(Row<0){int& Last=B.LastRaised.FindOrAdd(About,-1);if(Last!=M.Day){Last=M.Day;B.RaisedBy.FindOrAdd(About)++;}}
     };
     M.Dying=[&B,&M,Mine,Name,Day](const FSettlement& V,int Slot,EDeath Cause){
         if(!Mine(V))return;

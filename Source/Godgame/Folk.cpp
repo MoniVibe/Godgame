@@ -1591,7 +1591,7 @@ static bool RoofBedded(const FSettlement& V,int X){const int P=RoofPartner(V,X);
 void FRoofKin::Build(const FFolkMap& M,const FSettlement& V)
 {
     // The lowest slot of a living, bedded adult per mother id and per father id: the kin search's answers in one pass.
-    ByMother.Reset();ByFather.Reset();
+    ByMother.Reset();ByFather.Reset();Built=true;
     for(int K=0;K<V.Folk.Num();K++){
         const auto& C=V.Folk[K];
         if(!C.Alive()||!M.Adult(C)||!RoofBedded(V,K))continue;
@@ -1599,7 +1599,7 @@ void FRoofKin::Build(const FFolkMap& M,const FSettlement& V)
         if(C.Father&&!ByFather.Contains(C.Father))ByFather.Add(C.Father,int16(K));
     }
 }
-int FFolkMap::RoofOf(const FSettlement& V,int S,int Step,const FRoofKin* Kin) const
+int FFolkMap::RoofOf(const FSettlement& V,int S,int Step,FRoofKin* Kin) const
 {
     auto Couple=[&](int X){const int P=RoofPartner(V,X);return P>=0?FMath::Min(X,P):X;};
     auto Bedded=[&](int X){return RoofBedded(V,X);};
@@ -1615,6 +1615,7 @@ int FFolkMap::RoofOf(const FSettlement& V,int S,int Step,const FRoofKin* Kin) co
             // A grown child first, then a sibling (a shared mother or father), the lowest slot of each.
             int Child=-1,Sibling=-1;
             if(Kin){
+                if(!Kin->Built)Kin->Build(*this,V); // built the first time a roofless adult needs it, once a day
                 auto Low=[](const TMap<int32,int16>& Map,int32 Key,int Was){const int16* K=Key?Map.Find(Key):nullptr;return K&&(Was<0||*K<Was)?int(*K):Was;};
                 Child=Low(Kin->ByFather,F.Life.Id,Low(Kin->ByMother,F.Life.Id,-1));
                 Sibling=Low(Kin->ByFather,F.Father,Low(Kin->ByMother,F.Life.Parent,-1));
@@ -1638,7 +1639,7 @@ void FFolkMap::Homes(FSettlement& V) const
     const int N=V.Folk.Num();
     TArray<int16,TInlineAllocator<512>> Head;Head.SetNumUninitialized(N);
     TArray<uint16,TInlineAllocator<512>> Members;Members.SetNumZeroed(N);
-    FRoofKin Kin;Kin.Build(*this,V);
+    FRoofKin Kin;
     for(int I=0;I<N;I++){
         if(!V.Folk[I].Alive()){Head[I]=-1;continue;}
         Head[I]=int16(RoofOf(V,I,0,&Kin));
