@@ -26,12 +26,13 @@ struct FFolkLaw
     // Food.
     double RationUnits=1,ChildRation=.6,SpoilPerDay=.035,ComfortPantryDays=8,SurplusPantryDays=14,KeepPantryDays=6;
     int StarveDays=4; // consecutive unfed local days
-    // Households: a provider keeps this many of their own rations when a dependant draws on their pantry.
-    double KeepOwnRations=1;
+    // Households: a provider keeps this many of their own rations when a dependant draws on their pantry
+    // (a day's ration and what spoils overnight, with room to spare).
+    double KeepOwnRations=1.5;
     // Asking for food: the food need (thousandths) from which a person may ask. A neighbour who can be
     // asked holds AskSpareDays of their own household's rations, keeps AskKeepDays and gives up to
-    // AskGiftDays of the asker's. A refused or empty search waits AskWaitDays.
-    int AskNeedQ=850,AskWaitDays=2;
+    // AskGiftDays of the asker's.
+    int AskNeedQ=850;
     double AskSpareDays=5,AskKeepDays=3,AskGiftDays=3;
     // Forage: capacity in food units at the reference habitat rate, logistic regrowth per growing day.
     double ForageUnits=24000,ReferenceForageRate=.05,MinForageScale=.45,MaxForageScale=1.8,RainReference=.5;

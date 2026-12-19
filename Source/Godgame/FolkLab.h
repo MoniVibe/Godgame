@@ -10,7 +10,7 @@ struct FFolkLabLaw
 {
     double FamineReach=.1;    // forage reach (FFolkMap Work) below this is exhausted
     double ReachableReach=.25; // at or above this, standing forage is within reach
-    int Records=10;           // starvation records logged in full per run
+    int Records=3;            // starvation records logged in full per case and run
 };
 inline constexpr FFolkLabLaw FolkLabLaw{};
 struct FFolkCohort
@@ -29,15 +29,18 @@ struct FFolkCohort
     TArray<int64> Picked;    // per option, in its own situation
     TArray<int32> StarvePick,StarveRunner; // per option, plus a last slot for none: the responsible adult's receipt
     TArray<int64> Offered,Chosen; // option*Bins+match bin
+    TArray<int64> Contested,ContestedChosen,Only; // the same for decisions with at least two options; per option, offers as the only option
     struct FVillage
     {
         double Good=0,Bold=0,PersonYears=0; // founders' mean souls
+        int Explored=0; // local day every nearby source had been explored, 0 if not yet
         int Starved=0,Shares=0,Keeps=0,Given=0,Refused=0,TakenIn=0,Left=0,Explores=0,Finds=0;
     };
     TArray<FVillage> Villages;
     TArray<FString> Records;
+    int Kept[int(EStarveCase::Count)]{}; // records kept per case
     void Add(const FFolkCohort& O);
-    double Lean(int Option) const;  // choice share in the top match third over the bottom third; -1 when unmeasured
+    double Lean(int Option,bool OnlyContested=false,double* Rates=nullptr) const; // Rates: bottom-third rate, top-third rate, mean match // choice share in the top match third over the bottom third; -1 when unmeasured
     double Share(int Option) const; // picks over decisions in the option's situation
 };
 int FolkSituationOf(int Option); // first folk situation that offers the option, -1 if none

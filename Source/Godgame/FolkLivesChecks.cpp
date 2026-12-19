@@ -40,12 +40,12 @@ void FFolkCohort::Add(const FFolkCohort& O)
     for(int I=0;I<4;I++)StarveAge[I]+=O.StarveAge[I];
     auto Sum=[](auto& A,const auto& B){if(A.Num()<B.Num())A.SetNumZeroed(B.Num());for(int I=0;I<B.Num();I++)A[I]+=B[I];};
     Sum(Decisions,O.Decisions);Sum(Picked,O.Picked);Sum(StarvePick,O.StarvePick);Sum(StarveRunner,O.StarveRunner);
-    Sum(Offered,O.Offered);Sum(Chosen,O.Chosen);
+    Sum(Offered,O.Offered);Sum(Chosen,O.Chosen);Sum(Contested,O.Contested);Sum(ContestedChosen,O.ContestedChosen);Sum(Only,O.Only);
 }
-double FFolkCohort::Lean(int Option) const
+double FFolkCohort::Lean(int Option,bool OnlyContested,double* Rates) const
 {
     if((Option+1)*Bins>Offered.Num())return -1;
-    const int64* Off=&Offered[Option*Bins];const int64* Ch=&Chosen[Option*Bins];
+    const int64* Off=&(OnlyContested?Contested:Offered)[Option*Bins];const int64* Ch=&(OnlyContested?ContestedChosen:Chosen)[Option*Bins];
     double Total=0;
     for(int B=0;B<Bins;B++)Total+=Off[B];
     if(Total<300)return -1;
@@ -61,6 +61,7 @@ double FFolkCohort::Lean(int Option) const
         return C/FMath::Max(1.,O);
     };
     const double Low=Rate(false),High=Rate(true);
+    if(Rates){Rates[0]=Low;Rates[1]=High;double M=0;for(int B=0;B<Bins;B++)M+=Off[B]*(B-Span);Rates[2]=M/Total;}
     return Low>0?High/Low:High>0?99.:-1.;
 }
 double FFolkCohort::Share(int Option) const
@@ -75,6 +76,7 @@ void FolkLabAttach(FFolkMap& Map,FFolkCohort& C)
     C.Decisions.SetNumZeroed(R.Policy.Situations.Num());C.Picked.SetNumZeroed(Options);
     C.StarvePick.SetNumZeroed(Options+1);C.StarveRunner.SetNumZeroed(Options+1);
     C.Offered.SetNumZeroed(Options*FFolkCohort::Bins);C.Chosen.SetNumZeroed(Options*FFolkCohort::Bins);
+    C.Contested.SetNumZeroed(Options*FFolkCohort::Bins);C.ContestedChosen.SetNumZeroed(Options*FFolkCohort::Bins);C.Only.SetNumZeroed(Options);
     C.Villages.SetNum(Map.Villages.Num());
     C.Founded=Map.Living();
     for(int I=0;I<Map.Villages.Num();I++){
@@ -91,8 +93,9 @@ void FolkLabAttach(FFolkMap& Map,FFolkCohort& C)
         C.Decisions[Situation]++;
         for(const auto& Choice:Choices){
             const int Bin=FMath::Clamp(P.Match(F.Soul,P.Options[Choice.Option].Tags)+FFolkCohort::Span,0,FFolkCohort::Bins-1);
-            C.Offered[Choice.Option*FFolkCohort::Bins+Bin]++;
-            if(F.Pick==Choice.Option)C.Chosen[Choice.Option*FFolkCohort::Bins+Bin]++;
+            C.Offered[Choice.Option*FFolkCohort::Bins+Bin]++;if(Choices.Num()>1)C.Contested[Choice.Option*FFolkCohort::Bins+Bin]++;
+            if(F.Pick==Choice.Option){C.Chosen[Choice.Option*FFolkCohort::Bins+Bin]++;if(Choices.Num()>1)C.ContestedChosen[Choice.Option*FFolkCohort::Bins+Bin]++;}
+            if(Choices.Num()==1)C.Only[Choice.Option]++;
         }
         if(F.Pick==255)return;
         C.Picked[F.Pick]++;
@@ -138,11 +141,11 @@ void FolkLabAttach(FFolkMap& Map,FFolkCohort& C)
             const auto& P=*Providers[K];
             C.StarvePick[P.Pick<Options?P.Pick:Options]++;C.StarveRunner[P.Runner<Options?P.Runner:Options]++;
         }
-        if(C.Records.Num()<Lab.Records){
+        if(C.Kept[int(Case)]++<Lab.Records){
             FString Picks;
             for(int K=0;K<N;K++)Picks+=FString::Printf(TEXT(" %s>%s"),Id(Providers[K]->Pick),Id(Providers[K]->Runner));
-            C.Records.Add(FString::Printf(TEXT("day=%d village=%d age_years=%.1f kin=%d own_food=%.2f household_food=%.2f forage_cover=%.3f reach=%.3f granary=%.1f pantries=%.1f living=%d case=%s receipts=%s"),
-                Map.Day,int(&V-Map.Villages.GetData()),Years,Kin,F.Food,Household,V.ForageCap>0?V.Forage/V.ForageCap:0.,Reach,V.Granary,Pantries,V.Living,
+            C.Records.Add(FString::Printf(TEXT("day=%d village=%d age_years=%.1f own_pick=%s own_wait=%d kin=%d own_food=%.2f household_food=%.2f forage_cover=%.3f reach=%.3f granary=%.1f pantries=%.1f living=%d case=%s receipts=%s"),
+                Map.Day,int(&V-Map.Villages.GetData()),Years,Id(F.Pick),F.Wait,Kin,F.Food,Household,V.ForageCap>0?V.Forage/V.ForageCap:0.,Reach,V.Granary,Pantries,V.Living,
                 CaseNames[int(Case)],Picks.IsEmpty()?TEXT(" none"):*Picks));
         }
     };
@@ -154,6 +157,7 @@ void FolkLabAdvance(FFolkMap& Map,int Goal,FFolkCohort& C)
         for(int I=0;I<Map.Villages.Num();I++){
             const double PY=double(Map.Villages[I].Living)/Map.DaysPerYear;
             C.Villages[I].PersonYears+=PY;C.PersonYears+=PY;
+            if(!C.Villages[I].Explored&&Map.Villages[I].Found>=FFolkLaw::NearbySources)C.Villages[I].Explored=Map.Day;
         }
     }
     C.Days=Map.Day;
@@ -194,13 +198,15 @@ void FolkLabLog(const FString& Label,const FFolkCohort& C)
     for(int O=0;O<R.Policy.Options.Num();O++){
         const int S=FolkSituationOf(O);
         if(S<0)continue;
-        UE_LOG(LogTemp,Display,TEXT("Folk lab %s option=%s situation=%s picked=%lld share=%.4f lean=%.3f"),*Label,Id(O),*R.Policy.Situations[S].Id,
-            C.Picked.IsValidIndex(O)?C.Picked[O]:0,C.Share(O),C.Lean(O));
+        double Rates[3]{};C.Lean(O,false,Rates);
+        int64 Offers=0;for(int B=0;B<FFolkCohort::Bins&&(O+1)*FFolkCohort::Bins<=C.Offered.Num();B++)Offers+=C.Offered[O*FFolkCohort::Bins+B];
+        UE_LOG(LogTemp,Display,TEXT("Folk lab %s option=%s situation=%s offered=%lld only_option=%lld picked=%lld pick_rate=%.3f share=%.4f lean=%.3f contested_lean=%.3f low_third_rate=%.3f high_third_rate=%.3f mean_match=%.1f"),*Label,Id(O),*R.Policy.Situations[S].Id,Offers,C.Only.IsValidIndex(O)?C.Only[O]:0,
+            C.Picked.IsValidIndex(O)?C.Picked[O]:0,double(C.Picked.IsValidIndex(O)?C.Picked[O]:0)/FMath::Max<int64>(1,Offers),C.Share(O),C.Lean(O),C.Lean(O,true),Rates[0],Rates[1],Rates[2]);
     }
 }
 void FolkLabVillages(const FString& Label,const TArray<const FFolkCohort*>& Runs)
 {
-    struct FGroup {double PY=0;int Villages=0,Starved=0,Shares=0,Keeps=0,Given=0,Refused=0,TakenIn=0,Left=0,Explores=0,Finds=0;double Soul=0;};
+    struct FGroup {double PY=0,Explored=0;int Villages=0,Starved=0,Shares=0,Keeps=0,Given=0,Refused=0,TakenIn=0,Left=0,Explores=0,Finds=0;double Soul=0;};
     auto Pool=[&](bool ByGood,bool High){
         FGroup G;
         for(const auto* C:Runs){
@@ -211,7 +217,7 @@ void FolkLabVillages(const FString& Label,const TArray<const FFolkCohort*>& Runs
             for(int K=0;K<FMath::Min(5,Order.Num());K++){
                 const auto& V=C->Villages[Order[K]];
                 G.PY+=V.PersonYears;G.Villages++;G.Starved+=V.Starved;G.Shares+=V.Shares;G.Keeps+=V.Keeps;G.Given+=V.Given;G.Refused+=V.Refused;
-                G.TakenIn+=V.TakenIn;G.Left+=V.Left;G.Explores+=V.Explores;G.Finds+=V.Finds;G.Soul+=ByGood?V.Good:V.Bold;
+                G.TakenIn+=V.TakenIn;G.Left+=V.Left;G.Explores+=V.Explores;G.Finds+=V.Finds;G.Soul+=ByGood?V.Good:V.Bold;G.Explored+=V.Explored?V.Explored:C->Days+1;
             }
         }
         return G;
@@ -219,9 +225,9 @@ void FolkLabVillages(const FString& Label,const TArray<const FFolkCohort*>& Runs
     for(int Axis=0;Axis<2;Axis++)for(int High=1;High>=0;High--){
         const auto G=Pool(Axis==0,High!=0);
         const double KPY=FMath::Max(1e-9,G.PY/1000.);
-        UE_LOG(LogTemp,Display,TEXT("Folk lab %s villages by=%s group=%s villages=%d mean_soul=%.0f person_years=%.0f per_kpy shares=%.1f keeps=%.1f given=%.1f refused=%.1f taken_in=%.1f left=%.1f starved=%.1f explores=%.1f finds_per_village=%.2f give_rate=%.3f share_rate=%.3f take_rate=%.3f"),
+        UE_LOG(LogTemp,Display,TEXT("Folk lab %s villages by=%s group=%s villages=%d mean_soul=%.0f person_years=%.0f per_kpy shares=%.1f keeps=%.1f given=%.1f refused=%.1f taken_in=%.1f left=%.1f starved=%.1f explores=%.1f finds_per_village=%.2f explored_by_day=%.1f give_rate=%.3f share_rate=%.3f take_rate=%.3f"),
             *Label,Axis?TEXT("bold"):TEXT("good"),High?TEXT("highest5"):TEXT("lowest5"),G.Villages,G.Soul/FMath::Max(1,G.Villages),G.PY,
-            G.Shares/KPY,G.Keeps/KPY,G.Given/KPY,G.Refused/KPY,G.TakenIn/KPY,G.Left/KPY,G.Starved/KPY,G.Explores/KPY,double(G.Finds)/FMath::Max(1,G.Villages),
+            G.Shares/KPY,G.Keeps/KPY,G.Given/KPY,G.Refused/KPY,G.TakenIn/KPY,G.Left/KPY,G.Starved/KPY,G.Explores/KPY,double(G.Finds)/FMath::Max(1,G.Villages),G.Explored/FMath::Max(1,G.Villages),
             double(G.Given)/FMath::Max(1,G.Given+G.Refused),double(G.Shares)/FMath::Max(1,G.Shares+G.Keeps),double(G.TakenIn)/FMath::Max(1,G.TakenIn+G.Left));
     }
 }
