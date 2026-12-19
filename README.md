@@ -491,9 +491,88 @@ Still weak:
 - Curiosity differs by learning third, but only by 8% (.158 to .170); people learn about a fifth less than with the old constant, because the meter sits lower on average than 450.
 - Loneliness is rare (0.2% of person-days): the company meter is eased by most of village life, so visits come more from idle choice than from need.
 - The kindest villages are slightly less happy than the hardest (3.7 against 4.7); not explained yet.
-- Some injuries happen while resting (the body file gives rest an injury rate), which reads oddly in a life.
+- Some injuries happen while resting (the body file gives rest an injury rate), which reads oddly in a life. (The self step words these as mishaps; see below.)
 - Recovery fires for illness only; wounds that heal form no memory.
 - Every number in the needs and mind files is a first pass.
+
+### The self (2026-12-19)
+
+Part 1 of the individual's self: standing that is earned, a stat sheet, and words the view reads. Ambitions, desires and souls drifting from repeated memories are part 2 and not built.
+
+**Earned standing.** Prestige, as Henrich and Gil-White (2001) describe it, is deference people give freely to someone of valued skill or generosity, and it is not the same as liking. Here every event row in `folk-ties.json` may carry `esteem`: the share of a positive move toward the other person that is esteem.
+- Esteem rows: `thanks` 0.8, `taught` 1.0, `sheltered` 0.6, `hosted` 0.15.
+- Affection only: `helped`, `pupil`, `foster`, the pairing and birth rows, `visitor`.
+- A tie keeps its whole regard, as before, plus the esteem part of it, stored as a share in the same 16 bytes (`FFolkTie::Share`). Both fade together.
+- Standing is what others' esteem toward a person adds up to (`standing.counts: esteem`). Regard as a whole still decides whom people give to, visit and court.
+- An heir receives `heirs.regardShare` of the regard held for the dead, and `heirs.esteemShare` of its esteem. The control `SoulsLab/NoSelf` sets `counts: regard`.
+- There is no age rule for leaders. It is measured instead: no village's most regarded person was a child at the end of five years, before or after.
+
+**The stat sheet** (`folk-stats.json`, `FolkSheet` in `FolkNames.h`) has six derived numbers: Might, Vigour, Finesse, Wits, Senses and Presence.
+- Each row names traits and body capacities with weights.
+- Inborn is the weighted mean of the trait multipliers. Now is inborn times the weighted mean of the capacities, so a mark only ever lowers it.
+- Points are 10 at a multiplier of 1.0, `perUnit` per 1.0, shown within `range`. The sheet names the mark that costs most ("Vigour 9 of 10 (wear of age in the right lung)").
+- The calling is the trade of a person's highest skill with a rank word ("a skilled brewer").
+- No rule reads any of this; the FolkSelf gate scans the rule sources for it.
+
+**Two new traits**, each one gene row (`mien`, `recall`) and one scale rule:
+- `presence` scales the esteem a person's deeds earn;
+- `memory` scales how long a memory's feeling lasts.
+
+New gene rows roll on their own stream keyed by the gene's id (`shared: true` keeps the first ten rows on the village stream). Adding a row moves no other gene: checked against `SoulsLab/NoSelfGenes`, with 10,000 founders and none moved.
+
+**Words.**
+- Need rows carry `label` and `felt`; the context rows (craft, asker, neighbours, mentor) are not felt.
+- The mood word comes from `mood.words` bands in `folk-mind.json` through `FolkMoodWord`.
+- Event sentences carry amounts ("gave 3.0 food to").
+- Memory rows about another person carry the other end's wording (`other`, with `{holder}`), read through `FolkRememberedBy`.
+- A visit is a day event (`EFolkEvent::Visited`), so `LatestDayEvents()` carries it.
+- The journal (Tab) gains Sheet and Calling lines. `-FolkLife` prints the sheet at the start (or at birth) and at the end.
+
+**Four things seen in lives, fixed in data.** Each was measured before and after, held-out salts 3 to 6 over five years, before = `NoSelf`:
+
+| | before | after |
+|---|---|---|
+| adults at full curiosity | 11.5% | 5.5% |
+| child injury deaths per 1,000 child-years (6 to 13) | 15.4 | 0.1 |
+| child injury deaths (under 6) | 9.8 | 0 |
+| discovery share of memory slots | 38.7% | 34.0% |
+| bereavement, pairing, taken-in memories still held | 100% | 100% |
+
+- **Curiosity.** It is now also eased by visiting, teaching, a newborn in the house, a god's act and making things. 97% of those at full had learned nothing in a year. "First visit" and "a product new to its maker" would need a novelty rule, so the eases count every such event.
+- **Child injuries.** The child injury row hit any part at severity up to 1, at the rate of exploring. Children were not doing adult tasks: almost all child injuries come while resting or between tasks. The row now hits mostly limbs, at severity 0.02 to 0.8.
+- **Discoveries.** `keep` dropped from 400 to 200. Life memories were never pushed out.
+- **"Hurt while resting".** That is the `any` injury row: a mishap at any moment without a task row. Memories and lives now word it as "going about the day" or "in a mishap", and name a task only when its own row applies. The hurt memory still lowers the worth of resting for a while; changing that would need a rule.
+
+`NoSelf` keeps the old needs, mind and bodies files, so it reproduces the Mind step's history exactly.
+
+**Teachers (report only).** The top tenth of teachers ask for food about four times as often as other adults: 0.96 against 0.27 asks a year (1.45 against 0.25 before). The most regarded teacher in salt 3 under `NoSelf` (Coredun Brookholt #6459) taught 49 times and asked 53 times, 2.65 times a season.
+
+**Run it:**
+- Gate: `Godgame.Genesis.FolkSelf`.
+- Lab: add `-FolkLab '-FolkLabSalts=3,4,5,6' '-FolkLabYears=5'` for leaders, curiosity, memory slots, injuries and teachers.
+- Lives against the control: `Godgame.Genesis.FolkMind` with `-FolkLab ... -FolkData=SoulsLab/NoSelf`.
+
+**Measured** (held-out, five years, Souls against `NoSelf`):
+
+| | Souls | `NoSelf` |
+|---|---|---|
+| births | 7,645 | 7,648 |
+| injury deaths | 510 | 1,487 |
+| wear deaths | 708 | 646 |
+| sickness deaths | 100 | 138 |
+| starved | 109 (0.50 per 1,000 person-years) | 113 |
+| gifts | 51,925 | 58,805 |
+| lessons | 71,076 | 75,587 |
+| visits | 137,116 | 101,888 |
+| ties per person | 2.48 | 2.53 |
+| mood mean | 4.92 | 4.12 |
+
+Standing correlates with the rest of the house at .125 against .155. A day at 10,000 folk costs 0.70 ms on every worker and 4.69 ms on one.
+
+Still weak:
+- Gifts fell 12% and lessons 6%. More of the day goes to visits (+35%), which now also feed curiosity.
+- A widow may pair again within days of a death; mourning that holds back courting would be a rule.
+- Callings read alike: many long-lived adults end as master brewers.
 ## Day Zero · Let there be light
 
 Press **B** at the Aurum star map before selecting a planet. The default 30-second flight starts inside a molecular cloud. Look for a brightening core, a rotating disk, glowing rock collecting in orbit and the gaps opening between bands of dust. A turquoise ring follows the selected world once its core forms. Choose a destination while the material is gathering, then follow it to the ground. The normal planetary controls take over on landing.
