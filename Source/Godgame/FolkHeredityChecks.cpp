@@ -129,6 +129,7 @@ void Watch(FFolkMap& M,FResemblance& R,int Trait)
         const auto& C=V.Folk[Slot];
         if(!V.Folk.IsValidIndex(C.Mother)||!V.Folk.IsValidIndex(C.Sire))return;
         const double Child=M.Trait(C,Trait),Mid=.5*(M.Trait(V.Folk[C.Mother],Trait)+M.Trait(V.Folk[C.Sire],Trait));
+        M.Later(V,[&R,Child,Mid]{R.Child.Add(Child);R.Mid.Add(Mid);}); // tallied in the ordered part: villages live at the same time
     };
 }
 // d. Lives by kind.
@@ -346,6 +347,7 @@ bool FFolkHeredityCheck::RunTest(const FString& Params)
                 const auto& C=V.Folk[Slot];
                 if(!V.Folk.IsValidIndex(C.Sire)||!Carrier(V.Folk[C.Mother])||!Carrier(V.Folk[C.Sire]))return;
                 const bool Shown=H.Expressed(C,Low)>128;
+                Carried.Later(V,[&Children,&Hidden,Shown]{Children++;Hidden+=Shown;});
             };
             Carried.Advance(2*Year);
             Carried.Born=nullptr;
