@@ -106,6 +106,97 @@ bool FFolkLiveCheck::RunTest(const FString& Params)
         UE_LOG(LogTemp,Display,TEXT("Folk live save file=%s bytes=%lld"),*File,IFileManager::Get().FileSize(*File));
     }
 
+    const auto& Rules=FFolkRules::Shared();
+    const int Year=Map.DaysPerYear;
+    const int Meteor=Rules.Acts.IndexOfByPredicate([](const FFolkActRow& A){return A.Id==TEXT("meteor-gift");});
+    const int Plenty=Rules.Acts.IndexOfByPredicate([](const FFolkActRow& A){return A.Id==TEXT("plenty");});
+    if(!TestTrue(TEXT("God acts load"),Meteor>=0&&Plenty>=0))return false;
+    const int Villages=P.FolkVillages,Members=P.FolkMembers;
+    auto Knowers=[](const FSettlement& V,int Study){int N=0;for(const auto& F:V.Folk)N+=F.Alive()&&(F.Known>>Study&1);return N;};
+
+    // d. Meteor gift: a stock of the act's substance on the ground opens a study nobody here could reach.
+    {
+        const auto& Gift=Rules.Acts[Meteor];
+        const int Metal=Gift.Substance;
+        const auto& Stuff=*Matter::Substances[Metal];
+        const int Target=Matter::StudyTable.Second[Metal]; // reached by handling the gift, not founders' luck
+        const int Span=2*Year;
+        FFolkMap Fresh;Fresh.Found(P,Villages,Members);
+        FFolkMap Control=Fresh;Control.Advance(Span);
+        // Villages that cannot reach the study by any local or nearby source.
+        TArray<int> Eligible;
+        for(int V=0;V<Fresh.Villages.Num();V++){
+            const auto& S=Fresh.Villages[V];
+            bool Reach=false;
+            for(int K=0;K<Matter::SubstanceCount;K++){
+                const bool Opens=Matter::StudyTable.First[K]==Target||Matter::StudyTable.Second[K]==Target;
+                bool Near=S.Ground[K]>0||S.Plant==K;
+                for(int J=0;J<FFolkLaw::NearbySources;J++)Near|=S.Sources[J]==K;
+                Reach|=Opens&&Near;
+            }
+            if(!Reach&&!Knowers(Control.Villages[V],Target))Eligible.Add(V);
+        }
+        // Villages do not touch each other, so one run can carry a gift to each eligible village.
+        FFolkMap All=Fresh;
+        for(int V:Eligible)All.Give(V,Meteor);
+        All.Advance(Span);
+        int Opened=0,Chosen=INDEX_NONE;
+        for(int V:Eligible)if(Knowers(All.Villages[V],Target)){++Opened;if(Chosen<0)Chosen=V;}
+        UE_LOG(LogTemp,Display,TEXT("Folk meteor act=%s substance=%s amount=%.0f %s study=%s eligible=%d opened=%d years=2"),
+            *Gift.Id,Stuff.Name,Gift.Amount,*Gift.Unit,Matter::Studies[Target]->Property,Eligible.Num(),Opened);
+        if(!TestTrue(TEXT("A meteor gift opens a study the control village never reached"),Chosen>=0))return false;
+        // The logged pair: one gift to one village against the control.
+        FFolkMap One=Fresh;
+        One.Give(Chosen,Meteor);
+        int First=INDEX_NONE;
+        for(int D=1;D<=Span;D++){One.Advance(D);if(First<0&&Knowers(One.Villages[Chosen],Target))First=D;}
+        const auto& G=One.Villages[Chosen];const auto& C=Control.Villages[Chosen];
+        UE_LOG(LogTemp,Display,TEXT("Folk meteor village=%d habitat=%s control_knowers=%d gift_knowers=%d first_day=%d gift_ground_left=%.1f gift_goods=%.1f control_living=%d gift_living=%d"),
+            Chosen,Rule(G.Zone).Name,Knowers(C,Target),Knowers(G,Target),First,G.Ground[Metal],G.Goods[Metal],C.Living,G.Living);
+        TestTrue(TEXT("Single gift reproduces the opening"),First>0&&Knowers(G,Target)>0&&!Knowers(C,Target)&&One.Valid());
+    }
+    // e. Plenty: food units in a starving village's granary mean fewer starvation deaths over the next year.
+    {
+        const int Days=3*Year;
+        FFolkMap Fresh;Fresh.Found(P,Villages,Members);
+        FFolkMap Control=Fresh;
+        TArray<int> Starved;Starved.SetNumZeroed(Villages*(Days+1));
+        const int Cause=int(EDeath::Starved);
+        for(int D=1;D<=Days;D++){
+            Control.Advance(D);
+            for(int V=0;V<Villages;V++)Starved[V*(Days+1)+D]=Control.Villages[V].Deaths[Cause];
+        }
+        auto Count=[&](int V,int From,int To){return Starved[V*(Days+1)+To]-Starved[V*(Days+1)+From];};
+        int Village=0;
+        for(int V=1;V<Villages;V++)if(Count(V,Year,2*Year)>Count(Village,Year,2*Year))Village=V;
+        // The god acts when hunger starts: just before the first starvation death of the second year.
+        int Death=2*Year;
+        for(int D=Year+1;D<=2*Year;D++)if(Count(Village,D-1,D)){Death=D;break;}
+        const int Day=FMath::Max(Year,Death-FolkLaw.StarveDays-1);
+        FFolkMap Fed=Fresh;
+        Fed.Advance(Day);
+        const int Before=Fed.Villages[Village].Deaths[Cause];
+        Fed.Give(Village,Plenty);
+        Fed.Advance(Day+Year);
+        const int With=Fed.Villages[Village].Deaths[Cause]-Before,Without=Count(Village,Day,Day+Year);
+        UE_LOG(LogTemp,Display,TEXT("Folk plenty act=%s amount=%.0f %s village=%d habitat=%s day=%d control_starved_year=%d gift_starved_year=%d control_living=%d gift_living=%d"),
+            *Rules.Acts[Plenty].Id,Rules.Acts[Plenty].Amount,*Rules.Acts[Plenty].Unit,Village,Rule(Fed.Villages[Village].Zone).Name,Day,Without,With,
+            Control.Villages[Village].Living,Fed.Villages[Village].Living);
+        TestTrue(TEXT("Plenty means fewer starvation deaths than the control"),Without>0&&With<Without&&Fed.Valid());
+    }
+    // f. The same seed and the same act log give identical bytes; another log does not.
+    {
+        FFolkMap Lived;Lived.Found(P,Villages,Members);
+        FFolkMap Replay=Lived,Other=Lived;
+        Lived.Advance(9);Lived.Give(3,Meteor);Lived.Advance(20);Lived.Give(7,Plenty);Lived.Give(3,Plenty);Lived.Advance(Year);
+        Replay.Acts=Lived.Acts;Replay.Applied=0;Replay.Advance(Year);
+        Other.Acts=Lived.Acts;Other.Acts[0].Village=4;Other.Applied=0;Other.Advance(Year);
+        const bool Same=State(Replay)==State(Lived),Differs=State(Other)!=State(Lived);
+        UE_LOG(LogTemp,Display,TEXT("Folk replay acts=%d same_log_identical=%d other_log_differs=%d bytes=%d"),Lived.Acts.Num(),Same,Differs,State(Lived).Num());
+        TestTrue(TEXT("Same seed and act log give identical bytes"),Same&&Lived.Valid());
+        TestTrue(TEXT("A different act log gives different bytes"),Differs);
+    }
+
     // h. Cost of one local-day tick on the live path at the founded size.
     {
         const int Days=Map.DaysPerYear;

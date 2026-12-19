@@ -18,6 +18,7 @@ const TCHAR* ActNames[]={TEXT("none"),TEXT("forage"),TEXT("gather"),TEXT("study"
 const TCHAR* NeedNames[]={TEXT("none"),TEXT("food"),TEXT("rest"),TEXT("warmth"),TEXT("kin"),TEXT("care"),TEXT("craft"),
     TEXT("knowledge"),TEXT("neighbours")};
 const TCHAR* EffectNames[]={TEXT("tools"),TEXT("baskets"),TEXT("keep"),TEXT("shelter")};
+const TCHAR* GiftNames[]={TEXT("ground"),TEXT("granary")};
 template<int N> int Named(const TCHAR* (&Names)[N],const FString& Name)
 {
     for(int I=0;I<N;I++)if(Name==Names[I])return I;
@@ -60,7 +61,6 @@ static bool LoadRules(FFolkRules& R,FString& Error)
         Ids+=O.Id+TEXT("|");
     }
     for(int S:{R.Day,R.Surplus})for(const auto& C:R.Policy.Situations[S].Options)X.Base[C.Option]=C.Worth;
-    R.Catalog=FCrc::StrCrc32(*Ids);
     if(!FSoulPolicy::ReadText(TEXT("folk-products.json"),Text,Error))return false;
     TSharedPtr<FJsonObject> Root;
     const TArray<TSharedPtr<FJsonValue>>* Rows=nullptr;
@@ -87,6 +87,29 @@ static bool LoadRules(FFolkRules& R,FString& Error)
         X.Bonus[Kind]=FMath::Max(X.Bonus[Kind],P.Amount);
         R.ProductOf[P.Study]=R.Products.Add(P);
     }
+    // God acts. Each row changes one stock; the table, not the code, names the substance and amount.
+    if(!FSoulPolicy::ReadText(TEXT("folk-acts.json"),Text,Error))return false;
+    if(!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Root)||!Root||!Root->TryGetArrayField(TEXT("acts"),Rows)||
+       Rows->IsEmpty()||Rows->Num()>FFolkLaw::MaxActs){Error=TEXT("folk-acts.json");return false;}
+    for(const auto& Value:*Rows){
+        const auto Row=Value->AsObject();
+        FFolkActRow A;
+        FString Effect,Substance;
+        if(!Row||!Row->TryGetStringField(TEXT("id"),A.Id)||!Row->TryGetStringField(TEXT("label"),A.Label)||
+           !Row->TryGetStringField(TEXT("effect"),Effect)||!Row->TryGetNumberField(TEXT("amount"),A.Amount)||
+           !Row->TryGetStringField(TEXT("unit"),A.Unit)||!FMath::IsFinite(A.Amount)||A.Amount<=0){Error=TEXT("act row");return false;}
+        const int Kind=Named(GiftNames,Effect);
+        if(Kind<0){Error=A.Id+TEXT(" effect");return false;}
+        A.Effect=EFolkGift(Kind);
+        if(A.Effect==EFolkGift::Ground){
+            Row->TryGetStringField(TEXT("substance"),Substance);
+            for(int S=0;S<Matter::SubstanceCount;S++)if(Substance==Matter::Substances[S]->Name)A.Substance=S;
+            if(A.Substance<0){Error=A.Id+TEXT(" substance");return false;}
+        }
+        Ids+=FString::Printf(TEXT("%s:%d:%d|"),*A.Id,Kind,A.Substance);
+        R.Acts.Add(A);
+    }
+    R.Catalog=FCrc::StrCrc32(*Ids);
     return true;
 }
 const FFolkRules& FFolkRules::Shared()
@@ -138,6 +161,10 @@ FArchive& operator<<(FArchive& Ar,FFolkMap& M)
     uint32 Catalog=M.Rules?M.Rules->Catalog:FFolkRules::Shared().Catalog;
     Ar<<M.Seed<<M.World<<M.DaysPerYear<<M.Day<<M.Next<<M.Epoch<<M.LocalDay<<M.Radius<<M.Myr<<M.Star<<Catalog;
     if(Ar.IsLoading()&&Catalog!=FFolkRules::Shared().Catalog){Ar.SetError();return Ar;}
+    int Logged=M.Acts.Num();Ar<<Logged<<M.Applied;
+    if(Logged<0||Logged>1<<20||M.Applied<0||M.Applied>Logged){Ar.SetError();return Ar;}
+    if(Ar.IsLoading())M.Acts.SetNum(Logged);
+    for(auto& A:M.Acts)Ar<<A;
     int N=M.Villages.Num();Ar<<N;
     if(N<0||N>65536){Ar.SetError();return Ar;}
     if(Ar.IsLoading())M.Villages.SetNum(N);
@@ -148,7 +175,7 @@ int FFolkMap::Found(const AGenesis& P,int Count,int Members)
 {
     const auto& L=FolkLaw;
     Rules=&FFolkRules::Shared();
-    Villages.Reset();Day=0;Next=1;Stats=FFolkStats{};
+    Villages.Reset();Day=0;Next=1;Stats=FFolkStats{};Acts.Reset();Applied=0;
     Stats.Chosen.SetNumZeroed(Rules->Policy.Options.Num()*3);
     if(!Rules->Valid||P.ActiveWorld<0||Count<=0||Members<=0||Members>=MAX_int16)return 0;
     World=P.ActiveWorld;Seed=P.Seed;Radius=P.Radius();
@@ -766,6 +793,7 @@ void FFolkMap::Advance(int Goal)
     }
     if(Stats.Chosen.Num()!=Rules->Policy.Options.Num()*3)Stats.Chosen.SetNumZeroed(Rules->Policy.Options.Num()*3);
     while(Day<Goal){
+        Land();
         ++Day;
         for(auto& V:Villages){
             FRandomStream Dice(int32(V.Key+uint32(Day)*0x9e3779b9u));
@@ -774,10 +802,37 @@ void FFolkMap::Advance(int Goal)
         Stats.Days++;
     }
 }
+bool FFolkMap::Give(int Village,int Act)
+{
+    const auto& R=FFolkRules::Shared();
+    if(!R.Valid||!Villages.IsValidIndex(Village)||!R.Acts.IsValidIndex(Act))return false;
+    Acts.Add({Day,Village,uint8(Act),R.Acts[Act].Amount});
+    Land();
+    return true;
+}
+void FFolkMap::Land()
+{
+    const auto& R=FFolkRules::Shared();
+    while(Applied<Acts.Num()&&Acts[Applied].Day<=Day){
+        const auto& A=Acts[Applied++];
+        if(!Villages.IsValidIndex(A.Village)||!R.Acts.IsValidIndex(A.Act))continue;
+        auto& V=Villages[A.Village];
+        const auto& Row=R.Acts[A.Act];
+        switch(Row.Effect){
+        case EFolkGift::Ground: V.Ground[Row.Substance]+=float(A.Amount);break;
+        case EFolkGift::Granary: V.Granary+=A.Amount;break;
+        }
+    }
+}
 bool FFolkMap::Valid() const
 {
     const auto& R=FFolkRules::Shared();
-    if(DaysPerYear<=0||Day<0||Next<1)return false;
+    if(DaysPerYear<=0||Day<0||Next<1||Applied<0||Applied>Acts.Num())return false;
+    for(int I=0;I<Acts.Num();I++){
+        const auto& A=Acts[I];
+        if(!Villages.IsValidIndex(A.Village)||!R.Acts.IsValidIndex(A.Act)||!FMath::IsFinite(A.Amount)||A.Amount<0||
+           (I&&A.Day<Acts[I-1].Day)||(I<Applied&&A.Day>Day))return false;
+    }
     TBitArray<> Seen(false,Next);
     for(const auto& V:Villages){
         if(!FMath::IsFinite(V.Forage)||V.Forage<0||V.Forage>V.ForageCap*1.000001||!FMath::IsFinite(V.Granary)||V.Granary<0||

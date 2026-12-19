@@ -13,7 +13,7 @@ namespace Biosphere
 // year unless a name says otherwise. First-pass balance.
 struct FFolkLaw
 {
-    static constexpr int ClimateSamples=12,NearbySources=4,MaxProducts=16;
+    static constexpr int ClimateSamples=12,NearbySources=4,MaxProducts=16,MaxActs=9;
     // Founding sites: kilometres, metres, attempts.
     double SpacingKm=160,MinHeightM=1,ExploreRadiusKm=45;
     int SiteAttempts=60000;
@@ -67,7 +67,24 @@ struct FFolkProduct
     int Days=1;
     uint32 Materials=0; // bit per substance whose study list holds Study
 };
-// Loaded once: the shared SoulSketcher contract plus the folk catalogue and products.
+// A god act from folk-acts.json: which stock of a village it changes and by how much.
+enum class EFolkGift:uint8 { Ground,Granary };
+struct FFolkActRow
+{
+    FString Id,Label,Unit;
+    EFolkGift Effect=EFolkGift::Ground;
+    int Substance=-1; // Matter::Substances index for ground
+    double Amount=0;  // samples for ground, food units for granary
+};
+// One logged act. The log replays: the same seed with the same log gives the same history.
+struct FGodAct
+{
+    int32 Day=0,Village=0; // local day it lands on, village index
+    uint8 Act=0;           // folk-acts.json row
+    double Amount=0;       // in the row's unit, as given
+    friend FArchive& operator<<(FArchive& Ar,FGodAct& A){return Ar<<A.Day<<A.Village<<A.Act<<A.Amount;}
+};
+// Loaded once: the shared SoulSketcher contract plus the folk catalogue, products and god acts.
 struct FFolkRules
 {
     FSoulPolicy Policy;
@@ -77,6 +94,7 @@ struct FFolkRules
     TArray<int> Days,Tired;
     TArray<uint8> Work,Lead; // adults only; strongest tagged axis
     TArray<FFolkProduct> Products;
+    TArray<FFolkActRow> Acts;
     int ProductOf[32]; // study -> product row or -1
     int OptionOf[16]; // first option running each EFolkAct
     int Base[256]; // authored worth of each option in its situation, -1 if none
@@ -142,6 +160,11 @@ struct FFolkMap
     FString File;
     bool Protected=false,WriteFailed=false; // a damaged or incompatible file is kept, never overwritten
     double Through() const{return Epoch+Day*LocalDay;} // system day (Earth days) the map has lived to
+    TArray<FGodAct> Acts; // every god act, in order; Applied of them have landed
+    int Applied=0;
+    // A god's act on a village, recorded in the log and applied now. Changes a stock only.
+    bool Give(int Village,int Act);
+    void Land(); // applies logged acts whose day has come
     // Founds Count villages of Members on habitable sites of the active world.
     // Returns how many distinct sites were found; the rest reuse them with new keys.
     int Found(const AGenesis& P,int Count,int Members);

@@ -1,0 +1,9 @@
+{
+  "schemaKind": "GodgameFolkActsV1",
+  "schemaVersion": 1,
+  "$comment": "God acts on a village (AGENTS.md law 6: gods nudge, they do not puppet). An act changes a stock of the village and never a person's task, knowledge or soul. effect: ground = exposed samples of substance (a Matter.h FSubstance name) land on the village's ground; granary = food units go into the village granary. amount is per act, in the unit named. Rows are numbered by order: the live panel gives row 1 with key 1 and so on (at most 9 rows). First-pass amounts.",
+  "acts": [
+    { "id": "meteor-gift", "label": "Meteor gift", "effect": "ground", "substance": "Nickel iron", "amount": 150, "unit": "samples" },
+    { "id": "plenty", "label": "Plenty", "effect": "granary", "amount": 2500, "unit": "food units" }
+  ]
+}
