@@ -607,7 +607,8 @@ int FFolkNear::Edge(int K) const
     if(K<=0)return TNumericLimits<int>::Min();
     if(K>=Stops)return TNumericLimits<int>::Max();
     if(ShadedTint==EFolkTint::Mood)return MoodEdge[K];
-    if(ShadedTint==EFolkTint::Stat)return StatMid+FolkNearLaw.StatCuts[K-1];
+    if(ShadedTint==EFolkTint::Stat)return StatMid+FolkNearLaw.StatCuts[K-1]; // a sheet row: around the row's middle (a stat's points at 1, a soul's zero)
+    if(ShadedTint==EFolkTint::Soul)return FolkNearLaw.SoulCuts[K-1];
     if(Diverging()){
         const int N=FolkNearLaw.RegardNeutral;
         const int Edges[]={0,ResentAt+1,-N,N+1,CloseAt};
@@ -630,7 +631,7 @@ void FFolkNear::Shade(const FFolkMap& M,EFolkTint Mode,int Selected)
     const auto& V=M.Villages[Village];
     const bool Someone=V.Folk.IsValidIndex(Selected)&&V.Folk[Selected].Alive();
     // Toward the selected person: their id; toward their house: the house (its founder's id).
-    const int32 For=Mode==EFolkTint::Stat?StatPick+1:!Someone?0:Mode==EFolkTint::Regard?V.Folk[Selected].Life.Id:Mode==EFolkTint::HouseRegard?V.Folk[Selected].House:0;
+    const int32 For=Mode==EFolkTint::Stat?StatPick+1:Mode==EFolkTint::Soul?SoulPick+1:!Someone?0:Mode==EFolkTint::Regard?V.Folk[Selected].Life.Id:Mode==EFolkTint::HouseRegard?V.Folk[Selected].House:0;
     const int Ties=V.Ties.Num()*31+M.Applied*7+V.StandingDay+V.Memories.Num()*131;
     if(ShadedTint==Mode&&ShadedFor==For&&ShadedDay==M.Day&&ShadedTies==Ties&&Value.Num()==Marks.Num()&&Leading==V.Leaders)return;
     ShadedTint=Mode;ShadedFor=For;ShadedDay=M.Day;ShadedTies=Ties;
@@ -645,6 +646,7 @@ void FFolkNear::Shade(const FFolkMap& M,EFolkTint Mode,int Selected)
     Value.Init(0,Marks.Num());Holds.Init(0,Marks.Num());
     const auto& Sheet=M.Catalogue().Sheet;
     const bool Stat=Mode==EFolkTint::Stat&&Sheet.Stats.IsValidIndex(StatPick);
+    const bool Souled=Mode==EFolkTint::Soul&&SoulPick>=0&&SoulPick<SoulAxes;
     if(Stat)StatMid=int16(FMath::RoundToInt(Sheet.Stats[StatPick].Points));
     TArray<FFolkStat> Stats;
     Top=TNumericLimits<int16>::Min();Bottom=TNumericLimits<int16>::Max();
@@ -663,6 +665,7 @@ void FFolkNear::Shade(const FFolkMap& M,EFolkTint Mode,int Selected)
         else if(Mode==EFolkTint::Regard&&For&&S!=Selected){Value[S]=int16(M.Regard(V,F,Toward,Selected));Holds[S]=1;}
         else if(Mode==EFolkTint::Mood){Value[S]=int16(M.MoodOf(V,F));Holds[S]=1;}
         else if(Stat){FolkSheet(M,V,F,Stats);Value[S]=int16(Stats[StatPick].NowPoints);Holds[S]=1;}
+        else if(Souled){Value[S]=F.Soul.Q[SoulPick];Holds[S]=1;}
     }
     if(Top<Bottom)Top=Bottom=0;
 }
@@ -795,6 +798,18 @@ void FFolkNear::Story(const FFolkMap& M,int InVillage,TConstArrayView<int32> Hou
     }
     auto Gap=[&](int S,int& Row){int Best=0;Row=-1;for(int K=0;K<Stats;K++){const int G=Sheets[S*Stats+K].InbornPoints-Sheets[S*Stats+K].NowPoints;if(G>Best){Best=G;Row=K;}}return Best;};
     auto CircleName=[&](int I){return I>=0&&Cs&&Cs->List.IsValidIndex(I)?FString::Printf(TEXT("the circle around %s"),*FolkLabel(M,V,V.Folk[Cs->List[I].Hub].Life.Id,false)):FString(TEXT("?"));};
+    // The village's mean soul (display only), for how unlike it each person is.
+    double SoulMean[SoulAxes]{};
+    {
+        int Lv=0;
+        for(int S=0;S<N;S++)if(V.Folk[S].Alive()){++Lv;for(int A=0;A<SoulAxes;A++)SoulMean[A]+=V.Folk[S].Soul.Q[A];}
+        for(double& X2:SoulMean)X2/=FMath::Max(1,Lv);
+    }
+    auto Unlike=[&](int S,int& Far){
+        double D2=0,Most=-1;Far=0;
+        for(int A=0;A<SoulAxes;A++){const double D=V.Folk[S].Soul.Q[A]-SoulMean[A];D2+=D*D;if(FMath::Abs(D)>Most){Most=FMath::Abs(D);Far=A;}}
+        return int64(FMath::RoundToInt64(FMath::Sqrt(D2)));
+    };
     TArray<uint8> Used;Used.Init(0,N);
     for(int Row=0;Row<FFolkNearLaw::StoryRows;Row++){
         const FStoryRow& SR=L.Stories[Row];
@@ -835,6 +850,8 @@ void FFolkNear::Story(const FFolkMap& M,int InVillage,TConstArrayView<int32> Hou
                 X=F.Skill[T];return true;
             }
             case EStoryRead::Worn:{int Worst;X=Gap(S,Worst);return X>0;}
+            case EStoryRead::Soul: if(SR.Axis<0||SR.Axis>=SoulAxes)return false;X=F.Soul.Q[SR.Axis];return true;
+            case EStoryRead::Unlike:{int Far;X=Unlike(S,Far);return true;}
             }
             return false;
         };
@@ -893,6 +910,12 @@ void FFolkNear::Story(const FFolkMap& M,int InVillage,TConstArrayView<int32> Hou
             int Worst;Gap(S,Worst);
             const auto& X=Sheets[S*Stats+Worst];
             St.Line=FString::Printf(TEXT("%s %d of %d: %s"),*Sheet.Stats[Worst].Label,X.NowPoints,X.InbornPoints,*FolkStatWhy(M,V,F,X));break;
+        }
+        case EStoryRead::Soul: St.Line=FString::Printf(TEXT("%s %d of 1000"),*FolkPoleWord(SR.Axis,St.Value>=0),int(FMath::Abs(St.Value)));break;
+        case EStoryRead::Unlike:{
+            int Far;Unlike(S,Far);
+            const double D=F.Soul.Q[Far]-SoulMean[Far];
+            St.Line=FString::Printf(TEXT("%d from the village's mean soul; furthest %s %+.0f"),int(St.Value),*FolkPoleWord(Far,D>=0),D);break;
         }
         }
         Out.List.Add(MoveTemp(St));
@@ -1128,6 +1151,110 @@ void FFolkNear::Circle(const FFolkMap& M,int InVillage,TConstArrayView<int32> Ho
     }
     Out.Ms=(FPlatformTime::Seconds()-T0)*1000.;
 }
+void FFolkNear::Souls(const FFolkMap& M,int InVillage,const FFolkCircles* Circles,FFolkSoulVillage& Out)
+{
+    // One walk over the living's stored souls (display only): sums and each axis's sorted values.
+    const double T0=FPlatformTime::Seconds();
+    const int Builds=Out.Builds;
+    Out=FFolkSoulVillage();Out.Builds=Builds+1;
+    Out.Map=&M;Out.Village=InVillage;
+    if(!M.Villages.IsValidIndex(InVillage))return;
+    const auto& V=M.Villages[InVillage];
+    const auto& L=FolkNearLaw;
+    Out.Day=M.Day;Out.Living=V.Living;Out.Applied=M.Applied;
+    const FFolkCircles* Cs=Circles&&Circles->Map==&M&&Circles->Village==InVillage?Circles:nullptr;
+    Out.CircleBuilds=Cs?Cs->Builds:-1;
+    TArray<int16> Values[SoulAxes];
+    int64 Sum[SoulAxes]{};
+    for(const auto& F:V.Folk)if(F.Alive())for(int A=0;A<SoulAxes;A++){Values[A].Add(F.Soul.Q[A]);Sum[A]+=F.Soul.Q[A];}
+    const int N=Values[0].Num();
+    Out.Count=N;
+    if(!N)return;
+    double Var=0;
+    for(int A=0;A<SoulAxes;A++){
+        Out.Mean[A]=double(Sum[A])/N;
+        double S2=0;for(const int16 X:Values[A]){const double D=X-Out.Mean[A];S2+=D*D;}
+        Out.Spread[A]=FMath::Sqrt(S2/N);Var+=S2/N;
+        Values[A].Sort();
+        Out.Q1[A]=Values[A][(N-1)/4];Out.Q3[A]=Values[A][3*(N-1)/4];Out.Lo[A]=Values[A][0];Out.Hi[A]=Values[A][N-1];
+    }
+    Out.Rms=FMath::Sqrt(Var/SoulAxes);
+    Out.Alike=FMath::Max(0.,1.-Out.Rms/L.SoulUniformRms);
+    auto Furthest=[&](TArray<FFolkSoulVillage::FGroup>& List){
+        List.Sort([](const FFolkSoulVillage::FGroup& A,const FFolkSoulVillage::FGroup& B){
+            const double Ma=FMath::Abs(A.By),Mb=FMath::Abs(B.By);return Ma!=Mb?Ma>Mb:A.Id<B.Id;});
+        if(List.Num()>L.SoulGroups)List.SetNum(L.SoulGroups);
+    };
+    // Circles: their first leaning as the circles read it (members' mean minus the village's over the same living).
+    if(Cs)for(const auto& C:Cs->List)if(C.Lean[0]>=0)Out.Circles.Add({C.Id,C.Members.Num(),C.Lean[0],C.LeanBy[0],C.Hub});
+    Furthest(Out.Circles);
+    // Houses with SoulHouseMin living or more: the axis whose members' mean differs most from the village's (of equals the lower).
+    TMap<int32,TPair<int,TArray<int64>>> Houses;
+    for(const auto& F:V.Folk){
+        if(!F.Alive())continue;
+        auto& H=Houses.FindOrAdd(F.House);
+        if(H.Value.IsEmpty())H.Value.Init(0,SoulAxes);
+        ++H.Key;for(int A=0;A<SoulAxes;A++)H.Value[A]+=F.Soul.Q[A];
+    }
+    for(const auto& H:Houses){
+        if(H.Value.Key<L.SoulHouseMin)continue;
+        int Best=-1;double By=0;
+        for(int A=0;A<SoulAxes;A++){const double D=double(H.Value.Value[A])/H.Value.Key-Out.Mean[A];if(Best<0||FMath::Abs(D)>FMath::Abs(By)){Best=A;By=D;}}
+        Out.Houses.Add({H.Key,H.Value.Key,Best,By,-1});
+    }
+    Furthest(Out.Houses);
+    Out.Ms=(FPlatformTime::Seconds()-T0)*1000.;
+}
+bool FFolkNear::TraceSouls(const FFolkMap& M,int InVillage,FFolkSoulTrace& Trace)
+{
+    if(Trace.Map!=&M||Trace.Village!=InVillage){Trace=FFolkSoulTrace();Trace.Map=&M;Trace.Village=InVillage;Trace.Since=M.Day;}
+    if(!M.Villages.IsValidIndex(InVillage))return false;
+    if(Trace.Samples.Num()&&Trace.Samples.Last().Day==M.Day)return false;
+    FFolkSoulTrace::FSample S;S.Day=M.Day;
+    for(const auto& F:M.Villages[InVillage].Folk)if(F.Alive()){++S.Living;for(int A=0;A<SoulAxes;A++)S.Sum[A]+=F.Soul.Q[A];}
+    for(int A=0;A<SoulAxes;A++)S.Mean[A]=S.Living?double(S.Sum[A])/S.Living:0.;
+    Trace.Samples.Add(S);
+    if(Trace.Samples.Num()>FolkNearLaw.SoulTraceDays){Trace.Samples.RemoveAt(0);++Trace.Dropped;}
+    return true;
+}
+void FFolkNear::Kindreds(const FFolkMap& M,int InVillage,int Slot,FFolkKindred& Out)
+{
+    const double T0=FPlatformTime::Seconds();
+    const int Builds=Out.Builds;
+    Out=FFolkKindred();Out.Builds=Builds+1;
+    Out.Map=&M;Out.Village=InVillage;Out.Slot=Slot;Out.Day=M.Day;
+    if(!M.Villages.IsValidIndex(InVillage))return;
+    const auto& V=M.Villages[InVillage];
+    Out.Living=V.Living;
+    if(!V.Folk.IsValidIndex(Slot)||!V.Folk[Slot].Alive())return;
+    const auto& Me=V.Folk[Slot];
+    Out.Id=Me.Life.Id;
+    TArray<TPair<int64,int16>> All;All.Reserve(V.Living);
+    for(int S=0;S<V.Folk.Num();S++){
+        if(S==Slot||!V.Folk[S].Alive())continue;
+        int64 D2=0;for(int A=0;A<SoulAxes;A++){const int64 D=int64(V.Folk[S].Soul.Q[A])-Me.Soul.Q[A];D2+=D*D;}
+        All.Add({D2,int16(S)});
+    }
+    All.Sort([](const TPair<int64,int16>& A,const TPair<int64,int16>& B){return A.Key!=B.Key?A.Key<B.Key:A.Value<B.Value;});
+    const int K=FMath::Min(FolkNearLaw.KindredShown,All.Num());
+    for(int I=0;I<K;I++)Out.Lines.Add({All[I].Value,int(FMath::RoundToInt(FMath::Sqrt(double(All[I].Key)))),false});
+    // The furthest, of equals the lower slot, from those not already nearest.
+    TArray<TPair<int64,int16>> Far(All.GetData()+K,All.Num()-K);
+    Far.Sort([](const TPair<int64,int16>& A,const TPair<int64,int16>& B){return A.Key!=B.Key?A.Key>B.Key:A.Value<B.Value;});
+    for(int I=0;I<FMath::Min(FolkNearLaw.KindredShown,Far.Num());I++)Out.Lines.Add({Far[I].Value,int(FMath::RoundToInt(FMath::Sqrt(double(Far[I].Key)))),true});
+    Out.Ms=(FPlatformTime::Seconds()-T0)*1000.;
+}
+FString FFolkNear::LeanWords(int Axis,double Mean)
+{
+    const int Of=FMath::RoundToInt(FMath::Abs(Mean));
+    if(Of<=FolkNearLaw.SoulNeutral)return FString::Printf(TEXT("leans neither way, %d"),Of);
+    return FString::Printf(TEXT("leans %s, %d of 1000"),*FolkPoleWord(Axis,Mean>0),Of);
+}
+const TCHAR* FFolkNear::AlikeWord(double Alike)
+{
+    const auto& C=FolkNearLaw.AlikeCuts;
+    return Alike>=C[0]?TEXT("very alike"):Alike>=C[1]?TEXT("alike"):Alike>=C[2]?TEXT("mixed"):TEXT("very mixed");
+}
 void FFolkNear::Headlines(const FFolkMap& M,int InVillage,uint8 Rate,FFolkHeadline& H)
 {
     if(!M.Villages.IsValidIndex(InVillage))return;
@@ -1300,6 +1427,11 @@ void FFolkNear::Recalls(const FFolkMap& M,int InVillage,int Slot,FFolkRecall& Ou
     for(const auto& S:Out.Sheet)Out.Why.Add(S.NowPoints<S.InbornPoints?FolkStatWhy(M,V,F,S):FString());
     Out.Calling=FolkCalling(M.Catalogue(),F);
     Out.MoodWord=FolkMoodWord(M.Catalogue(),Out.Mood);
+    // The soul as stored (display only); the strongest leanings by magnitude.
+    for(int A=0;A<SoulAxes;A++){FFolkRecall::FSoulRow Row;Row.Axis=A;Row.Now=F.Soul.Q[A];Row.Inborn=Row.Now;Out.Soul.Add(Row);}
+    TArray<int> Order;for(int A=0;A<SoulAxes;A++)Order.Add(A);
+    Order.Sort([&](int A,int B){const int Ma=FMath::Abs(int(F.Soul.Q[A])),Mb=FMath::Abs(int(F.Soul.Q[B]));return Ma!=Mb?Ma>Mb:A<B;});
+    for(int K=0;K<FMath::Min(FolkNearLaw.CardLeanings,SoulAxes);K++)Out.Leanings.Add(Order[K]);
     Out.Ms=(FPlatformTime::Seconds()-T0)*1000.;
 }
 void FFolkNear::RankHouses(const FFolkMap&,const FSettlement& V,TArray<FFolkHouseRow>& Out)
@@ -1557,7 +1689,7 @@ namespace
 {
 const TCHAR* DoingNames[]={TEXT("resting or waiting"),TEXT("food"),TEXT("materials"),TEXT("making, building"),TEXT("lessons"),TEXT("family"),TEXT("exploring"),TEXT("asking, sharing")};
 const TCHAR* HungerNames[]={TEXT("fed"),TEXT("1 day unfed"),TEXT("2 days unfed"),TEXT("3+ days unfed")};
-const TCHAR* TintNames[]={TEXT("none"),TEXT("house"),TEXT("doing"),TEXT("hunger"),TEXT("standing"),TEXT("regard toward them"),TEXT("regard toward the house"),TEXT("mood"),TEXT("circle"),TEXT("stat")};
+const TCHAR* TintNames[]={TEXT("none"),TEXT("house"),TEXT("doing"),TEXT("hunger"),TEXT("standing"),TEXT("regard toward them"),TEXT("regard toward the house"),TEXT("mood"),TEXT("circle"),TEXT("stat"),TEXT("soul")};
 const TCHAR* LinkNames[]={TEXT("partner"),TEXT("mother"),TEXT("father"),TEXT("children"),TEXT("keeper"),TEXT("keeps"),TEXT("with now"),TEXT("asked today")};
 static_assert(UE_ARRAY_COUNT(DoingNames)==FFolkNearLaw::DoingKinds&&UE_ARRAY_COUNT(HungerNames)==FFolkNearLaw::HungerBands&&UE_ARRAY_COUNT(TintNames)==int(EFolkTint::Count));
 static_assert(UE_ARRAY_COUNT(LinkNames)==FFolkNearLaw::LinkKinds);
@@ -1599,7 +1731,7 @@ FColor FolkDiscColour(const FFolkNear& Near,int Slot)
     if(!Shaded)return TintColour(Near.Tint,Near.Marks[Slot].Tint);
     if(Near.Tint==EFolkTint::Standing)return L.StandingScale[Near.Band(Near.Value[Slot])];
     if(Near.Tint==EFolkTint::Mood)return L.MoodScale[Near.Band(Near.Value[Slot])];
-    if(Near.Tint==EFolkTint::Stat)return L.StatScale[Near.Band(Near.Value[Slot])];
+    if(FFolkNear::Sheeted(Near.Tint))return (Near.Tint==EFolkTint::Stat?L.StatScale:L.SoulScale)[Near.Band(Near.Value[Slot])];
     return Near.ShadedFor&&Near.Holds[Slot]?L.RegardScale[Near.Band(Near.Value[Slot])]:L.Plain;
 }
 namespace
@@ -1784,6 +1916,7 @@ int PaintFolkNear(Illumination::FBrush& Brush,float U,FVector2D Size,const FFolk
     if(At.IsValidIndex(Selected)&&At[Selected]>=0){
         const bool Kin=Family&&(Show==EFolkLines::Family||Show==EFolkLines::Both),Ties=Regards&&(Show==EFolkLines::Regard||Show==EFolkLines::Both);
         const bool Recall=Show==EFolkLines::Memory&&Near.Recall.Map==Near.Map&&Near.Recall.Village==Near.Village&&Near.Recall.Slot==Selected;
+        const bool Kinship=Show==EFolkLines::Kindred&&Near.Kindred.Map==Near.Map&&Near.Kindred.Village==Near.Village&&Near.Kindred.Slot==Selected;
         // A ring round every living member of the house (always while the house is shown).
         if(Kin||(Tree&&Tree->Slot==Selected)){
             const FLinearColor Ring=FLinearColor::FromSRGBColor(L.HouseRing);
@@ -1820,7 +1953,7 @@ int PaintFolkNear(Illumination::FBrush& Brush,float U,FVector2D Size,const FFolk
         // A line to each linked person: family lines in their kind's colour; regard lines orange (warm) or blue (cold),
         // wider and more opaque the stronger, solid when the selected person holds the tie and dashed when the other does.
         // Outlines first so crossing lines stay readable; lines to the same person run side by side.
-        struct FSeg{int32 To;FLinearColor Tint;float Width;bool Dashed,Family,Memory=false;float Core=0;int Web=-1;}; // Core: the esteem part's width; Web: its regard line's index
+        struct FSeg{int32 To;FLinearColor Tint;float Width;bool Dashed,Family,Memory=false;float Core=0;int Web=-1;bool Kin=false;}; // Core: the esteem part's width; Web: its regard line's index
         TArray<FSeg,TInlineAllocator<96>> Segs;
         if(Kin)for(const auto& Line:Family->Lines)Segs.Add({Line.To,FLinearColor::FromSRGBColor(L.Link[int(Line.Kind)]),L.LinkU,false,true});
         if(Ties){
@@ -1842,6 +1975,8 @@ int PaintFolkNear(Illumination::FBrush& Brush,float U,FVector2D Size,const FFolk
             const float T=float(FMath::Min(1.,FMath::Abs(It.Felt)/double(FFolkMemory::MaxFeeling)));
             Segs.Add({It.Slot,FLinearColor::FromSRGBColor(It.Felt>0?L.Fond:L.Painful),FMath::Lerp(L.RecallMinU,L.RecallU,T),It.Felt<0,false,true});
         }
+        // Kindred: the nearest souls solid, the furthest dashed.
+        if(Kinship)for(const auto& K:Near.Kindred.Lines)Segs.Add({K.To,FLinearColor::FromSRGBColor(K.Far?L.KinFar:L.KinNear),L.KinU,K.Far,false,false,0.f,-1,true});
         const FVector2D From=Discs[At[Selected]].C/U;
         auto Ends=[&](int I,FVector2D& A,FVector2D& B){
             const int32 To=Segs[I].To;
@@ -1869,7 +2004,7 @@ int PaintFolkNear(Illumination::FBrush& Brush,float U,FVector2D Size,const FFolk
             }else{
                 Draw(A,B,G.Tint,G.Width,G.Dashed);Brush.Fill(B,FVector2D(G.Width*1.3f),G.Tint,10);
                 if(G.Core>0){Draw(A,B,FLinearColor::FromSRGBColor(L.Esteem),G.Core,G.Dashed);Count.Cores.Add({G.Web,G.Core});}
-                ++Count.Lines;++(G.Memory?Count.Memory:G.Family?Count.Family:Count.Regard);
+                ++Count.Lines;++(G.Kin?Count.Kindred:G.Memory?Count.Memory:G.Family?Count.Family:Count.Regard);
             }
         }
     }
@@ -1925,6 +2060,7 @@ void AGenesis::TickFolkNear(float Dt)
     auto& Near=*FolkNear;
     Near.Tick(*Folk,FolkVisit,Night,EFolkTint(FMath::Min<int>(FolkTint,int(EFolkTint::Count)-1)),Dt);
     Near.StatPick=FMath::Clamp<int>(FolkStat,0,FMath::Max(0,Folk->Catalogue().Sheet.Stats.Num()-1));
+    Near.SoulPick=FMath::Clamp<int>(FolkSoulAxis,0,SoulAxes-1);
     Near.Shade(*Folk,Near.Tint,FolkPerson);
     // The latest day's events through the queue, each a mark at the people it names if they all stand on screen, clear of the panels,
     // as the last frame drew them.
@@ -1949,6 +2085,16 @@ void AGenesis::TickFolkNear(float Dt)
             for(const int16 Q:C.Members)if(Near.Marks.IsValidIndex(Q)&&Near.Marks[Q].Id){S+=Near.Marks[Q].At;++K;}
             if(K)C.Centre=S/K;
         }
+    }
+    // The village's souls: read again when the day, the living, a god act or the circles change (never per frame); the
+    // mean soul sampled once a day while watching (the view's only).
+    {
+        auto& So=Near.Soul;
+        const auto& Cs=Near.Circles;
+        const int Builds=Cs.Map==Folk.Get()&&Cs.Village==FolkVisit?Cs.Builds:-1;
+        if(So.Map!=Folk.Get()||So.Village!=FolkVisit||So.Day!=Folk->Day||So.Living!=V.Living||So.Applied!=Folk->Applied||So.CircleBuilds!=Builds)
+            FFolkNear::Souls(*Folk,FolkVisit,&Cs,So);
+        FFolkNear::TraceSouls(*Folk,FolkVisit,Near.Trace);
     }
     FolkNearMs=(FPlatformTime::Seconds()-T0)*1000.;
     if(!FolkClose){FolkFollow=false;return;}
@@ -2272,6 +2418,10 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
     if(Chosen&&(Recall.Map!=&M||Recall.Village!=FolkVisit||Recall.Slot!=FolkPerson||Recall.Day!=M.Day||Recall.Id!=V.Folk[FolkPerson].Life.Id||Recall.Stored!=V.Memories.Num()))
         FFolkNear::Recalls(M,FolkVisit,FolkPerson,Recall);
     const EFolkLines Show=EFolkLines(FMath::Min<int>(FolkLines,int(EFolkLines::Count)-1));
+    // Kindred souls, searched again only when the person, the day or the living change (not per frame).
+    auto& Kinsouls=Near.Kindred;
+    if(Chosen&&Show==EFolkLines::Kindred&&(Kinsouls.Map!=&M||Kinsouls.Village!=FolkVisit||Kinsouls.Slot!=FolkPerson||Kinsouls.Day!=M.Day||Kinsouls.Living!=V.Living||Kinsouls.Id!=V.Folk[FolkPerson].Life.Id))
+        FFolkNear::Kindreds(M,FolkVisit,FolkPerson,Kinsouls);
     Near.Discs.Reset();FolkHover=INDEX_NONE;
     Near.Eye=Eye;Near.Eyed=Close&&!FolkCirclesOff;
     Near.DrawParts[0]=(FPlatformTime::Seconds()-T0)*1000.;double Mark=FPlatformTime::Seconds();
@@ -2332,6 +2482,20 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
             Placed.Add(Box);
             UI.Rect(Box.Min.X,Box.Min.Y,Wd,Hd,Ink.CopyWithNewOpacity(.85f));
             UI.Text(Far,Box.Min.X+6,Box.Min.Y+Hd*.5f,L.RecallWordsU,FLinearColor::FromSRGBColor(It.Felt>0?L.Fond:L.Painful));
+        }
+    }
+    // Kindred lines' words at the far end: how far their soul lies from the selected person's.
+    if(Close&&Chosen&&Show==EFolkLines::Kindred&&Kinsouls.Slot==FolkPerson&&Kinsouls.Id==V.Folk[FolkPerson].Life.Id){
+        for(const auto& K:Kinsouls.Lines){
+            const auto* D=DiscOf(K.To);
+            if(!D)continue;
+            const FString Far=FString::Printf(TEXT("%s %d"),K.Far?TEXT("unlike"):TEXT("like"),K.Dist);
+            const FVector2D C=D->C/UI.U;
+            const float Wd=UI.Measure(Far,L.RecallWordsU)+12,Hd=18,Below=float(FMath::Abs(D->A.Y)+FMath::Abs(D->B.Y))/UI.U+4;
+            const FBox2D Box=FFolkNear::Settle(Placed,FBox2D(FVector2D(C.X-Wd*.5f,C.Y+Below),FVector2D(C.X+Wd*.5f,C.Y+Below+Hd)),Hd+2);
+            Placed.Add(Box);
+            UI.Rect(Box.Min.X,Box.Min.Y,Wd,Hd,Ink.CopyWithNewOpacity(.85f));
+            UI.Text(Far,Box.Min.X+6,Box.Min.Y+Hd*.5f,L.RecallWordsU,FLinearColor::FromSRGBColor(K.Far?L.KinFar:L.KinNear));
         }
     }
     // Stories to watch at the left, below the top band: built again when the village's day, memories, ties or a god act change.
@@ -2407,6 +2571,59 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
             if(Cs.List.Num()>Rows)UI.Text(FString::Printf(TEXT("%d more circles"),Cs.List.Num()-Rows),SX+Pad,SY+SH-Pad-6,L.StoryLineU,Slate);
             else UI.Text(Cs.Blob?TEXT("one circle holds most of the village"):TEXT("colour by circle on C"),SX+Pad,SY+SH-Pad-6,L.StoryLineU,Slate);
         }
+        // The village's souls (M), in the same place: per axis where it leans, its middle half and mean, and its mean by day
+        // since watching started; the circles and houses leaning furthest from it; how alike it is.
+        const auto& So=Near.Soul;
+        if(Close&&FolkSoulShown&&So.Map==&M&&So.Village==FolkVisit&&So.Count){
+            const auto& Tr=Near.Trace;
+            const float SW=L.SoulPanelU,RowU=L.SoulPanelRowU,Top=Head+36;
+            const int Groups=So.Circles.Num()+So.Houses.Num();
+            const float Foot=Groups?20+Groups*16.f:4;
+            const int Rows=FMath::Min(SoulAxes,FMath::Max(1,int((Floor-SY-Pad*2-Top-Foot)/RowU)));
+            const float SH=Pad*2+Top+Rows*RowU+Foot;
+            UI.Card(SX,SY,SW,SH,Gold);FolkCovers.Add(FBox2D(FVector2D(SX,SY)*UI.U,FVector2D(SX+SW,SY+SH)*UI.U));
+            FolkStoriesRightU=SX+SW;
+            const int Watched=Tr.Samples.Num()?Tr.Samples.Last().Day-Tr.Since:0;
+            UI.Text(FString::Printf(TEXT("the village's souls:  %d living,  alike %.0f%%  (%s)"),So.Count,So.Alike*100,FFolkNear::AlikeWord(So.Alike)),SX+Pad,SY+Pad+9,L.StoryHeadU,Ivory,0,SW-Pad*2);
+            UI.Text(FString::Printf(TEXT("alike: 100%% all the same, 0%% spread evenly;  %.0f from the mean per axis"),So.Rms),SX+Pad,SY+Pad+28,L.StoryLineU,Slate*1.25f,0,SW-Pad*2);
+            UI.Text(FString::Printf(TEXT("| mean,  shaded: middle half    /    trace: the mean by day since day %d, when watching began (%d days)"),Tr.Since,Watched),SX+Pad,SY+Pad+45,L.StoryLineU,Slate*1.25f,0,SW-Pad*2);
+            const float WordW=78,BW=120,TW=L.SoulTraceU;
+            for(int A=0;A<Rows;A++){
+                const float RY=SY+Pad+Top+A*RowU,BX=SX+Pad+WordW+4,BY=RY+8;
+                auto Xof=[&](double X2){return BX+BW*float((FMath::Clamp(X2,-1000.,1000.)+1000.)/2000.);};
+                const bool Pos=So.Mean[A]>0;
+                UI.Text(FolkPoleWord(A,false),BX-5,BY,12,Pos?Slate*1.25f:Ivory,1);
+                UI.Text(FolkPoleWord(A,true),BX+BW+5,BY,12,Pos?Ivory:Slate*1.25f);
+                UI.Rect(BX,BY-2,BW,4,Ink);
+                UI.Rect(Xof(So.Q1[A]),BY-4,FMath::Max(2.f,Xof(So.Q3[A])-Xof(So.Q1[A])),8,FLinearColor::FromSRGBColor(L.SoulBand));
+                UI.Rect(Xof(0)-.5f,BY-5,1,10,Slate);
+                UI.Rect(Xof(So.Mean[A])-1.5f,BY-6,3,12,FLinearColor::FromSRGBColor(L.SoulMean));
+                UI.Text(FString::Printf(TEXT("%s,  spread %.0f,  range %d to %d"),*FFolkNear::LeanWords(A,So.Mean[A]),So.Spread[A],So.Lo[A],So.Hi[A]),SX+Pad,RY+24,12,Slate*1.25f,0,SW-Pad*2-TW-8);
+                // The trace: up is toward the pos pole; it spans at least SoulTraceMinSpan so a still village draws flat.
+                const int N=Tr.Samples.Num();
+                const float TX=SX+SW-Pad-TW,TY=RY+2,TH=RowU-16;
+                UI.Rect(TX,TY,TW,TH,Ink.CopyWithNewOpacity(.6f));
+                if(N){
+                    double Lo=1e9,Hi=-1e9;for(const auto& S:Tr.Samples){Lo=FMath::Min(Lo,S.Mean[A]);Hi=FMath::Max(Hi,S.Mean[A]);}
+                    if(Hi-Lo<L.SoulTraceMinSpan){const double C=(Hi+Lo)*.5;Lo=C-L.SoulTraceMinSpan*.5;Hi=C+L.SoulTraceMinSpan*.5;}
+                    auto P=[&](int I){return FVector2D(TX+(N>1?TW*float(I)/(N-1):TW),TY+TH-TH*float((Tr.Samples[I].Mean[A]-Lo)/(Hi-Lo)));};
+                    const int Points=FMath::Min(N,int(TW));
+                    FVector2D Was2=P(0);
+                    for(int J=1;J<Points;J++){const FVector2D Q=P(int(int64(J)*(N-1)/FMath::Max(1,Points-1)));UI.Line(Was2.X,Was2.Y,Q.X,Q.Y,FLinearColor::FromSRGBColor(L.SoulMean),1.4f);Was2=Q;}
+                    UI.Text(FString::Printf(TEXT("%+.1f"),Tr.Samples.Last().Mean[A]-Tr.Samples[0].Mean[A]),TX+TW,RY+24,11,Ivory,1);
+                }
+            }
+            if(Groups){
+                float GY=SY+Pad+Top+Rows*RowU+10;
+                UI.Text(TEXT("leaning furthest from the village (members' mean minus the village's)"),SX+Pad,GY,12,Slate*1.25f,0,SW-Pad*2);GY+=16;
+                for(const auto& G:So.Circles){
+                    UI.Text(FString::Printf(TEXT("circle around %s (%d):   %s %+.0f"),*FolkLabel(M,V,V.Folk[G.Hub].Life.Id,false),G.Size,*FolkPoleWord(G.Axis,G.By>=0),G.By),SX+Pad,GY,12,Ivory,0,SW-Pad*2);GY+=16;
+                }
+                for(const auto& G:So.Houses){
+                    UI.Text(FString::Printf(TEXT("House %s (%d):   %s %+.0f"),*FolkHouseLabel(M,V,G.Id),G.Size,*FolkPoleWord(G.Axis,G.By>=0),G.By),SX+Pad,GY,12,Ivory,0,SW-Pad*2);GY+=16;
+                }
+            }
+        }
         if(FMath::Abs(FolkStoriesRightU-Was)>L.RefitLegendU&&!FolkSteer&&!FolkFollow&&FMath::IsNearlyEqual(Requested,FolkFitHeight,1.))FolkRefit=true;
     }
     // Feuds: the pairs of circles with the most grudges across, dashed between their centres with the count.
@@ -2453,8 +2670,13 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
             for(int K=0;K<Recall.Sheet.Num();K++)if(Recall.Sheet[K].NowPoints<Recall.Sheet[K].InbornPoints)Lowered.Add(K);
             Lowered.Sort([&](int A,int B){const int Ga=Recall.Sheet[A].InbornPoints-Recall.Sheet[A].NowPoints,Gb=Recall.Sheet[B].InbornPoints-Recall.Sheet[B].NowPoints;return Ga!=Gb?Ga>Gb:A<B;});
             const bool Esteemed=Bonds.Slot==FolkPerson&&Bonds.Id==Recall.Id;
+            // One sheet at a time (Y): the stats, or the soul (ten bars against the village, room for inborn and what moved it).
+            const bool SoulSheet=FolkCardSoul&&Recall.Soul.Num()==SoulAxes;
+            const bool Drifts=Recall.Soul.ContainsByPredicate([](const FFolkRecall::FSoulRow& S){return S.HasInborn;});
+            int Moved=0;for(const auto& S:Recall.Soul)Moved+=!S.Moved.IsEmpty();
             const int SheetRows=(Recall.Sheet.Num()+2)/3;
-            int Why=FMath::Min(Lowered.Num(),L.CardWhy),Esteemers=Esteemed?FMath::Max(1,Bonds.Esteemers.Num()):0;
+            const float SheetH=SoulSheet?15+SoulAxes*L.SoulRowU+Moved*14+(Drifts?0:15):SheetRows*Line;
+            int Why=SoulSheet?0:FMath::Min(Lowered.Num(),L.CardWhy),Esteemers=Esteemed?FMath::Max(1,Bonds.Esteemers.Num()):0;
             // The memories listed: the strongest first, then any about the dead that did not make the cut (they get no line).
             TArray<int> Listed;
             for(int K=0;K<Recall.Felt.Num();K++)if(K<L.CardMemories||(Recall.Felt[K].Person&&Recall.Felt[K].Slot<0))Listed.Add(K);
@@ -2464,7 +2686,7 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
             const auto& Days=Near.Log;
             const bool Logged=Days.Id==Recall.Id&&Days.Since>=0;
             int Needs=Felt.Num(),Mems=Listed.Num(),Logs=Logged?FMath::Min(L.CardLog,Days.Events.Num()):0;
-            auto Height=[&](){return Pad*2+26+Line+Line+Line+(Esteemed?Line+Esteemers*15:0)+SheetRows*Line+Why*15+4+Line+Needs*15+Line+FMath::Max(1,Mems)*Line+
+            auto Height=[&](){return Pad*2+26+Line+Line+Line+(Esteemed?Line+Esteemers*15:0)+SheetH+Why*15+4+Line+Needs*15+Line+FMath::Max(1,Mems)*Line+
                 (Recall.Felt.Num()>Mems?Line:0)+(Logged?Line+4+FMath::Max(1,Logs)*15:0);};
             while(CY+Height()>Floor&&Logs>1)--Logs;
             while(CY+Height()>Floor&&Mems>1)--Mems;
@@ -2477,7 +2699,17 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
             FolkCardLeftU=CX;
             float Y=CY+Pad+12;
             UI.Text(FolkLabel(M,V,Recall.Id),CX+Pad,Y,Theme.Head-8,Ivory,0,CW-Pad*2);Y+=26;
-            UI.Text(Recall.Calling.IsEmpty()?FString(TEXT("no calling yet")):Recall.Calling,CX+Pad,Y,13,Gold,0,CW-Pad*2);Y+=Line;
+            {
+                // The calling and the strongest leanings of the soul, in the axes' pole words; the sheet key at the right.
+                FString Leans;
+                for(const int A:Recall.Leanings)if(Recall.Soul.IsValidIndex(A))Leans+=FString::Printf(TEXT("%s%s"),Leans.IsEmpty()?TEXT(""):TEXT(", "),*FolkPoleWord(A,Recall.Soul[A].Now>=0));
+                const FString Who=(Recall.Calling.IsEmpty()?FString(TEXT("no calling yet")):Recall.Calling)+TEXT("    /    ")+Leans;
+                const FString KeyWords=SoulSheet?TEXT("Y: stats"):TEXT("Y: soul");
+                const float KW=UI.Measure(KeyWords,11);
+                UI.Text(Who,CX+Pad,Y,13,Gold,0,CW-Pad*2-KW-8);
+                UI.Text(KeyWords,CX+CW-Pad,Y,11,Slate,1);
+                Y+=Line;
+            }
             UI.Text(FString::Printf(TEXT("mood  %s"),*Mood),CX+Pad,Y,14,Ivory,0,CW-Pad*2);Y+=Line;
             {
                 // Their circle, read from mutual regard: which, and how many of their close ties are inside it.
@@ -2505,15 +2737,40 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
                     Y+=15;
                 }
             }
+            if(SoulSheet){
+                // Each axis: its pole words, a bar with the village's middle half shaded and its mean, where they sit, the number.
+                UI.Text(TEXT("soul   (shaded: the village's middle half,   | its mean)"),CX+Pad,Y,12,Slate,0,CW-Pad*2);Y+=15;
+                const auto& So=Near.Soul;
+                const bool Band=So.Map==&M&&So.Village==FolkVisit&&So.Count>0;
+                const float WordW=72,BW=L.SoulBarU,BX=CX+Pad+WordW+4;
+                const FLinearColor Dark=FLinearColor::FromSRGBColor(L.Rim);
+                auto Xof=[&](double X2){return BX+BW*float((FMath::Clamp(X2,-1000.,1000.)+1000.)/2000.);};
+                for(const auto& Row:Recall.Soul){
+                    const int A=Row.Axis;
+                    UI.Text(FolkPoleWord(A,false),BX-4,Y,11,Row.Now<0?Ivory:Slate,1);
+                    UI.Text(FolkPoleWord(A,true),BX+BW+4,Y,11,Row.Now>0?Ivory:Slate);
+                    UI.Text(FString::Printf(TEXT("%+d"),int(Row.Now)),CX+CW-Pad,Y,11,Ivory,1);
+                    UI.Rect(BX,Y-2,BW,4,Ink);
+                    if(Band){
+                        UI.Rect(Xof(So.Q1[A]),Y-4,FMath::Max(2.f,Xof(So.Q3[A])-Xof(So.Q1[A])),8,FLinearColor::FromSRGBColor(L.SoulBand));
+                        UI.Rect(Xof(So.Mean[A])-1,Y-5,2,10,FLinearColor::FromSRGBColor(L.SoulMean));
+                    }
+                    if(Row.HasInborn)UI.Rect(Xof(Row.Inborn)-1.5f,Y-5,3,10,Slate*1.4f);
+                    UI.Rect(Xof(Row.Now)-2.5f,Y-6,5,12,Dark);UI.Rect(Xof(Row.Now)-1.5f,Y-5,3,10,FLinearColor::FromSRGBColor(L.SoulMark));
+                    Y+=L.SoulRowU;
+                    if(!Row.Moved.IsEmpty()){UI.Text(Row.Moved,BX,Y,11,Slate*1.25f,0,CX+CW-Pad-BX);Y+=14;}
+                }
+                if(!Drifts){UI.Text(TEXT("souls do not change on this build: no inborn mark, nothing moved them"),CX+Pad,Y,11,Slate,0,CW-Pad*2);Y+=15;}
+            }
             // The stat sheet: now, and inborn when a mark holds it lower (orange); under it the costliest marks in the sim's words.
-            for(int K=0;K<Recall.Sheet.Num();K++){
+            if(!SoulSheet)for(int K=0;K<Recall.Sheet.Num();K++){
                 const auto& S=Recall.Sheet[K];
                 const float Col=CX+Pad+(K%3)*((CW-Pad*2)/3.f),RowY=Y+(K/3)*Line;
                 const bool Low=S.NowPoints<S.InbornPoints;
                 UI.Text(R.Sheet.Stats[S.Row].Label,Col,RowY,12,Slate);
                 UI.Text(Low?FString::Printf(TEXT("%d/%d"),S.NowPoints,S.InbornPoints):FString::Printf(TEXT("%d"),S.NowPoints),Col+56,RowY,13,Low?FLinearColor::FromSRGBColor(L.NeedPressing):Ivory);
             }
-            Y+=SheetRows*Line;
+            if(!SoulSheet)Y+=SheetRows*Line;
             for(int K=0;K<Why;K++){
                 const int I=Lowered[K];
                 UI.Text(FString::Printf(TEXT("%s %d of %d:  %s"),*R.Sheet.Stats[Recall.Sheet[I].Row].Label,Recall.Sheet[I].NowPoints,Recall.Sheet[I].InbornPoints,*Recall.Why[I]),CX+Pad,Y,12,Slate*1.25f,0,CW-Pad*2);
@@ -2664,15 +2921,21 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
             for(int K=0;K<FFolkNearLaw::ScaleStops;K++)if(K==0||(Near.Edge(K)<=Near.Top&&Near.Edge(K)<Near.Edge(K+1)))Items.Add({L.StandingScale[K],Range(K,Near.Bottom,Near.Top),ESwatch::Disc});
             Items.Add({L.HouseRing,FString::Printf(TEXT("most esteemed %d"),Near.Leading.Num()),ESwatch::Pip});
             break;
-        case EFolkTint::Stat:{
-            // Points now in the picked stat, steps around the row's points at a multiplier of 1; the village's range.
+        case EFolkTint::Stat: case EFolkTint::Soul:{
+            // One row of a sheet. A stat: points now, steps around the row's points at a multiplier of 1. A soul axis: the stored
+            // soul, steps around zero named by the pole they lean to. Then the village's range.
             if(!Shaded)break;
+            const bool Souled=Near.Tint==EFolkTint::Soul;
             const auto& Sheet=M.Catalogue().Sheet;
-            const int Lo=Sheet.Stats.IsValidIndex(Near.StatPick)?Sheet.Stats[Near.StatPick].Low:1,Hi=Sheet.Stats.IsValidIndex(Near.StatPick)?Sheet.Stats[Near.StatPick].High:20;
+            const bool Row=Sheet.Stats.IsValidIndex(Near.StatPick);
+            const int Lo=Souled?-1000:Row?Sheet.Stats[Near.StatPick].Low:1,Hi=Souled?1000:Row?Sheet.Stats[Near.StatPick].High:20;
             int Lowest=TNumericLimits<int>::Max(),Highest=TNumericLimits<int>::Min();
             for(int S=0;S<Near.Value.Num();S++)if(Near.Marks[S].Id){Lowest=FMath::Min<int>(Lowest,Near.Value[S]);Highest=FMath::Max<int>(Highest,Near.Value[S]);}
-            for(int K=0;K<FFolkNearLaw::ScaleStops;K++)Items.Add({L.StatScale[K],Range(K,Lo,Hi),ESwatch::Disc});
-            if(Highest>=Lowest)Items.Add({L.Plain,FString::Printf(TEXT("village %d to %d,  %d at a multiplier of 1"),Lowest,Highest,int(Near.StatMid)),ESwatch::Disc});
+            const int Mid=FFolkNearLaw::ScaleStops/2;
+            for(int K=0;K<FFolkNearLaw::ScaleStops;K++)Items.Add({(Souled?L.SoulScale:L.StatScale)[K],
+                Souled?FString::Printf(TEXT("%s %s"),K==Mid?TEXT("neither"):*FolkPoleWord(Near.SoulPick,K>Mid),*Range(K,Lo,Hi)):Range(K,Lo,Hi),ESwatch::Disc});
+            if(Highest>=Lowest)Items.Add({L.Plain,Souled?FString::Printf(TEXT("village %d to %d,  mean %+.0f"),Lowest,Highest,Near.Soul.Village==FolkVisit?Near.Soul.Mean[Near.SoulPick]:0.)
+                :FString::Printf(TEXT("village %d to %d,  %d at a multiplier of 1"),Lowest,Highest,int(Near.StatMid)),ESwatch::Disc});
             break;
         }
         case EFolkTint::Regard: case EFolkTint::HouseRegard:{
@@ -2725,6 +2988,12 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
                 Links.Add({L.Painful,FString::Printf(TEXT("painful memory of %d"),Pain),ESwatch::Dashed});
                 Links.Add({L.Plain,FString::Printf(TEXT("about the dead %d (no line)"),Near.Recall.AboutDead),ESwatch::Disc});
             }
+            if(Show==EFolkLines::Kindred&&Near.Kindred.Slot==FolkPerson){
+                int Like=0,Unlike=0;for(const auto& K:Near.Kindred.Lines)++(K.Far?Unlike:Like);
+                Links.Add({L.KinNear,FString::Printf(TEXT("nearest souls %d"),Like),ESwatch::Line});
+                Links.Add({L.KinFar,FString::Printf(TEXT("furthest souls %d"),Unlike),ESwatch::Dashed});
+                Links.Add({L.Plain,TEXT("distance over the ten axes: 0 the same, 6325 opposite"),ESwatch::Disc});
+            }
             if(Show==EFolkLines::Regard||Show==EFolkLines::Both){
                 int Held[2]{},Toward[2]{};
                 for(const auto& W:Bonds.Lines)++(W.Theirs?Toward:Held)[W.Regard<0];
@@ -2754,9 +3023,10 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
         const float Height=Pad*2+Row*Head+(ItemRows.Num()+LinkRows.Num())*Row;
         UI.Card(X,Y,Width,Height,Aqua);FolkCovers.Add(FBox2D(FVector2D(X,Y)*UI.U,FVector2D(X+Width,Y+Height)*UI.U));{const float Was=FolkLegendBottomU;FolkLegendBottomU=Y+Height; // a legend that grows or shrinks moves the open area: fit again unless steered or zoomed
             if(FMath::Abs(FolkLegendBottomU-Was)>FolkNearLaw.RefitLegendU&&!FolkSteer&&!FolkFollow&&FMath::IsNearlyEqual(Requested,FolkFitHeight,1.))FolkRefit=true;}
-        static const TCHAR* ShowNames[]={TEXT("family"),TEXT("regard"),TEXT("both"),TEXT("memories")};
+        static const TCHAR* ShowNames[]={TEXT("family"),TEXT("regard"),TEXT("both"),TEXT("memories"),TEXT("kindred")};
         static_assert(UE_ARRAY_COUNT(ShowNames)==int(EFolkLines::Count));
-        const FString Colour=Near.Tint==EFolkTint::Stat&&M.Catalogue().Sheet.Stats.IsValidIndex(Near.StatPick)?FString::Printf(TEXT("stat: %s (N next)"),*M.Catalogue().Sheet.Stats[Near.StatPick].Label):FString(TintNames[int(Near.Tint)]);
+        const FString Colour=Near.Tint==EFolkTint::Stat&&M.Catalogue().Sheet.Stats.IsValidIndex(Near.StatPick)?FString::Printf(TEXT("stat: %s (N next)"),*M.Catalogue().Sheet.Stats[Near.StatPick].Label)
+            :Near.Tint==EFolkTint::Soul?FString::Printf(TEXT("soul: %s / %s (K next)"),*FolkPoleWord(Near.SoulPick,true),*FolkPoleWord(Near.SoulPick,false)):FString(TintNames[int(Near.Tint)]);
         UI.Text(FString::Printf(TEXT("%d people    /    colour: %s    /    lines: %s    /    days x%d"),Near.Living,*Colour,
             ShowNames[int(Show)],L.DayRates[FMath::Min<int>(FolkRate,FFolkNearLaw::Rates-1)]),X+Pad,Y+Pad+Row*.5f,Size+1,Ivory,0,Width-Pad*2);
         const FString Second=Chosen?FString::Printf(TEXT("%s:  %d children living,  %d parents living    /    house %s:  %d living,  %d of its line dead"),

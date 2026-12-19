@@ -1541,14 +1541,15 @@ public:
                 //  3 (16 s) their card and memory lines; (21 s) their stat sheet and calling, the village coloured by Might;
                 //  4 (27 s) their house (at least three generations, by the village pick): the tree zooms, then the nearest dead relative;
                 //  5 (40 s) regard lines with esteem cores, standing colours; the pointer on the most esteemed person;
-                //  6 (48 s) circles: colour by circle, the circles panel, feud lines;
+                //  6 (48 s) circles: colour by circle, the circles panel, feud lines; (52 s) souls: the village soul panel, colour by
+                //           Warlike / Peaceful, the card's soul sheet, kindred lines;
                 //  7 (56 s) the whole village by mood;
                 //  8 (62 s) days at x64 with the headline and named marks; back at x1 in daylight, their log on the card.
                 using namespace Biosphere;
                 constexpr int TourYears=20;
                 static int TourVillage=0,TourPerson=-1;
                 auto At=[&](double S){return int(Frames*S/90.);};
-                const int Stories=At(8),Click=At(11),Card=At(16),Sheet=At(21),House=At(27),Zoom=At(29),Dead=At(35),Regard=At(40),Circles=At(48),Mood=At(56),Fast=At(62),Slow=At(76);
+                const int Stories=At(8),Click=At(11),Card=At(16),Sheet=At(21),House=At(27),Zoom=At(29),Dead=At(35),Regard=At(40),Circles=At(48),Souls=At(52),Mood=At(56),Fast=At(62),Slow=At(76);
                 auto Row=[&](const TCHAR* Id){
                     if(!World->FolkNear)return (const FFolkStory*)nullptr;
                     for(const auto& S:World->FolkNear->Stories.List)if(FCString::Strcmp(FolkNearLaw.Stories[S.Row].Id,Id)==0)return &S;
@@ -1672,7 +1673,12 @@ public:
                     World->FolkPointer=FVector2D(-1,-1);World->FolkTint=uint8(EFolkTint::Circle);World->FolkCirclesShown=true;World->FolkStories=false;World->EnterFolkClose(false);
                     World->FolkCaption=TEXT("Circles (G): groups read from mutual close regard; dashed lines count grudges between them");
                 }
-                if(Frame==Mood){World->FolkCirclesShown=false;World->EnterFolkClose(false);World->FolkPointer=FVector2D(-1,-1);World->FolkTint=uint8(EFolkTint::Mood);World->FolkLines=uint8(EFolkLines::Family);
+                if(Frame==Souls){
+                    World->FolkCirclesShown=false;World->FolkSoulShown=true;World->FolkPointer=FVector2D(-1,-1);World->FolkTint=uint8(EFolkTint::Soul);World->FolkSoulAxis=0;
+                    World->FolkLines=uint8(EFolkLines::Kindred);World->FolkCardSoul=true;World->EnterFolkClose(false);
+                    World->FolkCaption=TEXT("Souls (M): the village's ten axes; colour by Warlike / Peaceful (K); lines to the nearest and furthest souls");
+                }
+                if(Frame==Mood){World->FolkCirclesShown=false;World->FolkSoulShown=false;World->FolkCardSoul=false;World->EnterFolkClose(false);World->FolkPointer=FVector2D(-1,-1);World->FolkTint=uint8(EFolkTint::Mood);World->FolkLines=uint8(EFolkLines::Family);
                     World->FolkCaption=TEXT("Mood across the village: dark is low, bright is high; a light bar marks the very low");}
                 // Keep the picked person selected (the log is theirs) unless they die.
                 World->TickFolkNear(Frame>0?1.f/FramesPerSecond:0.f);
@@ -1685,6 +1691,86 @@ public:
                     UE_LOG(LogTemp,Display,TEXT("Folk tour frame=%d day=%d rate=%d person=%d follow=%d stories=%d story_builds=%d headline_day=%d run_days=%d log_since=%d log_events=%d marks=%d draw_ms=%.3f on_screen=%d under_panel=%d caption=%s"),
                         Frame,World->Folk->Day,World->FolkRate,World->FolkPerson,World->FolkFollow,Near->Stories.List.Num(),Near->Stories.Builds,Near->Headline.Day,Near->Headline.RunDays,
                         Near->Log.Since,Near->Log.Events.Num(),Near->Happenings.Num(),World->FolkDrawMs,OnScreen,Under,*World->FolkCaption);
+                }
+            }else if(Watch==TEXT("folksoul")){
+                // Souls on the circles (30 s), picked by rule after SoulYears local years: the village whose least-like-their-village
+                // story has the largest distance, in daylight, fitted:
+                //  0 s coloured by Warlike / Peaceful; 5 s the village soul panel opens and a year passes, YearStep days a frame,
+                //  the time of day kept, so the traces move; 15 s the person least like their village (picked then) with the
+                //  card's soul sheet; 21 s their kindred lines; 26 s colour by Good / Evil.
+                using namespace Biosphere;
+                constexpr int SoulYears=20;
+                static int SoulVillage=0;static double SoulBack=0;
+                auto At=[&](double S){return int(Frames*S/30.);};
+                const int Panel=At(5),Pick=At(15),Kin=At(21),Good=At(26);
+                auto StoryOf=[&](EStoryRead Read)->int16{
+                    if(!World->FolkNear)return -1;
+                    FFolkStories St;FFolkNear::Story(*World->Folk,World->FolkVisit,World->FolkNear->Household,St,&World->FolkNear->Circles);
+                    for(const auto& S:St.List)if(FolkNearLaw.Stories[S.Row].Read==Read)return S.Slot;
+                    return -1;
+                };
+                if(Frame==-WarmupFrames){
+                    World->LiveRanges=true;World->Refresh();
+                    World->FolkClose=true;World->FolkPanels=false;World->ClockPaused=false;World->FolkRate=0;World->FolkHouseShown=false;World->FolkStories=false;World->FolkCirclesShown=false;
+                    World->FolkSoulShown=false;World->FolkCardSoul=false;World->FolkLines=uint8(EFolkLines::Family);World->FolkFollow=false;World->FolkSoulAxis=0;
+                    if(!World->VisitVillage(0)){Test->AddError(TEXT("No folk villages on this world"));return true;}
+                    {
+                        auto& Map=*World->Folk;
+                        const int Goal=Map.Day+SoulYears*Map.DaysPerYear;
+                        World->SetDay(Map.Epoch+(Goal+.5)*Map.LocalDay);
+                        for(int K=0;K<1000000&&Map.Day<Goal;K++)World->AdvanceFolk(World->SystemDays);
+                    }
+                    const auto& Map=*World->Folk;
+                    int64 Most=-1;
+                    for(int Vi=0;Vi<Map.Villages.Num();Vi++){
+                        FFolkStories St;FFolkNear::Story(Map,Vi,{},St);
+                        for(const auto& S:St.List)if(FolkNearLaw.Stories[S.Row].Read==EStoryRead::Unlike&&S.Value>Most){Most=S.Value;SoulVillage=Vi;}
+                    }
+                    UE_LOG(LogTemp,Display,TEXT("Folk soul village=%d furthest_from_mean=%lld days_per_year=%d"),SoulVillage,Most,Map.DaysPerYear);
+                    const FVector Village=Map.Villages[SoulVillage].Direction;
+                    const double Rate=FMath::Abs(World->SolarWorlds[World->ActiveWorld].SpinHours)/(24.*World->RotationSeconds);
+                    double High=-2;
+                    for(int K=0;K<96;K++){
+                        const double B=K*Map.LocalDay/96.;
+                        double Low=2;
+                        for(const double S:{0.,15.,30.}){World->SetDay(Map.Epoch+(Map.Day+1)*Map.LocalDay-B+S*Rate);Low=FMath::Min(Low,double(World->Poses[World->ActiveWorld].LocalSun|Village));}
+                        if(Low>High){High=Low;SoulBack=B;}
+                    }
+                    World->SetDay(Map.Epoch+(Map.Day+1)*Map.LocalDay-SoulBack);
+                    World->AdvanceFolk(World->SystemDays);
+                    World->VisitVillage(SoulVillage);World->FolkPerson=INDEX_NONE;World->FolkJournal=false;World->FolkTint=uint8(EFolkTint::Soul);
+                    World->FolkCaption=TEXT("Colour by a soul axis (K steps): Warlike green, Peaceful purple, pale between");
+                }
+                // A year at speed: YearStep days a frame from Panel to Pick, the time of day kept (one sample of the trace a frame).
+                if(Frame>=Panel&&Frame<Pick&&World->Folk){
+                    auto& Map=*World->Folk;
+                    const int YearStep=FMath::Max(1,(Map.DaysPerYear+(Pick-Panel)-1)/(Pick-Panel));
+                    World->SetDay(Map.Epoch+(Map.Day+YearStep+1)*Map.LocalDay-SoulBack);
+                    World->AdvanceFolk(World->SystemDays);
+                }else if(Frame>0)World->TickVillageDay(1.f/FramesPerSecond);
+                World->AdvanceFolk(World->SystemDays);
+                auto& Near=World->FolkNear;
+                if(Frame==Panel){World->FolkSoulShown=true;World->EnterFolkClose(false);World->FolkCaption=TEXT("The village's souls (M), and a year passing: each trace is its mean by day since watching began");}
+                if(Frame==Pick&&Near){
+                    const int16 Who=StoryOf(EStoryRead::Unlike);
+                    World->FolkPerson=Who;World->FolkJournal=true;World->FolkCardSoul=true;World->FolkLines=uint8(EFolkLines::Family);
+                    World->FolkSteer=false;World->EnterFolkClose(false);
+                    World->FolkCaption=TEXT("The person least like their village: their soul against the village's middle half and mean");
+                    UE_LOG(LogTemp,Display,TEXT("Folk soul unlike slot=%d"),Who);
+                }
+                if(Frame==Kin){World->FolkLines=uint8(EFolkLines::Kindred);World->FolkCaption=TEXT("Kindred: lines to the souls nearest theirs (solid) and furthest (dashed), with the distance");}
+                if(Frame==Good){World->FolkSoulAxis=uint8(ESoulAxis::Good);World->FolkCaption=TEXT("K steps the axis: Good / Evil");}
+                World->TickFolkNear(Frame>0?1.f/FramesPerSecond:0.f);
+                World->PlaceVillageCamera(1.);World->Refresh();
+#if WITH_EDITOR
+                if(Frame==-WarmupFrames&&GShaderCompilingManager)GShaderCompilingManager->FinishAllCompilation();
+#endif
+                if(Frame>=0&&(Frame%30==0||Frame==Frames-1)&&Near){
+                    int OnScreen=0,Under=0,Crowded=0;World->MeasureFolkNear(OnScreen,Under,Crowded);
+                    const auto& Tr=Near->Trace;
+                    UE_LOG(LogTemp,Display,TEXT("Folk soul frame=%d day=%d living=%d person=%d tint=%d axis=%d draw_ms=%.3f on_screen=%d near_panel=%d trace_samples=%d trace_days=%d war_mean=%.2f war_move=%.2f alike=%.3f kindred=%d"),
+                        Frame,World->Folk->Day,Near->Living,World->FolkPerson,World->FolkTint,World->FolkSoulAxis,World->FolkDrawMs,OnScreen,Under,Tr.Samples.Num(),Tr.Samples.Num()?Tr.Samples.Last().Day-Tr.Since:0,
+                        Tr.Samples.Num()?Tr.Samples.Last().Mean[0]:0.,Tr.Samples.Num()?Tr.Samples.Last().Mean[0]-Tr.Samples[0].Mean[0]:0.,Near->Soul.Alike,Near->Kindred.Lines.Num());
                 }
             }else if(Watch==TEXT("folkself")){
                 // The self on the circles (30 s), picked by rule after SelfYears local years: the village whose worn-or-wounded story
