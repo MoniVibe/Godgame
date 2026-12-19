@@ -233,7 +233,7 @@ void Flush(FVillageBook& C,const FFolkMap& M,const FSettlement& V)
     for(const auto& K:C.Takings)if(K.Value.Key>1)
         C.Line(FString::Printf(TEXT("  %s kept taking from %s's pantry: %d times this season, %.0f food in all."),*Who(M,V,K.Key.Key),*Who(M,V,K.Key.Value),K.Value.Key,K.Value.Value));
     C.Line(FString::Printf(TEXT("  Gifts asked for and given: %d%s. Lessons: %d%s."),C.Gifts,
-        G.Value?*FString::Printf(TEXT(" (most by %s, %d times)"),*Who(M,V,G.Key),G.Value):TEXT(""),C.Lessons,
+        G.Value?*FString::Printf(TEXT(" (most by %s, %s)"),*Who(M,V,G.Key),*FolkTimes(G.Value)):TEXT(""),C.Lessons,
         T.Value?*FString::Printf(TEXT(" (most sought teacher %s, %d)"),*Who(M,V,T.Key),T.Value):TEXT("")));
     TArray<int16> Top;
     for(int I=0;I<V.Folk.Num();I++)if(V.Folk[I].Alive()&&V.Folk[I].Standing>0)Top.Add(int16(I));

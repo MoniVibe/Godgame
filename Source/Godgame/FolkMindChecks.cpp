@@ -88,7 +88,7 @@ FString SheetWords(const FFolkMap& M,const FSettlement& V,const FFolk& F)
         Parts.Add(S.NowPoints<S.InbornPoints?FString::Printf(TEXT("%s %d (born %d; %s)"),*Row.Label,S.NowPoints,S.InbornPoints,*FolkStatWhy(M,V,F,S)):FString::Printf(TEXT("%s %d"),*Row.Label,S.NowPoints));
     }
     const FString Calling=FolkCalling(R,F);
-    return FString::Join(Parts,TEXT(", "))+(Calling.IsEmpty()?FString(TEXT("; no calling yet")):TEXT("; a ")+Calling);
+    return FString::Join(Parts,TEXT(", "))+(Calling.IsEmpty()?FString(TEXT("; no calling yet")):(FString(TEXT("aeiou")).Contains(Calling.Left(1))?TEXT("; an "):TEXT("; a "))+Calling);
 }
 const TCHAR* DeathWords[]={TEXT("hunger"),TEXT("cold"),TEXT("old age"),TEXT("a mishap"),TEXT("a raid"),TEXT("their injuries"),TEXT("a worn-out body"),TEXT("sickness")};
 static_assert(UE_ARRAY_COUNT(DeathWords)==int(EDeath::Count));
@@ -359,7 +359,11 @@ struct FLifeBook
     TMap<int32,TPair<int,float>> RobbedBy,Robbed;
     TMap<int32,int> LastRaised; // raiser -> the last day counted (one count a day, though every axis moves)
     TMap<int32,int> RaisedBy; // days of upbringing this season, per raiser (their moves are told as one cause, "upbringing")
-    TMap<int32,FString> Why;      // the last thing that passed between them, in words
+    // The last thing that passed between them, in words, with how it leaves each side: this person toward the other (Me) and
+    // the other toward them (Them), +1 warm, -1 cold, 0 either, 2 never (a deed that does not explain that side's feeling). A tie
+    // line names it only when it matches the way the tie turned.
+    struct FWhy{FString Text;int8 Me=0,Them=0;};
+    TMap<int32,FWhy> Why;
     TMap<int32,EDeath> Cause;     // the cause of each death in the village, as it happens
     // Soul drift, from the drift hook (exact receipts): this season's moves per axis and cause, and the whole life's.
     TMap<FString,int> Season_[SoulAxes],Life_[SoulAxes];
@@ -381,7 +385,7 @@ FString SoulMoves(TMap<FString,int>* Moves,TMap<FString,int>* Times,int Most=Sou
         Told++;
         TArray<FString> Why;
         for(const auto& K:Moves[A])if((K.Value>0)==(S>0))Why.Add(K.Key+TEXT(" ")+FolkTimes(Times[A].FindRef(K.Key)));
-        Out.Add(FString::Printf(TEXT("more %s %+d (%s)"),*::FolkPoleWord(A,S>0),S,*FString::Join(Why,TEXT(", "))));
+        Out.Add(FString::Printf(TEXT("more %s by %d (%s)"),*::FolkPoleWord(A,S>0),FMath::Abs(S),*FString::Join(Why,TEXT(", "))));
     }
     if(Rest)Out.Add(FString::Printf(TEXT("a little on %d more"),Rest));
     return FString::Join(Out,TEXT("; "));
@@ -448,7 +452,11 @@ void Attach(FLifeBook& B,FFolkMap& M)
     M.Told=[&B,&M,&R,Mine,Name,Day](const FSettlement& V,const FFolkEvent& E){
         if(!Mine(V)||B.Dead)return;
         const int32 Me=B.Id;
-        auto Because=[&](int32 Other){const FString* W=B.Why.Find(Other);return W?FString::Printf(TEXT(" (%s)"),**W):FString();};
+        auto Because=[&](int32 Other,bool Warm=true,bool Mine=true){
+            const auto* W=B.Why.Find(Other);
+            const int Way=W?(Mine?W->Me:W->Them):0;
+            return W&&Way!=2&&(!Way||(Way>0)==Warm)?FString::Printf(TEXT(" (%s)"),*W->Text):FString();
+        };
         switch(E.Kind){
         case EFolkEvent::Birth:{
             const int S=MindSlot(V,E.Who);
@@ -461,34 +469,34 @@ void Attach(FLifeBook& B,FFolkMap& M)
             break;
         }
         case EFolkEvent::Lesson:
-            if(E.Who==Me){B.Learned.FindOrAdd(E.Whom)++;B.Why.Add(E.Whom,TEXT("who had taught them"));
+            if(E.Who==Me){B.Learned.FindOrAdd(E.Whom)++;B.Why.Add(E.Whom,{TEXT("who had taught them"),1,1});
                 B.Line(Day()+FString::Printf(TEXT("learned from %s which things are %s."),*Name(V,E.Whom),*FString(E.Detail<Matter::StudyCount?Matter::Studies[E.Detail]->Property:TEXT("?")).ToLower()));}
-            else if(E.Whom==Me){B.Taught.FindOrAdd(E.Who)++;B.Why.Add(E.Who,TEXT("whom they had taught"));}
+            else if(E.Whom==Me){B.Taught.FindOrAdd(E.Who)++;B.Why.Add(E.Who,{TEXT("whom they had taught"),1,1});}
             break;
         case EFolkEvent::Discovery:
             if(E.Who==Me)B.Line(Day()+FString::Printf(TEXT("worked out on their own which things are %s."),*FString(E.Detail<Matter::StudyCount?Matter::Studies[E.Detail]->Property:TEXT("?")).ToLower()));
             break;
         case EFolkEvent::Made: if(E.Who==Me)B.Made++;break;
         case EFolkEvent::Given:
-            if(E.Who==Me){B.GaveTo.FindOrAdd(E.Whom)++;B.Why.Add(E.Whom,TEXT("whom they had fed"));}
-            if(E.Whom==Me){B.GotFrom.FindOrAdd(E.Who)++;B.Asked++;B.Why.Add(E.Who,TEXT("who had fed them"));}
+            if(E.Who==Me){B.GaveTo.FindOrAdd(E.Whom)++;B.Why.Add(E.Whom,{TEXT("whom they had fed"),1,1});}
+            if(E.Whom==Me){B.GotFrom.FindOrAdd(E.Who)++;B.Asked++;B.Why.Add(E.Who,{TEXT("who had fed them"),1,1});}
             break;
         case EFolkEvent::Refused:
-            if(E.Whom==Me){B.Asked++;B.Why.Add(E.Who,TEXT("who had turned them away hungry"));B.Line(Day()+FString::Printf(TEXT("asked %s for food and was turned away."),*Name(V,E.Who)));}
-            if(E.Who==Me){B.Why.Add(E.Whom,TEXT("whom they had turned away"));B.Line(Day()+FString::Printf(TEXT("turned %s away empty-handed."),*Name(V,E.Whom)));}
+            if(E.Whom==Me){B.Asked++;B.Why.Add(E.Who,{TEXT("who had turned them away hungry"),-1,-1});B.Line(Day()+FString::Printf(TEXT("asked %s for food and was turned away."),*Name(V,E.Who)));}
+            if(E.Who==Me){B.Why.Add(E.Whom,{TEXT("whom they had turned away"),-1,-1});B.Line(Day()+FString::Printf(TEXT("turned %s away empty-handed."),*Name(V,E.Whom)));}
             break;
         case EFolkEvent::Taken:
-            if(E.Whom==Me){B.Why.Add(E.Who,TEXT("who had robbed them"));auto& N=B.RobbedBy.FindOrAdd(E.Who);
+            if(E.Whom==Me){B.Why.Add(E.Who,{TEXT("who had robbed them"),-1,2});auto& N=B.RobbedBy.FindOrAdd(E.Who);
                 if(!N.Key++)B.Line(Day()+FString::Printf(TEXT("%s took %.1f food from their pantry."),*Name(V,E.Who),E.Amount));N.Value+=E.Amount;}
-            if(E.Who==Me){B.Why.Add(E.Whom,TEXT("whom they had robbed"));auto& N=B.Robbed.FindOrAdd(E.Whom);
+            if(E.Who==Me){B.Why.Add(E.Whom,{TEXT("whom they had robbed"),2,-1});auto& N=B.Robbed.FindOrAdd(E.Whom);
                 if(!N.Key++)B.Line(Day()+FString::Printf(TEXT("hungry, took %.1f food from %s's pantry."),E.Amount,*Name(V,E.Whom)));N.Value+=E.Amount;}
             break;
         case EFolkEvent::TakenIn:
-            if(E.Whom==Me){B.Why.Add(E.Who,TEXT("who had taken them in"));B.Line(Day()+FString::Printf(TEXT("orphaned, was taken in by %s."),*Name(V,E.Who)));}
-            if(E.Who==Me){B.Why.Add(E.Whom,TEXT("whom they had taken in"));B.Line(Day()+FString::Printf(TEXT("took in the orphan %s."),*Name(V,E.Whom)));}
+            if(E.Whom==Me){B.Why.Add(E.Who,{TEXT("who had taken them in"),1,1});B.Line(Day()+FString::Printf(TEXT("orphaned, was taken in by %s."),*Name(V,E.Who)));}
+            if(E.Who==Me){B.Why.Add(E.Whom,{TEXT("whom they had taken in"),1,1});B.Line(Day()+FString::Printf(TEXT("took in the orphan %s."),*Name(V,E.Whom)));}
             break;
         case EFolkEvent::Paired:
-            if(E.Who==Me||E.Whom==Me){const int32 O=E.Who==Me?E.Whom:E.Who;B.Why.Add(O,TEXT("their partner"));B.Line(Day()+FString::Printf(TEXT("paired with %s%s."),*Name(V,O),*Because(O)));}
+            if(E.Who==Me||E.Whom==Me){const int32 O=E.Who==Me?E.Whom:E.Who;B.Why.Add(O,{TEXT("their partner"),1,1});B.Line(Day()+FString::Printf(TEXT("paired with %s%s."),*Name(V,O),*Because(O)));}
             break;
         case EFolkEvent::Injured:
             if(E.Who==Me){
@@ -510,14 +518,14 @@ void Attach(FLifeBook& B,FFolkMap& M)
             const bool Warm=E.Kind==EFolkEvent::Bond;
             if(E.Who==Me){
                 switch(TieKind(E.Whom)){
-                case ETieTarget::Person: B.Line(Day()+FString::Printf(TEXT("%s %s%s."),Warm?TEXT("grew close to"):TEXT("began to resent"),*Name(V,TieId(E.Whom)),*Because(TieId(E.Whom))));break;
+                case ETieTarget::Person: B.Line(Day()+FString::Printf(TEXT("%s %s%s."),Warm?TEXT("grew close to"):TEXT("began to resent"),*Name(V,TieId(E.Whom)),*Because(TieId(E.Whom),Warm)));break;
                 case ETieTarget::House: B.Line(Day()+FString::Printf(TEXT("%s house %s."),Warm?TEXT("came to trust"):TEXT("began to resent"),*FolkHouse(R,V,TieId(E.Whom))));break;
                 case ETieTarget::Village: B.Line(Day()+(Warm?TEXT("came to feel at home in the village."):TEXT("turned bitter toward the village.")));break;
                 case ETieTarget::God: B.Line(Day()+FString::Printf(TEXT("%s god %d."),Warm?TEXT("came to believe in"):TEXT("turned against"),TieId(E.Whom)));break;
                 default: break;
                 }
             }else if(TieKind(E.Whom)==ETieTarget::Person&&TieId(E.Whom)==Me)
-                B.Line(Day()+FString::Printf(TEXT("%s %s them%s."),*Name(V,E.Who),Warm?TEXT("grew close to"):TEXT("began to resent"),*Because(E.Who)));
+                B.Line(Day()+FString::Printf(TEXT("%s %s them%s."),*Name(V,E.Who),Warm?TEXT("grew close to"):TEXT("began to resent"),*Because(E.Who,Warm,false)));
             break;
         }
         case EFolkEvent::Inherited:
@@ -536,8 +544,8 @@ void Attach(FLifeBook& B,FFolkMap& M)
         const int32 DoerId=V.Folk.IsValidIndex(Doer)?V.Folk[Doer].Life.Id:0;
         switch(E){
         case ETieEvent::Visited:
-            if(Doer==Me){B.Visited.FindOrAdd(V.Folk[Done].Life.Id)++;B.Why.Add(V.Folk[Done].Life.Id,TEXT("whom they kept company"));}
-            if(Done==Me){B.Hosted.FindOrAdd(DoerId)++;B.Why.Add(DoerId,TEXT("who kept them company"));}
+            if(Doer==Me){B.Visited.FindOrAdd(V.Folk[Done].Life.Id)++;B.Why.Add(V.Folk[Done].Life.Id,{TEXT("whom they kept company"),1,1});}
+            if(Done==Me){B.Hosted.FindOrAdd(DoerId)++;B.Why.Add(DoerId,{TEXT("who kept them company"),1,1});}
             break;
         // Intent and attempt: trouble and its endings, each told from this person's side.
         default: break;
@@ -546,35 +554,35 @@ void Attach(FLifeBook& B,FFolkMap& M)
         if((E==ETieEvent::PaidBack||E==ETieEvent::Rebuffed||E==ETieEvent::DrivenOff||E==ETieEvent::Forced||E==ETieEvent::Foiled)&&(Doer==Me||Done==Me))B.Fought=M.Day;
         switch(E){
         case ETieEvent::Foiled:
-            if(Doer==Me&&!B.CaughtBy.FindOrAdd(V.Folk[Done].Life.Id)++){B.Why.Add(V.Folk[Done].Life.Id,TEXT("who had caught them stealing"));B.Line(Day()+FString::Printf(TEXT("tried to take food from %s and was caught."),*Name(V,V.Folk[Done].Life.Id)));}
-            if(Done==Me&&!B.Caught.FindOrAdd(DoerId)++){B.Why.Add(DoerId,TEXT("whom they had caught stealing"));B.Line(Day()+FString::Printf(TEXT("caught %s trying to take food from their store."),*Name(V,DoerId)));}
+            if(Doer==Me&&!B.CaughtBy.FindOrAdd(V.Folk[Done].Life.Id)++){B.Why.Add(V.Folk[Done].Life.Id,{TEXT("who had caught them stealing"),-1,-1});B.Line(Day()+FString::Printf(TEXT("tried to take food from %s and was caught."),*Name(V,V.Folk[Done].Life.Id)));}
+            if(Done==Me&&!B.Caught.FindOrAdd(DoerId)++){B.Why.Add(DoerId,{TEXT("whom they had caught stealing"),-1,-1});B.Line(Day()+FString::Printf(TEXT("caught %s trying to take food from their store."),*Name(V,DoerId)));}
             break;
         case ETieEvent::MadeGood:
-            if(Doer==Me){B.Why.Add(V.Folk[Done].Life.Id,TEXT("to whom they had made amends"));B.Line(Day()+FString::Printf(TEXT("was faced by %s over a wrong, and made it good."),*Name(V,V.Folk[Done].Life.Id)));}
-            if(Done==Me){B.Why.Add(DoerId,TEXT("who had made a wrong good"));B.Line(Day()+FString::Printf(TEXT("faced %s over a wrong, and %s made it good."),*Name(V,DoerId),V.Folk[Doer].Sex?TEXT("she"):TEXT("he")));}
+            if(Doer==Me){B.Why.Add(V.Folk[Done].Life.Id,{TEXT("to whom they had made amends"),1,1});B.Line(Day()+FString::Printf(TEXT("was faced by %s over a wrong, and made it good."),*Name(V,V.Folk[Done].Life.Id)));}
+            if(Done==Me){B.Why.Add(DoerId,{TEXT("who had made a wrong good"),1,1});B.Line(Day()+FString::Printf(TEXT("faced %s over a wrong, and %s made it good."),*Name(V,DoerId),V.Folk[Doer].Sex?TEXT("she"):TEXT("he")));}
             break;
         case ETieEvent::PaidBack:
-            if(Doer==Me){B.Why.Add(V.Folk[Done].Life.Id,TEXT("whom they had made pay"));B.Line(Day()+FString::Printf(TEXT("faced %s over an old wrong, fought, and won."),*Name(V,V.Folk[Done].Life.Id)));}
-            if(Done==Me){B.Why.Add(DoerId,TEXT("who had beaten them"));B.Line(Day()+FString::Printf(TEXT("was faced by %s over an old wrong, fought, and was beaten."),*Name(V,DoerId)));}
+            if(Doer==Me){B.Why.Add(V.Folk[Done].Life.Id,{TEXT("whom they had made pay"),2,-1});B.Line(Day()+FString::Printf(TEXT("faced %s over an old wrong, fought, and won."),*Name(V,V.Folk[Done].Life.Id)));}
+            if(Done==Me){B.Why.Add(DoerId,{TEXT("who had beaten them"),-1,2});B.Line(Day()+FString::Printf(TEXT("was faced by %s over an old wrong, fought, and was beaten."),*Name(V,DoerId)));}
             break;
         case ETieEvent::Rebuffed:
-            if(Doer==Me){B.Why.Add(V.Folk[Done].Life.Id,TEXT("who had beaten them off"));B.Line(Day()+FString::Printf(TEXT("faced %s over a wrong, fought, and was beaten off."),*Name(V,V.Folk[Done].Life.Id)));}
-            if(Done==Me){B.Why.Add(DoerId,TEXT("whom they had beaten off"));B.Line(Day()+FString::Printf(TEXT("was faced by %s over a wrong, and beat them off."),*Name(V,DoerId)));}
+            if(Doer==Me){B.Why.Add(V.Folk[Done].Life.Id,{TEXT("who had beaten them off"),-1,-1});B.Line(Day()+FString::Printf(TEXT("faced %s over a wrong, fought, and was beaten off."),*Name(V,V.Folk[Done].Life.Id)));}
+            if(Done==Me){B.Why.Add(DoerId,{TEXT("whom they had beaten off"),-1,-1});B.Line(Day()+FString::Printf(TEXT("was faced by %s over a wrong, and beat them off."),*Name(V,DoerId)));}
             break;
         case ETieEvent::Forgave:
-            if(Doer==Me){B.Why.Add(V.Folk[Done].Life.Id,TEXT("whom they had forgiven"));B.Line(Day()+FString::Printf(TEXT("let go of the wrong %s had done them."),*Name(V,V.Folk[Done].Life.Id)));}
-            if(Done==Me){B.Why.Add(DoerId,TEXT("who had forgiven them"));B.Line(Day()+FString::Printf(TEXT("was forgiven by %s."),*Name(V,DoerId)));}
+            if(Doer==Me){B.Why.Add(V.Folk[Done].Life.Id,{TEXT("whom they had forgiven"),1,1});B.Line(Day()+FString::Printf(TEXT("let go of the wrong %s had done them."),*Name(V,V.Folk[Done].Life.Id)));}
+            if(Done==Me){B.Why.Add(DoerId,{TEXT("who had forgiven them"),1,1});B.Line(Day()+FString::Printf(TEXT("was forgiven by %s."),*Name(V,DoerId)));}
             break;
         case ETieEvent::DrivenOff:
-            if(Doer==Me){B.Why.Add(V.Folk[Done].Life.Id,TEXT("whom they had driven off"));B.Line(Day()+FString::Printf(TEXT("drove %s off."),*Name(V,V.Folk[Done].Life.Id)));}
-            if(Done==Me){B.Why.Add(DoerId,TEXT("who had driven them off"));B.Line(Day()+FString::Printf(TEXT("was driven off by %s, and kept away after."),*Name(V,DoerId)));}
+            if(Doer==Me){B.Why.Add(V.Folk[Done].Life.Id,{TEXT("whom they had driven off"),-1,-1});B.Line(Day()+FString::Printf(TEXT("drove %s off."),*Name(V,V.Folk[Done].Life.Id)));}
+            if(Done==Me){B.Why.Add(DoerId,{TEXT("who had driven them off"),-1,-1});B.Line(Day()+FString::Printf(TEXT("was driven off by %s, and kept away after."),*Name(V,DoerId)));}
             break;
         case ETieEvent::Forced:
-            if(Doer==Me){B.Why.Add(V.Folk[Done].Life.Id,TEXT("whom they had robbed by force"));B.Line(Day()+FString::Printf(TEXT("hungry, took food from %s by force."),*Name(V,V.Folk[Done].Life.Id)));}
-            if(Done==Me){B.Why.Add(DoerId,TEXT("who had robbed them by force"));B.Line(Day()+FString::Printf(TEXT("was robbed by force by %s."),*Name(V,DoerId)));}
+            if(Doer==Me){B.Why.Add(V.Folk[Done].Life.Id,{TEXT("whom they had robbed by force"),2,-1});B.Line(Day()+FString::Printf(TEXT("hungry, took food from %s by force."),*Name(V,V.Folk[Done].Life.Id)));}
+            if(Done==Me){B.Why.Add(DoerId,{TEXT("who had robbed them by force"),-1,2});B.Line(Day()+FString::Printf(TEXT("was robbed by force by %s."),*Name(V,DoerId)));}
             break;
         case ETieEvent::KinWronged:
-            if(Done==Me)B.Why.Add(DoerId,TEXT("who had wronged their kin"));
+            if(Done==Me)B.Why.Add(DoerId,{TEXT("who had wronged their kin"),-1,2});
             break;
         case ETieEvent::Watched:
             if(Done==Me&&!B.Watched.FindOrAdd(DoerId)++)B.Line(Day()+FString::Printf(TEXT("watched %s at work and picked up the craft."),*Name(V,DoerId)));

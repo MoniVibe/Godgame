@@ -45,7 +45,7 @@
     { "id": "persuade", "use": "persuade", "stats": { "presence": 1 }, "dc": 12, "options": [ "give-food", "court", "amends" ],
       "degrees": { "criticalFailure": { "sway": -60 }, "failure": {}, "success": { "sway": 40 }, "criticalSuccess": { "sway": 90 } } },
     { "id": "hold", "use": "hold", "stats": { "wits": 1 }, "dc": 14, "leanPer": 100,
-      "degrees": { "criticalFailure": { "drift": 1 }, "failure": { "drift": 1 }, "success": { "drift": 0.5 }, "criticalSuccess": { "drift": -0.5 } } },
+      "degrees": { "criticalFailure": { "drift": 1 }, "failure": { "drift": 1 }, "success": { "drift": 0.5 }, "criticalSuccess": { "drift": 0 } } },
     { "id": "notice", "use": "notice", "stats": { "senses": 1 }, "dc": 0,
       "degrees": { "criticalFailure": {}, "failure": {}, "success": {}, "criticalSuccess": {} } },
     { "id": "judge", "use": "judge", "stats": { "wits": 1 }, "dc": 12,

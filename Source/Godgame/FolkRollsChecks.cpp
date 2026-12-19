@@ -297,7 +297,7 @@ bool FFolkRollsCheck::RunTest(const FString& Params)
             {0,TEXT("\"against\": \"guard\""),TEXT("\"against\": \"resist\""),TEXT("folk-checks.json: take: against: a take check rolls against the guard check")},
             {0,TEXT("\"against\": \"guard\""),TEXT("\"against\": \"guards\""),TEXT("folk-checks.json: take: against: unknown check guards")},
             {0,TEXT("{ \"option\": \"study\", \"dc\": 8 }"),TEXT("{ \"option\": \"studying\", \"dc\": 8 }"),TEXT("folk-checks.json: notice 0: option: unknown option studying")},
-            {0,TEXT("\"criticalSuccess\": { \"drift\": -0.5 }"),TEXT("\"criticalSuccess\": { \"drift\": -1.5 }"),TEXT("folk-checks.json: hold criticalSuccess: drift:")},
+            {0,TEXT("\"criticalSuccess\": { \"drift\": 0 }"),TEXT("\"criticalSuccess\": { \"drift\": -1.5 }"),TEXT("folk-checks.json: hold criticalSuccess: drift:")},
             {0,TEXT("\"success\": { \"yield\": 1.6, \"harm\": 0.4 }"),TEXT("\"succes\": { \"yield\": 1.6, \"harm\": 0.4 }"),TEXT("folk-checks.json: forage: degrees: unknown degree succes")},
             {0,TEXT("\"injury\": \"fight\","),TEXT("\"injury\": \"brawl\","),TEXT("folk-checks.json: force: injury: unknown injury row brawl")},
             {0,TEXT("\"dice\": { \"die\": 20"),TEXT("\"dice\": { \"die\": 1"),TEXT("folk-checks.json: dice: die:")},

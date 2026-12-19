@@ -2444,6 +2444,10 @@ void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
         int Sees=MAX_int32,Weighs=MAX_int32,SeeDie=0;
         for(const auto& C:Rules->Policy.Situations[Rules->Day].Options){
             if(Rules->Work[C.Option]&&!Grown)continue;
+            // A prompted option (watching one's store) comes to mind only while a felt memory tilts it: asked first, so an
+            // option nobody is prompted to costs nothing.
+            const int Tilted=Tilt(F,C.Option,Mem);
+            if(Rules->Prompted[C.Option]&&!Tilted)continue;
             Subjects[C.Option]=INDEX_NONE;
             const int Urge=Urgency(V,F,C.Option,Subjects[C.Option]);
             if(Urge<0)continue;
@@ -2457,8 +2461,6 @@ void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
                 if(R.Degree<EDegree::Success){Tally().Roll[int(EFolkRoll::Unnoticed)]++;continue;}
                 Tally().Roll[int(EFolkRoll::Noticed)]++;
             }
-            const int Tilted=Tilt(F,C.Option,Mem);
-            if(Rules->Prompted[C.Option]&&!Tilted)continue;
             int Worth=FMath::Clamp(Scaled(C.Worth,Urge)+Shift(V,F,C.Option,INDEX_NONE)+Tilted,0,1000);
             if(Judge&&K.Judged[C.Option]){
                 if(Weighs==MAX_int32)Weighs=Mod(V,F,*Judge);
