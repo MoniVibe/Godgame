@@ -1654,7 +1654,7 @@ public:
                 }
                 if(Frame>=Regard&&Frame<Mood&&Near){
                     // The pointer on the most regarded person's circle as last drawn (their stories row, built here if closed).
-                    if(Near->Stories.Day!=World->Folk->Day)FFolkNear::Story(*World->Folk,World->FolkVisit,Near->Household,Near->Stories);
+                    if(Near->Stories.Day!=World->Folk->Day)FFolkNear::Story(*World->Folk,World->FolkVisit,Near->Household,Near->Stories,&Near->Circles);
                     World->FolkPointer=FVector2D(-1,-1);
                     if(const FFolkStory* Top=Row(TEXT("most-regarded")))for(const auto& D:Near->Discs)if(D.Slot==Top->Slot&&!World->FolkCovers.ContainsByPredicate([&](const FBox2D& B){return B.IsInsideOrOn(D.C);})){World->FolkPointer=D.C;break;}
                 }

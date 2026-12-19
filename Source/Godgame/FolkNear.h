@@ -9,7 +9,7 @@
 namespace Biosphere
 {
 // Stories to watch: what a row reads from stored state; a row of the table below says which and in what words.
-enum class EStoryRead:uint8 { Mood,Grief,Regarded,Resented,Hungry,Orphaned,NewParent,NewPair,Ties,Lonely,Oldest,HouseHead };
+enum class EStoryRead:uint8 { Mood,Grief,Regarded,Resented,Hungry,Orphaned,NewParent,NewPair,Ties,Lonely,Oldest,HouseHead,CircleSplit,CircleMerged,CircleNew,Bridge };
 // Highest: the largest value fits best (else the smallest). Need: a need row by id (folk-needs.json) the row also reads.
 struct FStoryRow { const TCHAR* Id;EStoryRead Read;bool Highest;const TCHAR* Head;const TCHAR* Need=nullptr; };
 // Ground distances in metres, rates in metres per real second, heights in metres. First pass.
@@ -136,11 +136,15 @@ struct FFolkNearLaw
     int CardMemories=6;             // memories listed at most, strongest first; the rest are counted
     int CardLog=6;                  // lines of a watched person's days on the card, newest first
     // Stories to watch (O): one person per row, the best fit not already listed. Adding a story is a row.
-    static constexpr int StoryRows=13;
+    static constexpr int StoryRows=17;
     FStoryRow Stories[StoryRows]{
         {TEXT("lowest-mood"),EStoryRead::Mood,false,TEXT("lowest mood")},
         {TEXT("highest-mood"),EStoryRead::Mood,true,TEXT("highest mood")},
         {TEXT("grief"),EStoryRead::Grief,true,TEXT("freshest grief")},          // the strongest felt bereavement memory
+        {TEXT("circle-split"),EStoryRead::CircleSplit,true,TEXT("a circle split")},     // the latest split; the hub of its largest part
+        {TEXT("circles-merged"),EStoryRead::CircleMerged,true,TEXT("two circles merged")}, // the latest merge; the hub of the merged circle
+        {TEXT("new-circle"),EStoryRead::CircleNew,true,TEXT("a new circle")},          // the latest new circle; its hub
+        {TEXT("bridge"),EStoryRead::Bridge,true,TEXT("a bridge between circles")},    // close ties in two circles: the most in the second
         {TEXT("most-regarded"),EStoryRead::Regarded,true,TEXT("most regarded")}, // standing
         {TEXT("most-resented"),EStoryRead::Resented,true,TEXT("most resented")}, // stored ties toward them with cold regard
         {TEXT("hungriest-household"),EStoryRead::Hungry,true,TEXT("hungriest household")}, // unfed days summed over the household
@@ -151,7 +155,27 @@ struct FFolkNearLaw
         {TEXT("loneliest"),EStoryRead::Lonely,true,TEXT("loneliest adult"),TEXT("company")}, // fewest ties, then the need fullest
         {TEXT("oldest"),EStoryRead::Oldest,true,TEXT("oldest living")},
         {TEXT("house-head"),EStoryRead::HouseHead,true,TEXT("head of the leading house")}}; // its founder if living, else its most regarded
-    float StoriesU=330;             // the stories panel's width, design units
+    float StoriesU=360;             // the stories panel's width, design units
+    float StoryHeadU=15,StoryLineU=13,StoryRowU=40; // stories and circles panel rows: heading and fact text heights, row height
+    // Circles: groups read from stored ties. An edge joins two living people of a village who each regard the other at or above
+    // the simulation's "close" word (folk-ties.json words.close), kinship base included; its weight is the weaker regard.
+    // Communities by weighted label propagation (Raghavan, Albert and Kumara 2007) in id order, ties to the lowest label,
+    // each label split into its connected parts. A part is a circle when it has at least CircleMinPeople people from at least
+    // CircleMinHouseholds households; everyone else is on their own.
+    int CircleMinPeople=3,CircleMinHouseholds=2;
+    int CircleRounds=50;            // label propagation passes at most (it settles in a few)
+    double CircleBlobShare=.6;      // a circle holding more than this share of the living is reported as one blob
+    // Identity across rebuilds: a circle that keeps more than half of an old circle's members (the largest overlap first)
+    // keeps its id and colour. Events: a part holding at least CircleEventShare of a circle's members and CircleEventPeople people.
+    double CircleEventShare=.25;int CircleEventPeople=2;
+    int CircleHistory=64;           // circle events kept for the stories (newest last)
+    float CirclesU=380;             // the circles panel's width, design units
+    float CircleHaloU=3.2f;         // the soft ring round each member, design units past the disc
+    float CircleEdgeU=1.6f;float CircleEdgeAlpha=.5f; // close ties inside a circle, drawn under the discs
+    int FeudLines=3,FeudMin=2;      // the strongest cold pairs of circles drawn (at least FeudMin grudges between them)
+    float FeudU=2.4f,FeudDashU=10;  // feud line width and dash length
+    FColor Feud{120,170,255},Alone{120,120,128};
+    float CoveredAlpha=.3f;         // a disc reaching under a panel is drawn this faint; one whose centre is under a panel is not drawn
     // Today in the village: the latest day's events counted by kind, in HappeningOrder, in these words (EFolkEvent order).
     const TCHAR* KindWords[EventKinds]{TEXT("born"),TEXT("died"),TEXT("discoveries"),TEXT("lessons"),TEXT("things made"),TEXT("god acts"),
         TEXT("gifts"),TEXT("refusals"),TEXT("taken in"),TEXT("injuries"),TEXT("fell ill"),TEXT("recovered"),TEXT("thefts"),TEXT("bonds"),
@@ -164,7 +188,7 @@ inline constexpr FFolkNearLaw FolkNearLaw{};
 // What the circle's colour shows: nothing, house (line of descent), what they are doing, unfed days.
 // Standing: how regarded each is in the village; Regard: how each regards the selected person (offered while one is);
 // HouseRegard: how each who holds a stored tie toward the shown house regards it (offered while a house is shown).
-enum class EFolkTint:uint8 { None,House,Doing,Hunger,Standing,Regard,HouseRegard,Mood,Count };
+enum class EFolkTint:uint8 { None,House,Doing,Hunger,Standing,Regard,HouseRegard,Mood,Circle,Count };
 // What the lines from the selected person show: family, regard, both, or the memories they still feel.
 enum class EFolkLines:uint8 { Family,Regard,Both,Memory,Count };
 // The label of a person on screen, through the simulation's name function (FolkNames.h): "Mira Velkwick #6602", or the bare
@@ -210,6 +234,41 @@ struct FFolkRecall
     int AboutDead=0;    // felt memories about someone who has died: listed, no line
     int Hidden=0;       // need rows not shown (neither a mood weight nor a stored meter: context that options read)
     double Ms=0;
+};
+// Circles read from stored ties (FolkNearLaw: CircleMinPeople and the rest). Built when the village, its day, its tie list, a
+// god act or the living change, never per frame. Slots index the village's folk; ids keep identity across days.
+enum class ECircleEvent:uint8 { Split,Merged,New,Ended,Count };
+struct FFolkCircle
+{
+    int32 Id=0;int Hue=0,Since=0;        // id kept across days, colour index, first day seen
+    TArray<int16> Members;               // slots, by id
+    TArray<int32> Ids;                   // member ids, sorted
+    int16 Hub=-1;int64 HubIn=0;          // the member the others in the circle hold the most close regard toward, and that sum
+    int Houses=0,Households=0,Edges=0;   // distinct houses, households, close ties inside
+    double Mood=0;                       // mean MoodOf
+    int Lean[2]{-1,-1};double LeanBy[2]{}; // the two soul axes where the members' mean differs most from the village's, and by how much
+    int16 Hungry=-1;int Unfed=0;         // the hungriest member of the household with the most unfed days inside the circle, and those days
+    FVector2D Centre=FVector2D::ZeroVector; // mean of the members' places on the ground (metres), as last drawn
+};
+struct FFolkCircleEvent {ECircleEvent Kind=ECircleEvent::New;int Day=0;int32 Circle=0;TArray<int32,TInlineAllocator<4>> Parts;int Size=0;};
+struct FFolkCircleLink {int A=0,B=0;int Warm=0,Cold=0;int64 WarmSum=0,ColdSum=0;}; // circle indices, A<B; directed ties across
+struct FFolkCircles
+{
+    const FFolkMap* Map=nullptr;
+    int Village=-1,Day=-1,Ties=-1,Applied=-1,Living=-1;
+    TArray<FFolkCircle> List;            // largest first
+    TArray<int16> Of;                    // circle index by slot, -1 on their own
+    struct FEdge {int16 A,B;int16 AB,BA;}; // slots A<B and each one's regard toward the other
+    TArray<FEdge> Edges;
+    TArray<int> Close;                   // close ties (edges) by slot
+    int Alone=0,Candidates=0,Rounds=0;
+    bool Blob=false;                     // the largest circle holds more than CircleBlobShare of the living
+    TArray<FFolkCircleLink> Links;       // pairs of circles with any warm or cold tie across
+    TArray<FFolkCircleEvent> Events;     // events of the latest day built
+    TArray<FFolkCircleEvent> History;    // the last CircleHistory events
+    int32 NextId=1;
+    int Builds=0;double Ms=0;
+    int Find(int32 Id) const{return List.IndexOfByPredicate([&](const FFolkCircle& C){return C.Id==Id;});}
 };
 // Stories to watch: one person per row of FolkNearLaw.Stories that someone fits, with the fact in words. Rebuilt when the
 // village, its day, its memories, its ties or a god act change, not every frame.
@@ -365,6 +424,10 @@ struct FFolkNear
     FFolkTree Tree;              // the shown house as last drawn
     FFolkRecall Recall;          // the selected person's mind as last read
     FFolkStories Stories;        // stories to watch as last built
+    FFolkCircles Circles;        // circles read from ties as last built
+    TArray<FBox2D> Covers;       // screen pixels covered by panels in the last drawn frame (discs under them fade)
+    struct FCircleRow {FBox2D Row,Hub;int Circle=-1;};
+    TArray<FCircleRow> CircleRows; // the circles panel's rows as last drawn (design units)
     FFolkHeadline Headline;      // today in the village
     FFolkLog Log;                // the selected person's days since they were selected
     TArray<TPair<FBox2D,int16>> StoryRows; // the stories panel's rows as last drawn (design units), by slot
@@ -433,7 +496,9 @@ struct FFolkNear
     // A box moved up or down in Step rows, nearest first, until it overlaps none of Placed; always ends clear.
     static FBox2D Settle(TConstArrayView<FBox2D> Placed,FBox2D Box,float Step);
     // Stories to watch for a village (Household: the view's household key by slot; empty for one each).
-    static void Story(const FFolkMap& M,int Village,TConstArrayView<int32> Household,FFolkStories& Out);
+    static void Story(const FFolkMap& M,int Village,TConstArrayView<int32> Household,FFolkStories& Out,const FFolkCircles* Circles=nullptr);
+    // Circles of a village from its tie lists; Out's previous circles (same village) give the ids and the day's events.
+    static void Circle(const FFolkMap& M,int Village,TConstArrayView<int32> Household,FFolkCircles& Out);
     // Today in the village, read again when the day list changes; Rate: the village's day rate step (0 slowest).
     static void Headlines(const FFolkMap& M,int Village,uint8 Rate,FFolkHeadline& H);
     static FString HeadlineWords(const FFolkMap& M,const FSettlement& V,const FFolkHeadline& H,bool Running);
@@ -484,7 +549,7 @@ namespace Biosphere
 // What one painting drew: lines from the selected person (family and regard), leader pips, close and resent marks.
 // Descent: parent-to-child lines of the shown house; Founder: its founder's mark; SelectedPip: where the selected person's
 // leader pip went (above their selection ring), if they lead.
-struct FFolkNearPainted {int Lines=0,Family=0,Regard=0,Memory=0,Pips=0,Extremes=0,Descent=0,Founder=0,Rings=0;bool SelectedLeads=false;FVector2D SelectedPip=FVector2D::ZeroVector;};
+struct FFolkNearPainted {int Lines=0,Family=0,Regard=0,Memory=0,Pips=0,Extremes=0,Descent=0,Founder=0,Rings=0,CircleEdges=0,Hidden=0,Faded=0;bool SelectedLeads=false;FVector2D SelectedPip=FVector2D::ZeroVector;};
 // Lines says what the selected person's lines show; Web is their regard web (lines and colour modes need it); Tree is the
 // shown house (its rings, descent lines and founder show whatever the lines show).
 int PaintFolkNear(Illumination::FBrush& Brush,float Unit,FVector2D Size,const FFolkNear& Near,const FFolkFamily* Family,int Hover,

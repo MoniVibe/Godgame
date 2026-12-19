@@ -1324,7 +1324,8 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                 }
             };
             int CompanyRow=-1;
-            if(const TCHAR* Need=FolkNearLaw.Stories[10].Need)for(int K=0;K<Mind.Needs.Num()&&CompanyRow<0;K++)if(Mind.Needs[K].Id==Need||Mind.Needs[K].Also.Contains(Need))CompanyRow=K;
+            const TCHAR* Need=nullptr;for(const auto& Sr:FolkNearLaw.Stories)if(Sr.Read==EStoryRead::Lonely)Need=Sr.Need;
+            if(Need)for(int K=0;K<Mind.Needs.Num()&&CompanyRow<0;K++)if(Mind.Needs[K].Id==Need||Mind.Needs[K].Also.Contains(Need))CompanyRow=K;
             FFolkMap W=Aged;
             constexpr int Sampled=4,Steps=14;
             FFolkHeadline Heads[Sampled];
