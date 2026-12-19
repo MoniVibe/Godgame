@@ -13,7 +13,7 @@ namespace Biosphere
 // Memories are a sparse capped list per village, formed by the same event dispatch that moves ties. Every number
 // and every row is data; the code knows sources, meters and events, never a need, mood or memory by name.
 // Capacities of the tables (rows), not authored numbers.
-struct FMindCaps { static constexpr int Needs=16,Meters=4,Eases=12,Bands=8,Memories=48,Tilts=4,Cap=16,Full=255*256; }; // Full: a meter at 255 ticks, stored x 256
+struct FMindCaps { static constexpr int Needs=16,Meters=4,Eases=12,Bands=8,Memories=48,Tilts=4,Cap=16,Full=255*256,DriftMost=15; }; // DriftMost: SoulSketcher R97, |deltaQ| <= 15 per axis per mutation // Full: a meter at 255 ticks, stored x 256
 // Where a need row reads its level (thousandths): the household food need, tiredness, cold or shelter, the strongest
 // product need (craft), the village's unfed share, the asker's food need (read by the one asked), a child's state
 // (care), a constant, or a stored meter.
@@ -64,6 +64,7 @@ struct FMoodRule { int Rule=-1;double Low=1,High=1; };     // factor on an EBody
 // until pushed out. Keep resists being pushed out. Tilts move the worth of options while the feeling lasts.
 enum class EMemoryAbout:uint8 { Other,Detail,God,None };
 struct FMemoryTilt { int Option=-1;bool Same=false;double Amount=0;int Axis=-1;double Scale=0; };
+struct FMemoryDrift { int Axis=-1,Amount=0,From=1; }; // soul axis, signed thousandths per landing, the times this row must have formed
 struct FMemoryRow
 {
     FString Id,Text;             // Text: the words the journal and the life story use; no rule reads them
@@ -78,6 +79,8 @@ struct FMemoryRow
     int Axis=-1;double Scale=0;
     bool ByRegard=false;
     TArray<FMemoryTilt> Tilts;
+    TArray<FMemoryDrift> Drift;  // soul drift when this memory forms or refreshes at or past each entry's repeat gate
+    FString Cause;               // the drift's cause in words, counted ("robbed 3 times"); no rule reads it
 };
 // One memory: 12 bytes. Day is the local day modulo 65536 (a memory never outlives its holder). Row, feeling and the
 // repeat count share 16 bits: row 0..63 (FMindCaps::Memories), feeling -63..63 mood points when fresh, and Count the
@@ -128,6 +131,7 @@ struct FFolkMind
     TArray<TPair<uint8,uint8>> EaseWhile[FMindCaps::Meters];  // meter slot: need row, ease
     int Cap=0;
     double RegardUnit=500;
+    double UpShare=0;int UpMost=0; // upbringing: share of the gap to the raiser's current soul per raising day, at most UpMost per axis
     bool Active=false;           // any meter, mood row or memory row: false is today's constants (the NoMind control)
     bool Tilted=false;           // any mood or memory tilt
     bool Bereaving=false;        // anything hangs on bereaved or orphaned

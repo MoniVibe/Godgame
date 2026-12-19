@@ -219,7 +219,7 @@ bool FFolkCheck::RunTest(const FString& Params)
     {
         FFolkMap Blank;
         Blank.Found(P,40,250);
-        for(auto& V:Blank.Villages)for(auto& F:V.Folk)F.Soul=FSoul{};
+        for(auto& V:Blank.Villages)for(auto& F:V.Folk)F.Soul=F.Born=FSoul{};
         Blank.Advance(Year);
         const auto C=Count(Blank);
         UE_LOG(LogTemp,Display,TEXT("Folk blank_souls living=%d births=%d decisions=%lld shares=%lld keeps=%lld lessons=%lld"),

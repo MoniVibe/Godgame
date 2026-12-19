@@ -1,9 +1,11 @@
 #include "FolkNames.h"
 #include "Folk.h"
+#include "Algo/StableSort.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 
+FString FolkPoleWord(int Axis,bool Positive); // FolkView.cpp: axes.json pole words
 namespace Biosphere
 {
 namespace
@@ -123,8 +125,8 @@ const TCHAR* FolkDoing(int Act)
     static const TCHAR* Words[]={TEXT("idling"),TEXT("foraging"),TEXT("gathering"),TEXT("studying"),TEXT("making things"),TEXT("building"),
         TEXT("teaching"),TEXT("learning"),TEXT("resting"),TEXT("courting"),TEXT("tending a child"),TEXT("exploring"),TEXT("sharing food"),
         TEXT("keeping food"),TEXT("asking for food"),TEXT("giving food"),TEXT("refusing"),TEXT("taking in a child"),TEXT("leaving a child"),
-        TEXT("taking food"),TEXT("visiting")};
-    static_assert(UE_ARRAY_COUNT(Words)==int(EFolkAct::Visit)+1);
+        TEXT("taking food"),TEXT("visiting"),TEXT("declining a suitor")};
+    static_assert(UE_ARRAY_COUNT(Words)==int(EFolkAct::Decline)+1);
     return Act>=0&&Act<int(UE_ARRAY_COUNT(Words))?Words[Act]:TEXT("working");
 }
 FString FolkRemembers(const FFolkRules& R,const FSettlement& V,const FFolkMemory& M,const TCHAR* Who)
@@ -330,4 +332,47 @@ FString FolkCalling(const FFolkRules& R,const FFolk& F)
     const TCHAR* Trade=TEXT("worker");
     for(int S=0;S<Matter::StudyCount;S++)if(Matter::StudyTable.Trade[S]==T){Trade=Matter::Studies[S]->Trade;break;}
     return R.Sheet.Ranks[K].Word+TEXT(" ")+FString(Trade).ToLower();
-}}
+}FString FolkTimes(int N)
+{
+    return N==1?FString(TEXT("once")):N==2?FString(TEXT("twice")):FString::Printf(TEXT("%d times"),N);
+}
+FString FolkSoulWords(const FSoul& S,int Most,int Least)
+{
+    int Order[SoulAxes];
+    for(int A=0;A<SoulAxes;A++)Order[A]=A;
+    Algo::StableSort(Order,[&](int X,int Y){return FMath::Abs(int(S.Q[X]))>FMath::Abs(int(S.Q[Y]));});
+    FString Out;
+    for(int I=0;I<FMath::Min(Most,SoulAxes);I++){
+        const int A=Order[I],Q=S.Q[A];
+        if(FMath::Abs(Q)<Least)break;
+        if(!Out.IsEmpty())Out+=TEXT(", ");
+        Out+=(FMath::Abs(Q)>600?TEXT("very "):TEXT(""))+::FolkPoleWord(A,Q>0);
+    }
+    return Out;
+}
+void FolkDriftWords(const FFolkRules& R,const FSettlement& V,const FFolk& F,TArray<FString>& Out,int Least)
+{
+    int Order[SoulAxes];
+    for(int A=0;A<SoulAxes;A++)Order[A]=A;
+    auto Moved=[&](int A){return int(F.Soul.Q[A])-int(F.Born.Q[A]);};
+    Algo::StableSort(Order,[&](int X,int Y){return FMath::Abs(Moved(X))>FMath::Abs(Moved(Y));});
+    const auto Mine=V.MemoriesOf(F.Life.Id);
+    for(const int A:Order){
+        const int D=Moved(A);
+        if(FMath::Abs(D)<Least)break;
+        // Causes still remembered: rows that drift this axis the same way, counted over the memories that hold them.
+        TArray<int> Rows;TArray<int> Times;
+        for(const auto& Mem:Mine){
+            const auto& Row=R.Mind.Memories[Mem.Row];
+            for(const auto& X:Row.Drift)if(X.Axis==A&&(X.Amount>0)==(D>0)){
+                const int I=Rows.Find(Mem.Row);
+                if(I==INDEX_NONE){Rows.Add(Mem.Row);Times.Add(Mem.Count+1);}else Times[I]+=Mem.Count+1;
+            }
+        }
+        FString Why;
+        for(int I=0;I<Rows.Num();I++)Why+=(Why.IsEmpty()?TEXT(""):TEXT(", "))+R.Mind.Memories[Rows[I]].Cause+TEXT(" ")+FolkTimes(Times[I]);
+        if(Why.IsEmpty())Why=R.Mind.UpShare>0&&F.Life.Born>0?TEXT("upbringing or things now forgotten"):TEXT("things now forgotten");
+        Out.Add(FString::Printf(TEXT("grew more %s (%+d): %s"),*::FolkPoleWord(A,D>0),D,*Why));
+    }
+}
+}

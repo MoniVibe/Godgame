@@ -33,7 +33,7 @@ inline constexpr FTiesLabLaw TiesLab{};
 const TCHAR* CauseNames[]={TEXT("starved"),TEXT("exposure"),TEXT("age"),TEXT("mishap"),TEXT("taken"),TEXT("injury"),TEXT("wear"),TEXT("sickness")};
 static_assert(UE_ARRAY_COUNT(CauseNames)==int(EDeath::Count));
 const TCHAR* EventWords[]={TEXT("given"),TEXT("refused"),TEXT("taken"),TEXT("lesson"),TEXT("takenIn"),TEXT("partnered"),TEXT("born"),TEXT("shared"),TEXT("granary"),TEXT("act"),
-    TEXT("bereaved"),TEXT("orphaned"),TEXT("injured"),TEXT("fellIll"),TEXT("recovered"),TEXT("unfed"),TEXT("discovered"),TEXT("parent"),TEXT("inherited"),TEXT("visited")};
+    TEXT("bereaved"),TEXT("orphaned"),TEXT("injured"),TEXT("fellIll"),TEXT("recovered"),TEXT("unfed"),TEXT("discovered"),TEXT("parent"),TEXT("inherited"),TEXT("visited"),TEXT("declined")};
 static_assert(UE_ARRAY_COUNT(EventWords)==int(ETieEvent::Count));
 TArray<uint8> Bytes(FFolkMap& Map){TArray<uint8> Out;FMemoryWriter W(Out);Map.Write(W);return Out;}
 int SlotOf(const FSettlement& V,int32 Id)

@@ -77,7 +77,7 @@ struct FFolkLaw
 inline constexpr FFolkLaw FolkLaw{};
 // Seize: take food from another's pantry without asking (Take is taking an orphan in). Visit: keep someone company
 // for a day (whom: the ties file's visit seek row, else a sampled neighbour the visitor does not resent).
-enum class EFolkAct:uint8 { None,Forage,Gather,Study,Make,Build,Teach,Learn,Rest,Court,Raise,Explore,Share,Keep,Ask,Give,Refuse,Take,Leave,Seize,Visit };
+enum class EFolkAct:uint8 { None,Forage,Gather,Study,Make,Build,Teach,Learn,Rest,Court,Raise,Explore,Share,Keep,Ask,Give,Refuse,Take,Leave,Seize,Visit,Decline };
 enum class EFolkEffect:uint8 { Tools,Baskets,Keep,Shelter };
 // Age and Mishap were dice causes; bodies replaced them and they stay zero. A body death names what landed
 // last: an injury, wear of age or a sickness; the ledger keeps the capacity and the part that failed.
@@ -121,7 +121,7 @@ struct FFolkRules
     FFolkSheet Sheet; // folk-stats.json: the stat sheet and callings; read by the view and the life story only
     uint8 Plan[FFolkCaps::Kinds]{};      // body plan of each kind
     uint8 NameTable[FFolkCaps::Kinds]{}; // name table of each kind
-    int Day=-1,Surplus=-1,Asked=-1,Orphan=-1; // situations
+    int Day=-1,Surplus=-1,Asked=-1,Orphan=-1,Courted=-1; // situations (courted is optional: without it a courtship is offered as before)
     TArray<EFolkAct> Act;
     TArray<int8> Need; // the need row whose level scales each option's worth, -1 none (full urgency)
     TArray<int> Days,Tired;
@@ -151,6 +151,7 @@ struct FFolk
     int32 Father=0;
     float Food=0; // own pantry
     FSoul Soul;
+    FSoul Born; // the soul they were born with (nature); Soul - Born is what life added, the sum of their drift events. Children inherit from Born
     uint32 Known=0; // bit per Matter::Studies index
     int32 Keeper=0; // id of the adult who took this orphan in, 0 for none
     int32 House=0;  // a line of descent: the id of its founder
@@ -251,6 +252,7 @@ struct FFolkStats
     int64 Injuries=0,Bleeds=0,Losses=0,Wears=0,Caught=0,Passed=0,Recovered=0,Mended=0;
     int64 Takes=0,TieMoves=0,TieInserts=0,TieEvictions=0,Bonds=0,Grudges=0,Inherited=0,ToGranary=0,Refreshes=0;
     int64 Happened[int(ETieEvent::Count)]{};
+    int64 Drifts=0,Upbringings=0,Declines=0; // soul drift landings (memory rows), upbringing days that moved a soul, courtships turned down
     int64 Remembered=0,Refreshed=0,Forgotten=0,Dropped=0,Visits=0,Woken=0; // memories formed, refreshed, pushed out, not kept (full of stronger); visits begun; meter wakes
     TArray<int64> Chosen; // option * 3 + band of the option's lead axis (low, middle, high third)
     // What each trait-scaled rule gave each time it ran, by the person's kind: yield factor, tiredness
@@ -306,6 +308,9 @@ struct FFolkMap
     // Every event the one dispatch carries (FolkTies.h), before its rows land; Detail as the event names it.
     TFunction<void(const FSettlement&,ETieEvent,int Doer,int Done,int Detail)> Happened;
     TFunction<void(const FSettlement&,const FFolkMemory&,bool Refreshed)> Remembered; // a memory formed or refreshed
+    // A soul moved: Row is the memory row (-1: upbringing by About, the raiser), Delta the change actually applied on Axis,
+    // Times how often the row had formed for the holder. Current minus inborn is the sum of these, always.
+    TFunction<void(const FSettlement&,const FFolk& Holder,int Row,int32 About,int Axis,int Delta,int Times)> Drifted;
     // Mind (folk-needs.json, folk-mind.json). A need row's level in thousandths; the food need (the food source).
     int Need(const FSettlement& V,const FFolk& F,int Row) const;
     int Hunger(const FSettlement& V,const FFolk& F) const;
@@ -323,6 +328,8 @@ struct FFolkMap
     void TakeStock(const FSettlement& V,FFolk& F,FFolkTilts& Out) const; // at each decision: F.Mood = MoodOf now, and the tilts
     int Tilt(const FFolk& F,int Option,const FFolkTilts& Mem) const;
     void Remember(FSettlement& V,int Slot,int Row,int32 About,int Feeling);
+    void Drift(FSettlement& V,int Slot,int Row,int32 About);   // the row's soul drift, when its repeat gate is met
+    void Upbring(FSettlement& V,int Raiser,int Child);           // a raising day nudges the child toward the raiser's current soul
     void Meters(FSettlement& V,int Slot,bool& Event); // daily (Live): meters rise and household eases land; a crossed wake wakes a decision
     // Ties. Regard is the derived kinship base plus the stored event part, faded to today. Target is packed (TieTarget);
     // Hint is the target person's slot if known (-1 looks it up from the store or the ledger).

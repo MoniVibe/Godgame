@@ -20,8 +20,8 @@ namespace
 constexpr uint8 EventFlag=1,SurplusFlag=2,KinHungryFlag=4,KinHungryNowFlag=8,NoOption=255;
 const TCHAR* ActNames[]={TEXT("none"),TEXT("forage"),TEXT("gather"),TEXT("study"),TEXT("make"),TEXT("build"),TEXT("teach"),
     TEXT("learn"),TEXT("rest"),TEXT("court"),TEXT("raise"),TEXT("explore"),TEXT("share"),TEXT("keep"),
-    TEXT("ask"),TEXT("give"),TEXT("refuse"),TEXT("take"),TEXT("leave"),TEXT("seize"),TEXT("visit")};
-static_assert(UE_ARRAY_COUNT(ActNames)==int(EFolkAct::Visit)+1);
+    TEXT("ask"),TEXT("give"),TEXT("refuse"),TEXT("take"),TEXT("leave"),TEXT("seize"),TEXT("visit"),TEXT("decline")};
+static_assert(UE_ARRAY_COUNT(ActNames)==int(EFolkAct::Decline)+1);
 constexpr int MeterFull=FMindCaps::Full; // a meter at its top (ticks x 256)
 const TCHAR* EffectNames[]={TEXT("tools"),TEXT("baskets"),TEXT("keep"),TEXT("shelter")};
 const TCHAR* GiftNames[]={TEXT("ground"),TEXT("granary"),TEXT("mend")};
@@ -61,7 +61,7 @@ static bool LoadRules(FFolkRules& R,const FString& Folder,FString& Error)
     FString Text;
     if(R.Policy.Scale!=1000||!ReadSeed(Folder,TEXT("folk-situations.json"),Text,Error)||!R.Policy.AddCatalog(Text,Error))return false;
     R.Day=R.Policy.Situation(TEXT("day"));R.Surplus=R.Policy.Situation(TEXT("surplus"));
-    R.Asked=R.Policy.Situation(TEXT("asked"));R.Orphan=R.Policy.Situation(TEXT("orphan"));
+    R.Asked=R.Policy.Situation(TEXT("asked"));R.Orphan=R.Policy.Situation(TEXT("orphan"));R.Courted=R.Policy.Situation(TEXT("courted"));
     if(R.Day<0||R.Surplus<0||R.Asked<0||R.Orphan<0||R.Policy.Options.Num()>=NoOption){Error=TEXT("folk situations");return false;}
     // Needs are rows: options name them, so they load first.
     if(!ReadSeed(Folder,TEXT("folk-needs.json"),Text,Error)||!R.Mind.ParseNeeds(Text,[](const FString& Name){return Named(ActNames,Name);},Error))return false;
@@ -97,6 +97,8 @@ static bool LoadRules(FFolkRules& R,const FString& Folder,FString& Error)
     };
     if(!Answers(R.Asked,EFolkAct::Give,EFolkAct::Refuse)||!Answers(R.Orphan,EFolkAct::Take,EFolkAct::Leave)||X.OptionOf[int(EFolkAct::Ask)]<0)
     {Error=TEXT("asked and orphan situations");return false;}
+    if(R.Courted>=0&&!Answers(R.Courted,EFolkAct::Court,EFolkAct::Decline))
+    {Error=TEXT("folk-situations.json: courted: options: needs court (yes) and decline (no) only, at most 4");return false;}
     if(!ReadSeed(Folder,TEXT("folk-products.json"),Text,Error))return false;
     TSharedPtr<FJsonObject> Root;
     const TArray<TSharedPtr<FJsonValue>>* Rows=nullptr;
@@ -217,7 +219,7 @@ const FFolkRules& FFolkRules::From(const FString& Folder)
 }
 FArchive& operator<<(FArchive& Ar,FFolk& F)
 {
-    Ar<<F.Life<<F.Father<<F.Food<<F.Soul<<F.Known<<F.Keeper<<F.Partner<<F.Target<<F.Mother<<F.Sire<<F.Child<<F.Kept<<F.Margin;
+    Ar<<F.Life<<F.Father<<F.Food<<F.Soul<<F.Born<<F.Known<<F.Keeper<<F.Partner<<F.Target<<F.Mother<<F.Sire<<F.Child<<F.Kept<<F.Margin;
     for(auto& V:F.Skill)Ar<<V;
     for(auto& V:F.Handled)Ar<<V;
     Ar<<F.Sex<<F.Option<<F.Days<<F.Subject<<F.Tired<<F.Cold<<F.Tools<<F.Baskets<<F.Care<<F.Flags<<F.Wait<<F.Pick<<F.Runner<<F.Reason
@@ -429,6 +431,7 @@ int FFolkMap::Found(const AGenesis& P,int Count,int Members,int Salt,const FFolk
             F.Life.Born=-FMath::RoundToInt(AgeYears*DaysPerYear);
             F.Sex=uint8(R.RandRange(0,1));
             for(int A=0;A<SoulAxes;A++)F.Soul.Q[A]=int16(FMath::Clamp(Culture.Q[A]+R.RandRange(-L.FounderSoulSpread,L.FounderSoulSpread),-1000,1000));
+            F.Born=F.Soul; // founders start with nothing added by life
             const int Kind=Heredity.Draw(Line);
             Heredity.Seed(F,Kind,Pool[Kind],Line);
             F.House=F.Life.Id; // a founder with no household founds their own line
@@ -1506,6 +1509,7 @@ void FFolkMap::Remember(FSettlement& V,int Slot,int Row,int32 About,int Feeling)
         New.Count=uint16(FMath::Min<int>(FFolkMemory::MaxCount,V.Memories[I].Count+1)); // counted, saturating
         V.Memories[I]=New;ToEnd(I);Tally().Refreshed++;
         if(Remembered)Remembered(V,New,true);
+        Drift(V,Slot,Row,About);
         return;
     }
     if(Last-First>=Mind.Cap){
@@ -1520,6 +1524,46 @@ void FFolkMap::Remember(FSettlement& V,int Slot,int Row,int32 About,int Feeling)
     }
     Tally().Remembered++;
     if(Remembered)Remembered(V,New,false);
+    Drift(V,Slot,Row,About);
+}
+void FFolkMap::Drift(FSettlement& V,int Slot,int Row,int32 About)
+{
+    // SoulSketcher R97: axis drift is a long-term mutation, a repetition-gated nudge of at most 15 per mutation, never
+    // a rewrite, each with its receipt. The gate counts how often this row has formed for the holder: the times kept on
+    // each of their memories of the row (a memory counts its repeats about one person; different people add up).
+    const auto& R=Catalogue().Mind.Memories[Row];
+    if(R.Drift.IsEmpty())return;
+    auto& F=V.Folk[Slot];
+    int Times=0;
+    for(const auto& M:V.MemoriesOf(F.Life.Id))if(M.Row==Row)Times+=M.Count+1;
+    for(const auto& D:R.Drift){
+        if(Times<D.From)continue;
+        const int Before=F.Soul.Q[D.Axis];
+        F.Soul.Q[D.Axis]=int16(FMath::Clamp(Before+D.Amount,-1000,1000));
+        const int Delta=F.Soul.Q[D.Axis]-Before;
+        if(!Delta)continue;
+        Tally().Drifts++;
+        if(Drifted)Drifted(V,F,Row,About,D.Axis,Delta,Times);
+    }
+}
+void FFolkMap::Upbring(FSettlement& V,int Raiser,int Child)
+{
+    // Nurture: a day of raising nudges the child toward the raiser's current soul (what life made of them), a share of
+    // the gap per axis, at most UpMost (within R97's 15). The child's inborn soul stays as it was.
+    const auto& Mind=Catalogue().Mind;
+    if(Mind.UpShare<=0||!V.Folk.IsValidIndex(Child)||!V.Folk[Child].Alive())return;
+    const auto& P=V.Folk[Raiser];
+    auto& C=V.Folk[Child];
+    bool Moved=false;
+    for(int A=0;A<SoulAxes;A++){
+        const int Gap=P.Soul.Q[A]-C.Soul.Q[A];
+        const int Step=FMath::Clamp(int(FMath::RoundToZero(Gap*Mind.UpShare)),-Mind.UpMost,Mind.UpMost);
+        if(!Step)continue;
+        C.Soul.Q[A]=int16(FMath::Clamp(C.Soul.Q[A]+Step,-1000,1000));
+        Moved=true;
+        if(Drifted)Drifted(V,C,-1,P.Life.Id,A,Step,0);
+    }
+    Tally().Upbringings+=Moved;
 }
 void FFolkMap::Ease(FFolk& F,int Row,int Ease)
 {
@@ -1819,7 +1863,17 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
         auto Fits=[&](const FFolk& C){return C.Sex!=F.Sex&&C.Partner<0&&BodyAge(C)>=Least&&!Busy(C)&&!Kin(V,F,C);};
         int Other=Seek(V,Slot,EFolkAct::Court,Fits);
         if(Other<0)Other=Search(Fits,TArrayView<const int16>());
-        if(Other<0||!Offer(V,Other,Option,Slot))return false;
+        if(Other<0)return false;
+        if(Rules->Courted>=0){
+            // A say in courtship: the one courted answers through SoulSketcher, as a neighbour answers a request for food
+            // (their own longing, mood, memories and their tie toward the suitor weigh it). A no is an event both can remember.
+            const int Pick=Answer(V,Other,Rules->Courted,Slot);
+            if(Pick<0||Rules->Act[Pick]!=EFolkAct::Court){
+                Tally().Declines++;
+                Happen(V,ETieEvent::Declined,Other,Slot);
+                return false;
+            }
+        }else if(!Offer(V,Other,Option,Slot))return false;
         const double Pace=Scale(F,EBodyRule::Courting);
         Pair(Other,Option,0,Pace<1?Pace:0.);
         break;
@@ -2037,7 +2091,7 @@ void FFolkMap::Work(FSettlement& V,int Slot,FRandomStream& Dice)
     case EFolkAct::Raise:
         if(V.Folk.IsValidIndex(F.Target)){
             auto& C=V.Folk[F.Target];
-            if(C.Alive()&&(C.Life.Parent==F.Life.Id||C.Father==F.Life.Id))C.Care=uint8(L.CareDays);
+            if(C.Alive()&&(C.Life.Parent==F.Life.Id||C.Father==F.Life.Id)){C.Care=uint8(L.CareDays);Upbring(V,Slot,F.Target);}
         }
         break;
     default: break;
@@ -2231,7 +2285,7 @@ void FFolkMap::Live(FSettlement& V,FFolkDayPart& Part)
                 if(Dice.FRand()<Chance){
                     auto& Conception=Conceived.AddDefaulted_GetRef();
                     Conception.Mother=int16(I);Conception.Father=F.Partner;Conception.FatherId=Mate.Life.Id;
-                    for(int A=0;A<SoulAxes;A++)Conception.Soul.Q[A]=int16((F.Soul.Q[A]+Mate.Soul.Q[A])/2);
+                    for(int A=0;A<SoulAxes;A++)Conception.Soul.Q[A]=int16((F.Born.Q[A]+Mate.Born.Q[A])/2); // nature: the parents' inborn souls, not what life added to them
                     // Genes draw from their own stream keyed by village, day and mother, so they never shift the day's dice.
                     FRandomStream Genes(int32(FolkMix((V.Key+uint32(Day)*0x9e3779b9u)^uint32(F.Life.Id)*0x85ebca6bu^0x47454e45u)));
                     Conceive(F,Mate,F.House,Mate.House,Conception.Child,Genes);
@@ -2260,6 +2314,7 @@ void FFolkMap::Bear(FSettlement& V,FFolkDayPart& Part)
         Child.Sex=uint8(Dice.RandRange(0,1));
         for(int A=0;A<SoulAxes;A++)
             Child.Soul.Q[A]=int16(FMath::Clamp(Pending.Soul.Q[A]+Dice.RandRange(-L.MutationQ,L.MutationQ),-1000,1000));
+        Child.Born=Child.Soul;
         Child.Mother=Pending.Mother;
         Child.Sire=Linked(V,Pending.Father,Pending.FatherId)?Pending.Father:int16(-1);
         const int Slot=V.Vacant.IsEmpty()?V.Folk.Num():V.Vacant.Pop(EAllowShrinking::No);
@@ -2295,7 +2350,7 @@ void FFolkStats::Add(const FFolkStats& O)
     Takes+=O.Takes;TieMoves+=O.TieMoves;TieInserts+=O.TieInserts;TieEvictions+=O.TieEvictions;Bonds+=O.Bonds;Grudges+=O.Grudges;
     Inherited+=O.Inherited;ToGranary+=O.ToGranary;Refreshes+=O.Refreshes;
     for(int E=0;E<int(ETieEvent::Count);E++)Happened[E]+=O.Happened[E];
-    Remembered+=O.Remembered;Refreshed+=O.Refreshed;Forgotten+=O.Forgotten;Dropped+=O.Dropped;Visits+=O.Visits;Woken+=O.Woken;
+    Drifts+=O.Drifts;Upbringings+=O.Upbringings;Declines+=O.Declines;Remembered+=O.Remembered;Refreshed+=O.Refreshed;Forgotten+=O.Forgotten;Dropped+=O.Dropped;Visits+=O.Visits;Woken+=O.Woken;
     if(Chosen.Num()<O.Chosen.Num())Chosen.SetNumZeroed(O.Chosen.Num());
     for(int K=0;K<O.Chosen.Num();K++)Chosen[K]+=O.Chosen[K];
     for(int R=0;R<int(EFolkScale::Count);R++)for(int K=0;K<FFolkCaps::Kinds;K++){Rule[R][K]+=O.Rule[R][K];Ran[R][K]+=O.Ran[R][K];}
@@ -2517,9 +2572,9 @@ bool FFolkMap::Valid() const
     return People==BodyCount();
 }
 void FFolkMap::Write(FArchive& Ar){Ar<<*this;}
-// "FOL9": each tie keeps its esteem share and a 24-bit day (FOL8: need meters, mood and memories per person, the sex of
+// "FOLA": each person keeps the soul they were born with beside their current soul (FOL9: each tie keeps its esteem share and a 24-bit day (FOL8: need meters, mood and memories per person, the sex of
 // the dead; FOL7: ties per village, standing, the god of each act; FOL6: body marks, what failed in the ledger).
-static constexpr uint32 FolkFormat=0x464f4c39;
+static constexpr uint32 FolkFormat=0x464f4c41;
 bool FFolkMap::Save()
 {
     if(File.IsEmpty()||Protected||!Valid())return false;

@@ -502,6 +502,15 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
             const FString Calling=FolkCalling(R,F);
             Line(TEXT("Calling")).Add(Calling.IsEmpty()?FString(TEXT("no calling yet")):Calling);
         }
+        // The soul: born with, now, and what life changed with the causes still remembered (no rule reads the words).
+        {
+            const FString Inborn=FolkSoulWords(F.Born),Now=FolkSoulWords(F.Soul);
+            Line(TEXT("Soul"))={FString::Printf(TEXT("born %s"),Inborn.IsEmpty()?TEXT("even-tempered"):*Inborn),
+                FString::Printf(TEXT("now %s"),Now.IsEmpty()?TEXT("even-tempered"):*Now)};
+            TArray<FString> Changed;
+            FolkDriftWords(R,V,F,Changed);
+            if(!Changed.IsEmpty())Line(TEXT("Changed"))=MoveTemp(Changed);
+        }
         // Mood: derived now from needs and felt memories; the word from the mind file's bands (no rule reads the word).
         if(R.Mind.Active){
             const int Mood=M.MoodOf(V,F);

@@ -21,7 +21,8 @@
     { "id": "refuse-food", "label": "Refuse the one who asks", "obeysOrder": true, "tagsQ": { "good": -800, "xeno": 300, "veng": 300, "auth": 200 }, "act": "refuse", "need": "none", "days": 0, "tiredQ": 0, "work": false },
     { "id": "take-in", "label": "Take the orphan in", "obeysOrder": true, "tagsQ": { "good": 900, "law": 400, "xeno": -400, "auth": 200 }, "act": "take", "need": "asker", "days": 0, "tiredQ": 0, "work": false },
     { "id": "leave-be", "label": "Leave the orphan be", "obeysOrder": true, "tagsQ": { "good": -700, "xeno": 400, "war": 200 }, "act": "leave", "need": "none", "days": 0, "tiredQ": 0, "work": false },
-    { "id": "take-food", "label": "Take food from a pantry", "obeysOrder": true, "tagsQ": { "law": -1000, "good": -900, "pure": -500, "bold": 500 }, "act": "seize", "need": "food", "days": 1, "tiredQ": 6, "work": true }
+    { "id": "take-food", "label": "Take food from a pantry", "obeysOrder": true, "tagsQ": { "law": -1000, "good": -900, "pure": -500, "bold": 500 }, "act": "seize", "need": "food", "days": 1, "tiredQ": 6, "work": true },
+    { "id": "decline-suitor", "label": "Turn the suitor down", "obeysOrder": true, "tagsQ": { "pure": 400, "bold": -300, "xeno": 300, "auth": 200 }, "act": "decline", "need": "none", "days": 0, "tiredQ": 0, "work": false }
   ],
   "situations": [
     { "id": "day", "label": "What to do next", "description": "A task ended, a need crossed its threshold, or something happened at home.",

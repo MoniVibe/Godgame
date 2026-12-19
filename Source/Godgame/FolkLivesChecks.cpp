@@ -306,7 +306,7 @@ bool FFolkLivesCheck::RunTest(const FString& Params)
         const bool Same=Bytes(Timed)==Bytes(Map);
         // Every soul set to zero: what the same founding does without souls.
         FFolkMap Blank=Fresh;
-        for(auto& V:Blank.Villages)for(auto& F:V.Folk)F.Soul=FSoul{};
+        for(auto& V:Blank.Villages)for(auto& F:V.Folk)F.Soul=F.Born=FSoul{};
         Blank.Advance(Days);
         int BlankStarved=0;for(const auto& V:Blank.Villages)BlankStarved+=V.Deaths[int(EDeath::Starved)];
         UE_LOG(LogTemp,Display,TEXT("Folk lab salt=%d villages=%d members=%d years=%d hooks_inert=%d valid=%d blank_souls_living=%d blank_souls_starved=%d"),

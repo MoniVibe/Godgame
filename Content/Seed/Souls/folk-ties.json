@@ -15,6 +15,7 @@
   "events": [
     { "id": "thanks", "on": "given", "holder": "done", "toward": "other", "amount": 160, "esteem": 0.8, "axis": "good", "scale": 0.3, "house": 0.3, "village": 0.15 },
     { "id": "helped", "on": "given", "holder": "doer", "toward": "other", "amount": 50, "axis": "good", "scale": 0.4, "house": 0.0, "village": 0.0 },
+    { "id": "spurned", "on": "declined", "holder": "done", "toward": "other", "amount": -60, "axis": "veng", "scale": 0.6, "house": 0.0, "village": 0.0 },
     { "id": "refused", "on": "refused", "holder": "done", "toward": "other", "amount": -140, "axis": "veng", "scale": 0.6, "house": 0.3, "village": 0.0 },
     { "id": "robbed", "on": "taken", "holder": "done", "toward": "other", "amount": -420, "axis": "veng", "scale": 0.6, "house": 0.4, "village": 0.0 },
     { "id": "taught", "on": "lesson", "holder": "done", "toward": "other", "amount": 180, "esteem": 1.0, "axis": "auth", "scale": 0.4, "house": 0.0, "village": 0.0 },
@@ -42,7 +43,8 @@
     { "option": "take-food", "village": -400 },
     { "option": "learn", "regard": 300, "standing": 200 },
     { "option": "teach", "regard": 250, "standing": 100 },
-    { "option": "court", "regard": 300, "standing": 200 }
+    { "option": "court", "regard": 300, "standing": 200 },
+    { "option": "decline-suitor", "regard": -300, "standing": -150 }
   ],
   "seek": [
     { "act": "ask", "regard": 1.0, "standing": 0.3, "least": 100, "leaders": true },

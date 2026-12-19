@@ -19,9 +19,9 @@ enum class ETieTarget:uint8 { Person,House,Village,God,Count };
 // parent), Injured (the done was hurt; detail: the option they were doing, 255 none), FellIll and Recovered (detail:
 // the illness row), Unfed (the done went a day without a ration), Discovered (detail: the study), Parent (the done
 // became a parent of the doer, a newborn), Inherited (the done inherited from the doer, dying), Visited (the doer
-// kept the done company for a day). Single-party events have no doer.
+// kept the done company for a day), Declined (the doer turned down the done's courtship). Single-party events have no doer.
 enum class ETieEvent:uint8 { Given,Refused,Taken,Lesson,TakenIn,Partnered,Born,Shared,Granary,Act,
-    Bereaved,Orphaned,Injured,FellIll,Recovered,Unfed,Discovered,Parent,Inherited,Visited,Count };
+    Bereaved,Orphaned,Injured,FellIll,Recovered,Unfed,Discovered,Parent,Inherited,Visited,Declined,Count };
 // The doer is absent (single party) or about to leave the living: no row may move regard toward them.
 inline bool TieAlone(ETieEvent E){return E==ETieEvent::Shared||E==ETieEvent::Granary||E==ETieEvent::Injured||E==ETieEvent::FellIll||
     E==ETieEvent::Recovered||E==ETieEvent::Unfed||E==ETieEvent::Discovered;}

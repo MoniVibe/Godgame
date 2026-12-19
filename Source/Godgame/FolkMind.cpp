@@ -1,3 +1,4 @@
+#include "Soul.h"
 #include "FolkMind.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonReader.h"
@@ -290,7 +291,7 @@ bool FFolkMind::ParseMind(const FString& Text,TFunctionRef<int(const FString&)> 
         if(!Row||!Row->TryGetStringField(TEXT("id"),R.Id)||R.Id.IsEmpty())return Fail(FString::Printf(TEXT("memory %d"),I),TEXT("id"),TEXT("missing"));
         if(Memories.ContainsByPredicate([&](const FMemoryRow& X){return X.Id==R.Id;}))return Fail(R.Id,TEXT("id"),TEXT("duplicate"));
         if(!Known(*Row,{TEXT("id"),TEXT("text"),TEXT("on"),TEXT("holder"),TEXT("about"),TEXT("kin"),TEXT("act"),TEXT("need"),TEXT("low"),TEXT("feeling"),TEXT("lasts"),
-            TEXT("keep"),TEXT("axis"),TEXT("scale"),TEXT("byRegard"),TEXT("tilts"),TEXT("other")},Unknown))return Fail(R.Id,Unknown,TEXT("unknown field"));
+            TEXT("keep"),TEXT("axis"),TEXT("scale"),TEXT("byRegard"),TEXT("tilts"),TEXT("other"),TEXT("drift"),TEXT("cause")},Unknown))return Fail(R.Id,Unknown,TEXT("unknown field"));
         if(!Row->TryGetStringField(TEXT("text"),R.Text)||R.Text.IsEmpty())return Fail(R.Id,TEXT("text"),TEXT("missing: the words the journal uses"));
         int K=0;
         if(!Row->TryGetStringField(TEXT("on"),Name)||(K=FFolkTies::EventOf(Name))<0)return Fail(R.Id,TEXT("on"),TEXT("unknown event ")+Name);
@@ -356,11 +357,47 @@ bool FFolkMind::ParseMind(const FString& Text,TFunctionRef<int(const FString&)> 
                 R.Tilts.Add(X);
             }
         }
+        // Drift: a long-term nudge to the holder's soul when this memory forms or refreshes at or past its repeat gate
+        // (SoulSketcher R97: axis_drift, |deltaQ| <= 15 per mutation, repetition-gated, never a rewrite).
+        const TArray<TSharedPtr<FJsonValue>>* Drifts=nullptr;
+        if(Row->TryGetArrayField(TEXT("drift"),Drifts)){
+            if(Drifts->Num()>Biosphere::SoulAxes)return Fail(R.Id,TEXT("drift"),FString::Printf(TEXT("at most %d"),Biosphere::SoulAxes));
+            for(int D=0;D<Drifts->Num();D++){
+                const auto Item=(*Drifts)[D]->AsObject();
+                const FString Id=FString::Printf(TEXT("%s drift %d"),*R.Id,D);
+                FMemoryDrift X;
+                if(!Item||!Item->TryGetStringField(TEXT("axis"),Name))return Fail(Id,TEXT("axis"),TEXT("missing"));
+                if(!Known(*Item,{TEXT("axis"),TEXT("amount"),TEXT("from")},Unknown))return Fail(Id,Unknown,TEXT("unknown field"));
+                if((X.Axis=FFolkTies::AxisOf(Name))<0)return Fail(Id,TEXT("axis"),TEXT("unknown axis ")+Name);
+                if(R.Drift.ContainsByPredicate([&](const FMemoryDrift& Y){return Y.Axis==X.Axis;}))return Fail(Id,TEXT("axis"),TEXT("duplicate"));
+                if(!Num(*Item,Id,TEXT("amount"),-FMindCaps::DriftMost,FMindCaps::DriftMost,V))return false;
+                if(V!=FMath::RoundToDouble(V)||V==0)return Fail(Id,TEXT("amount"),FString::Printf(TEXT("needs a whole number, not 0, at most %d either way (SoulSketcher R97)"),FMindCaps::DriftMost));
+                X.Amount=int(V);
+                if(!Num(*Item,Id,TEXT("from"),1,FFolkMemory::MaxCount+1,V))return false;
+                if(V!=FMath::RoundToDouble(V))return Fail(Id,TEXT("from"),TEXT("needs a whole number of times"));
+                X.From=int(V);
+                Ids+=FString::Printf(TEXT("d:%s:%d:%d:%d|"),*Id,X.Axis,X.Amount,X.From);
+                R.Drift.Add(X);
+            }
+            if(!Row->TryGetStringField(TEXT("cause"),R.Cause)||R.Cause.IsEmpty())return Fail(R.Id,TEXT("cause"),TEXT("missing: a row that drifts a soul names its cause in words (\"robbed\")"));
+        }else if(Row->HasField(TEXT("cause")))return Fail(R.Id,TEXT("cause"),TEXT("only a row with drift names a cause"));
         Ids+=FString::Printf(TEXT("m:%s:%d:%d:%d:%d:%d|"),*R.Id,int(R.On),int(R.Holder),int(R.About),R.Kin,R.Act);
         MemoryOn[int(R.On)].Add(uint8(Memories.Num()));
         Memories.Add(MoveTemp(R));
     }
     if(Cap<=0&&!Memories.IsEmpty())return Fail(TEXT("memory"),TEXT("cap"),TEXT("needs at least 1 when any memory row exists"));
+    // Upbringing (optional): finishing a day of raising nudges the child toward the raiser's current soul, Share of the
+    // gap per axis, at most Most per axis per day (within the same R97 limit).
+    UpShare=0;UpMost=0;
+    if(Root->TryGetObjectField(TEXT("upbringing"),Block)){
+        if(!Known(**Block,{TEXT("share"),TEXT("most")},Unknown))return Fail(TEXT("upbringing"),Unknown,TEXT("unknown field"));
+        if(!Num(**Block,TEXT("upbringing"),TEXT("share"),0,1,UpShare))return false;
+        if(!Num(**Block,TEXT("upbringing"),TEXT("most"),1,FMindCaps::DriftMost,V))return false;
+        if(V!=FMath::RoundToDouble(V))return Fail(TEXT("upbringing"),TEXT("most"),TEXT("needs a whole number"));
+        UpMost=int(V);
+        if(UpShare<=0)return Fail(TEXT("upbringing"),TEXT("share"),TEXT("an upbringing that moves nothing is a defect"));
+        Ids+=FString::Printf(TEXT("u:%g:%d|"),UpShare,UpMost);
+    }
     Active=Meters>0||!MoodTilts.IsEmpty()||!MoodRules.IsEmpty()||!Memories.IsEmpty();
     Tilted=!MoodTilts.IsEmpty();
     for(const auto& R:Memories)Tilted|=!R.Tilts.IsEmpty();

@@ -35,7 +35,7 @@ struct FSelfLabLaw
 inline constexpr FSelfLabLaw SelfLab{};
 const TCHAR* SelfScales[]={TEXT("yield"),TEXT("tiredness"),TEXT("rations"),TEXT("risk"),TEXT("ageing"),TEXT("fertility"),TEXT("learning"),TEXT("making"),TEXT("finding"),TEXT("esteem"),TEXT("memory")};
 static_assert(UE_ARRAY_COUNT(SelfScales)==int(EFolkScale::Count));
-constexpr int SelfActs=int(EFolkAct::Visit)+1; // acts in EFolkAct; SelfActs itself stands for "between tasks", +1 for "never hurt"
+constexpr int SelfActs=int(EFolkAct::Decline)+1; // acts in EFolkAct; SelfActs itself stands for "between tasks", +1 for "never hurt"
 TArray<uint8> SelfBytes(FFolkMap& Map){TArray<uint8> Out;FMemoryWriter W(Out);Map.Write(W);return Out;}
 // Two living adults of different houses who are not kin and hold nothing toward each other.
 bool SelfStrangers(const FFolkMap& M,const FSettlement& V,int& A,int& B)

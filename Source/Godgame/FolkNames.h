@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "Soul.h"
 
 namespace Biosphere
 {
@@ -76,4 +77,12 @@ FString FolkMarkWords(const FFolkRules& R,int Plan,const FFolkMark& Mark);
 // The calling: the trade a person is most skilled at, with its rank word ("skilled cook"); "" before the first rank.
 int FolkCallingTrade(const FFolk& F); // the trade (Matter trade index) of the highest skill, -1 none
 FString FolkCalling(const FFolkRules& R,const FFolk& F);
+// The soul in words: its strongest poles, strongest first ("Peaceful, Xenophilic, Good"), each with "very" past 600,
+// "" when none reaches Least. Inborn reads F.Born, current reads F.Soul.
+FString FolkSoulWords(const FSoul& S,int Most=3,int Least=150);
+// What life changed: one line per axis where current and inborn differ by at least Least, largest first, with the causes the
+// person still remembers ("grew more Vengeful (+36): robbed 3 times, turned away twice"); upbringing when a raiser moved them.
+// The causes are those of the memory rows held now: older causes pushed out of memory read as "things now forgotten".
+void FolkDriftWords(const FFolkRules& R,const FSettlement& V,const FFolk& F,TArray<FString>& Out,int Least=10);
+FString FolkTimes(int N); // "once", "twice", "3 times"
 }
