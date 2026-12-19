@@ -82,10 +82,12 @@ struct FFolkNearLaw
     FColor RegardScale[ScaleStops]{{84,39,136},{178,171,210},{235,235,235},{253,184,99},{179,88,6}};
     float PipU=5.5f;                // leader pip size, design units
     int RegardNeutral=50;           // regard within this of zero is the scale's neutral middle (thousandths of full regard)
-    // Things happening: a short-lived mark at the people a new event of the ring names.
+    // Things happening: a short-lived mark at the people an event of the latest day turn names. A day's events all land at
+    // the day turn; they wait in a queue in HappeningOrder and come out one at a time, while fewer than HappeningsShown show.
     double HappeningSeconds=4.5;    // real seconds a mark shows
     double HappeningFadeSeconds=1.5;// the last part of that, fading out
-    int HappeningsShown=10;         // at most this many at once; over it the lowest kind in HappeningOrder leaves first
+    int HappeningsShown=10;         // at most this many at once; the queue waits while that many show
+    double HappeningGapSeconds=.4;  // real seconds between two marks leaving the queue (what is out of view leaves at once)
     float HappeningU=13;            // label text height, design units
     static constexpr int EventKinds=17;
     EFolkEvent HappeningOrder[EventKinds]{EFolkEvent::Death,EFolkEvent::Birth,EFolkEvent::Act,EFolkEvent::Taken,EFolkEvent::Paired,
@@ -273,24 +275,27 @@ struct FFolkNear
     int16 Top=0,Bottom=0;        // the village's highest and lowest standing at the last shading
     int16 CloseAt=0,ResentAt=0;  // the ties file's close and resent words, for the regard mode's dot and bar
     TArray<int16> Leading;       // the village's leaders list at the last shading
-    // Things happening. Heard is the copy of the village's event ring as last read; each new event becomes one mark
-    // if every person it names stands on screen, unless the cap drops it.
-    enum class EHeard:uint8 {Shown,Capped,Unseen,Nobody};
+    // Things happening, from the village's every event of the latest day turn (LatestDayEvents). Each new event joins the
+    // queue in HappeningOrder; it leaves as a mark if every person it names stands on screen (Shown), or is counted as out
+    // of view (Unseen) or naming nobody the view can place (Nobody). Events still waiting when the next day's events land
+    // are counted as Dropped. Every event is one of these exactly once, or still waiting.
+    enum class EHeard:uint8 {Shown,Unseen,Nobody,Dropped};
     struct FHappening{FFolkEvent E;int32 Ids[2]{0,0};int16 Slots[2]{-1,-1};FVector2D At[2];int Count=0;double Born=0;FString Text;};
     struct FHeard{FFolkEvent E;EHeard Outcome=EHeard::Shown;};
     TArray<FHappening> Happenings;
     TMap<int32,FVector2D> Gone;  // where those whose circle the last replan removed stood (the dead), by id
-    TArray<FHeard> LastHeard;    // every event heard by the last Listen, with what became of it
-    FFolkEvent Heard[FFolkLaw::Events];
-    int HeardCount=0,HeardDay=-1,HeardVillage=-1;
+    TArray<FHeard> LastHeard;    // what became of each event that left the queue (or was dropped) in the last Listen
+    TArray<FFolkEvent> Arrived;  // the events the last Listen took from the latest day
+    TArray<FHappening> Queue;    // waiting, in the order they will leave
+    int HeardDay=-1,HeardTaken=0,HeardVillage=-1; // the latest day read (its DayEventsDay) and how many of its events
     const FFolkMap* HeardMap=nullptr;
-    // Since the visit: marks made; events dropped by the cap; marks the cap took early for a kind that matters more;
-    // events with someone off screen; events naming nobody the view knows; looks at which the ring had turned over.
-    int64 Shown=0,Capped=0,Evicted=0,Unseen=0,Nobody=0,Overrun=0;
+    double NextRelease=0;
+    // Since the visit: events taken from the day lists; marks made; out of view; naming nobody; dropped while waiting.
+    int64 Taken=0,Shown=0,Unseen=0,Nobody=0,Dropped=0;
     double Clock=0;              // real seconds this view has ticked
     FFolkNearEye Eye;bool Eyed=false; // the last camera Screen was given
-    // Reads new events from the village's ring (before the step that may remove the dead) and makes their marks; drops
-    // marks whose time is up. Seen says whether a ground point is on screen.
+    // Takes new events from the village's latest day into the queue (before the step that may remove the dead, so they
+    // are placed where they stood), lets the next leave as marks, drops marks whose time is up. Seen: a ground point is on screen.
     void Listen(const FFolkMap& M,int Village,TFunctionRef<bool(FVector2D)> Seen);
     // The colour modes' values for this mode, person and day (cheap when nothing changed).
     void Shade(const FFolkMap& M,EFolkTint Mode,int Selected);

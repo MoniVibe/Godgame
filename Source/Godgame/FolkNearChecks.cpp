@@ -623,88 +623,85 @@ bool FFolkNearCheck::RunTest(const FString& Params)
         TestTrue(TEXT("The most-regarded pips are the village's leaders list"),Leaders>0&&!LeaderWrong&&!PipWrong&&Pips>0);
         TestTrue(TEXT("Close and resent marks are exactly the circles at or past the words"),!ExtremeWrong);
     }
-    // m. Things happening. Three villages each watched for many days by a view of their own; the simulation's every event is
-    // caught as it is noted (the Told hook). At each look every event the view hears is the latest of those noted since the
-    // last look, in order (none invented, repeated or late); events noted but never heard are counted (the ring of 12 turned
-    // over first). Each event heard that names people standing in the watched area got one mark or was dropped by the cap.
+    // m. Things happening, from every event of each latest day turn. Several villages each watched for many days by a view
+    // of their own; the simulation's every event is caught as it is noted (the Told hook). Every event is accounted for
+    // exactly once: it left the queue as a mark, out of view, or naming nobody, or was dropped (counted) when the next day's
+    // events landed, or is still waiting at the end. Nothing invented, nothing lost silently; marks leave in the stated order.
     {
         FFolkMap M=Live;
-        const int Watched=FMath::Min(3,M.Villages.Num());
-        TArray<FFolkEvent> Pending[3];
+        constexpr int Most=4;
+        const int Watched=FMath::Min(Most,M.Villages.Num());
+        TArray<FFolkEvent> Pending[Most];
         M.Told=[&](const FSettlement& S,const FFolkEvent& E){for(int V=0;V<Watched;V++)if(&S==&M.Villages[V])Pending[V].Add(E);};
         TArray<FFolkNear> Views;Views.SetNum(Watched);
         // The watched area: within this many metres of the village centre (about half the people), so some events are off it.
         const double Reach=60;
         auto Seen=[&](FVector2D At){return At.Size()<=Reach;};
-        int64 Noted=0,Heard=0,Lost=0,NotLast=0,Overruns=0,OverrunLooks=0,FullLooks=0,Eligible=0,Marked=0,Capped=0,Outcome=0,Strays=0,Busiest=0;
+        auto Key=[](const FFolkEvent& E){return FString::Printf(TEXT("%d/%d/%d/%d/%d/%.4f"),E.Day,E.Who,E.Whom,int(E.Kind),int(E.Detail),E.Amount);};
+        TMap<FString,int> Owed[Most]; // events noted and not yet accounted for, by village
+        int64 Noted=0,DayListWrong=0,Invented=0,Outcomes[4]{},OrderWrong=0,ShownOffView=0,OverCap=0,Strays=0,Busiest=0,Waiting=0,Lost=0;
         int64 Kinds[FFolkNearLaw::EventKinds+1]{};
         TArray<int> PerDay;
+        auto Rank=[](EFolkEvent Kind){for(int K=0;K<FFolkNearLaw::EventKinds;K++)if(FolkNearLaw.HappeningOrder[K]==Kind)return K;return int(FFolkNearLaw::EventKinds);};
         for(int V=0;V<Watched;V++){Views[V].Tick(M,V,false,EFolkTint::House,0);Views[V].Listen(M,V,Seen);Pending[V].Reset();}
-        const int Days=40;
+        const int Days=40,FramesPerDay=150;
         for(int D=0;D<Days;D++){
             M.Advance(M.Day+1);
             for(int V=0;V<Watched;V++){
                 auto& N=Views[V];
+                const auto Day=M.Villages[V].LatestDayEvents();
+                // The day list holds exactly what was noted today.
+                if(Pending[V].Num()){
+                    DayListWrong+=Day.Num()!=Pending[V].Num();
+                    for(int K=0;K<Day.Num()&&K<Pending[V].Num();K++)DayListWrong+=Key(Day[K])!=Key(Pending[V][K]);
+                }
                 PerDay.Add(Pending[V].Num());Busiest=FMath::Max<int64>(Busiest,Pending[V].Num());
-                for(int F=0;F<150;F++){
+                for(const auto& E:Pending[V]){Owed[V].FindOrAdd(Key(E))++;++Noted;}
+                Pending[V].Reset();
+                int LastRank=-1;
+                for(int F=0;F<FramesPerDay;F++){
                     N.Tick(M,V,false,EFolkTint::House,1./30.);
-                    const int64 Before=N.Overrun;
                     N.Listen(M,V,Seen);
-                    const int Got=N.LastHeard.Num(),Was=Pending[V].Num();
-                    Noted+=Was;Heard+=Got;
-                    if(Got>Was)NotLast+=Got-Was;
-                    else{
-                        for(int K=0;K<Got;K++){
-                            const auto& A=N.LastHeard[K].E;const auto& B=Pending[V][Was-Got+K];
-                            NotLast+=!(A.Day==B.Day&&A.Who==B.Who&&A.Whom==B.Whom&&A.Kind==B.Kind&&A.Detail==B.Detail&&A.Amount==B.Amount);
-                        }
-                        Lost+=Was-Got;
-                        OverrunLooks+=Was>Got;FullLooks+=Was==FFolkLaw::Events;Overruns+=N.Overrun-Before;
-                    }
-                    Pending[V].Reset();
-                    // Each heard event's outcome, judged from the people it names and where they stand.
                     for(const auto& H:N.LastHeard){
-                        int32 Ids[2];
-                        const int Count=FFolkNear::Named(H.E,Ids);
-                        bool Placed=true,Visible=true;
-                        for(int I=0;I<FMath::Max(1,Count);I++){
-                            FVector2D At=FVector2D::ZeroVector;
-                            if(Count){
-                                const int S=M.Villages[V].Folk.IndexOfByPredicate([&](const FFolk& O){return O.Alive()&&O.Life.Id==Ids[I];});
-                                if(S>=0&&N.Marks[S].Id==Ids[I])At=N.Marks[S].At;
-                                else if(const FVector2D* G=N.Gone.Find(Ids[I]))At=*G;
-                                else Placed=false;
-                            }
-                            Visible&=Placed&&Seen(At);
+                        int* O=Owed[V].Find(Key(H.E));
+                        if(!O||*O<=0){++Invented;continue;}
+                        if(--*O==0)Owed[V].Remove(Key(H.E));
+                        ++Outcomes[int(H.Outcome)];
+                        if(H.Outcome!=FFolkNear::EHeard::Dropped){
+                            const int R=Rank(H.E.Kind);
+                            OrderWrong+=R<LastRank;LastRank=R;
                         }
-                        const bool Fits=Placed&&Visible;
-                        Eligible+=Fits;
-                        const bool Shown=H.Outcome==FFolkNear::EHeard::Shown,Dropped=H.Outcome==FFolkNear::EHeard::Capped;
-                        Marked+=Shown;Capped+=Dropped;
-                        Outcome+=Fits!=(Shown||Dropped)||(H.Outcome==FFolkNear::EHeard::Nobody)!=!Placed;
-                        if(Shown){
-                            int Rank=FFolkNearLaw::EventKinds;
-                            for(int K=0;K<FFolkNearLaw::EventKinds;K++)if(FolkNearLaw.HappeningOrder[K]==H.E.Kind)Rank=K;
-                            ++Kinds[Rank];
-                        }
+                        if(H.Outcome==FFolkNear::EHeard::Shown)++Kinds[Rank(H.E.Kind)];
                     }
-                    // A mark lives only its stated time; none outlasts it.
-                    for(const auto& H:N.Happenings)Strays+=H.Born>N.Clock||N.Clock-H.Born>=FolkNearLaw.HappeningSeconds;
+                    for(const auto& H:N.Happenings){
+                        Strays+=H.Born>N.Clock||N.Clock-H.Born>=FolkNearLaw.HappeningSeconds;
+                        if(H.Born==N.Clock)for(int I=0;I<FMath::Max(1,H.Count);I++)ShownOffView+=!Seen(H.At[I]);
+                    }
+                    OverCap+=N.Happenings.Num()>FolkNearLaw.HappeningsShown;
                 }
             }
         }
+        for(int V=0;V<Watched;V++){
+            for(const auto& H:Views[V].Queue){
+                int* O=Owed[V].Find(Key(H.E));
+                if(!O||*O<=0){++Invented;continue;}
+                if(--*O==0)Owed[V].Remove(Key(H.E));
+                ++Waiting;
+            }
+            for(const auto& O:Owed[V])Lost+=O.Value;
+        }
         PerDay.Sort();
-        UE_LOG(LogTemp,Display,TEXT("Folk near happenings villages=%d days=%d noted=%lld heard=%lld lost_to_ring=%lld (%.1f%%) looks_with_loss=%lld overruns_detected=%lld not_latest=%lld events_per_village_day median=%d max=%lld ring=%d eligible=%lld marked=%lld capped=%lld outcome_wrong=%lld stray_marks=%lld looks_with_12_new=%lld"),
-            Watched,Days,Noted,Heard,Lost,Noted?100.*Lost/Noted:0.,OverrunLooks,Overruns,NotLast,PerDay.Num()?PerDay[PerDay.Num()/2]:0,Busiest,FFolkLaw::Events,Eligible,Marked,Capped,Outcome,Strays,FullLooks);
+        const int64 Accounted=Outcomes[0]+Outcomes[1]+Outcomes[2]+Outcomes[3]+Waiting;
+        UE_LOG(LogTemp,Display,TEXT("Folk near happenings villages=%d days=%d noted=%lld accounted=%lld shown=%lld out_of_view=%lld nobody=%lld dropped_waiting=%lld still_waiting=%lld invented=%lld lost=%lld day_list_wrong=%lld order_wrong=%lld shown_off_view=%lld over_cap_frames=%lld stray_marks=%lld events_per_village_day median=%d max=%lld"),
+            Watched,Days,Noted,Accounted,Outcomes[0],Outcomes[1],Outcomes[2],Outcomes[3],Waiting,Invented,Lost,DayListWrong,OrderWrong,ShownOffView,OverCap,Strays,PerDay.Num()?PerDay[PerDay.Num()/2]:0,Busiest);
         FString KindLine;
         for(int K=0;K<FFolkNearLaw::EventKinds;K++)if(Kinds[K])KindLine+=FString::Printf(TEXT(" %d=%lld"),int(FolkNearLaw.HappeningOrder[K]),Kinds[K]);
         UE_LOG(LogTemp,Display,TEXT("Folk near happenings marked by kind (EFolkEvent number=marks):%s"),*KindLine);
-        TestTrue(TEXT("Every event heard is one the simulation noted since the last look, in order: none invented, repeated or late"),Heard>0&&!NotLast&&!Strays);
-        TestTrue(TEXT("Every heard event naming people in view got one mark or was dropped by the cap"),Eligible>0&&Marked>0&&!Outcome&&Eligible==Marked+Capped);
-        // A look that finds twelve new events cannot tell whether more were overwritten: those are flagged too.
-        TestTrue(TEXT("Every look that lost events to the ring is flagged; the only other flags are looks with twelve new"),Overruns==OverrunLooks+FullLooks-(FullLooks?0:0));
-    }
-    // n. Watching time pass. The same three local days at the slowest and the fastest village rate give identical saved bytes,
+        TestTrue(TEXT("The latest day's list holds exactly the events noted that day"),Noted>0&&!DayListWrong);
+        TestTrue(TEXT("Every event of every latest day is accounted for exactly once: shown, out of view, naming nobody, dropped and counted, or waiting"),
+            Accounted==Noted&&!Invented&&!Lost&&Outcomes[0]>0&&Outcomes[3]>0);
+        TestTrue(TEXT("Marks leave in the stated order, only for people in view, at most the cap at once, each for its stated time"),!OrderWrong&&!ShownOffView&&!OverCap&&!Strays);
+    }    // n. Watching time pass. The same three local days at the slowest and the fastest village rate give identical saved bytes,
     // equal to the map advanced with no view at all. The fast run has everything on every frame: follow, family and regard
     // lines, colour by regard, event marks.
     {
@@ -738,7 +735,7 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                     Illumination::FBrush Brush(1.f,1<<15);
                     FFolkNearPainted Out;
                     PaintFolkNear(Brush,1.f,FVector2D(1280,720),N,&N.Kin,FFolkNear::Pick(N.Discs,Open),EFolkLines::Both,&N.Web,&Out);
-                    Marks+=PaintHappenings(Brush,1.f,N,E);Lines+=Out.Lines;Heard+=N.LastHeard.Num();
+                    Marks+=PaintHappenings(Brush,1.f,N,E);Lines+=Out.Lines;Heard+=N.Arrived.Num();
                 }
                 ++Frames[Run];
             }

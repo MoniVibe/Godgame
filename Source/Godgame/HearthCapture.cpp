@@ -1309,12 +1309,12 @@ public:
 #endif
                 if(Frame>=0&&World->FolkNear){
                     const auto& N=*World->FolkNear;
-                    const bool Turn=N.LastHeard.Num()>0;
+                    const bool Turn=N.Arrived.Num()>0;
                     if(Frame%30==0||Frame==Frames-1||Turn){
                         int OnScreen=0,Under=0,Crowded=0;World->MeasureFolkNear(OnScreen,Under,Crowded);
-                        UE_LOG(LogTemp,Display,TEXT("Folk web frame=%d day=%d night=%d living=%d person=%d tint=%d rate=x%d regard_lines=%d warm=%d cold=%d standing=%d rank=%d leaders=%d heard=%d marks=%d shown=%lld capped=%lld evicted=%lld unseen=%lld nobody=%lld overrun=%lld near_ms=%.4f draw_ms=%.3f on_screen=%d under_panel=%d"),
+                        UE_LOG(LogTemp,Display,TEXT("Folk web frame=%d day=%d night=%d living=%d person=%d tint=%d rate=x%d regard_lines=%d warm=%d cold=%d standing=%d rank=%d leaders=%d arrived=%d marks=%d waiting=%d taken=%lld shown=%lld unseen=%lld nobody=%lld dropped=%lld near_ms=%.4f draw_ms=%.3f on_screen=%d under_panel=%d"),
                             Frame,World->Folk->Day,N.Night,N.Living,World->FolkPerson,World->FolkTint,FolkNearLaw.DayRates[World->FolkRate],N.Web.Lines.Num(),N.Web.Warm,N.Web.Cold,
-                            N.Web.Standing,N.Web.Rank,N.Leading.Num(),N.LastHeard.Num(),N.Happenings.Num(),N.Shown,N.Capped,N.Evicted,N.Unseen,N.Nobody,N.Overrun,
+                            N.Web.Standing,N.Web.Rank,N.Leading.Num(),N.Arrived.Num(),N.Happenings.Num(),N.Queue.Num(),N.Taken,N.Shown,N.Unseen,N.Nobody,N.Dropped,
                             World->FolkNearMs,World->FolkDrawMs,OnScreen,Under);
                     }
                 }

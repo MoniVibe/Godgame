@@ -676,64 +676,65 @@ void FFolkNear::Listen(const FFolkMap& M,int InVillage,TFunctionRef<bool(FVector
 {
     const auto& L=FolkNearLaw;
     Happenings.RemoveAll([&](const FHappening& H){return Clock-H.Born>=L.HappeningSeconds;});
-    LastHeard.Reset();
+    LastHeard.Reset();Arrived.Reset();
     if(!M.Villages.IsValidIndex(InVillage))return;
     const auto& V=M.Villages[InVillage];
-    // The ring oldest first. What is new is what follows the longest tail of the last look that the ring now starts with;
-    // the ring only appends, so a look that finds no overlap with a full ring has missed events that were overwritten.
-    constexpr int RingSize=FFolkLaw::Events;
-    FFolkEvent Now[RingSize];
-    const int Count=FMath::Min<int>(V.EventCount,RingSize);
-    for(int K=0;K<Count;K++)Now[K]=V.Events[(V.EventNext-Count+K+RingSize*2)%RingSize];
-    auto Same=[](const FFolkEvent& A,const FFolkEvent& B){return A.Day==B.Day&&A.Who==B.Who&&A.Whom==B.Whom&&A.Kind==B.Kind&&A.Detail==B.Detail&&A.Amount==B.Amount;};
-    int From=Count;
-    if(HeardMap==&M&&HeardVillage==InVillage){
-        From=0;
-        for(int O=FMath::Min(HeardCount,Count);O>0&&!From;O--){
-            bool Match=true;
-            for(int K=0;K<O&&Match;K++)Match=Same(Heard[HeardCount-O+K],Now[K]);
-            if(Match)From=O;
-        }
-        Overrun+=!From&&Count==RingSize; // a full ring with nothing seen before: twelve new, or more and some overwritten
-    }
+    const auto Today=V.LatestDayEvents();
     auto Rank=[&](EFolkEvent Kind){for(int K=0;K<FFolkNearLaw::EventKinds;K++)if(L.HappeningOrder[K]==Kind)return K;return int(FFolkNearLaw::EventKinds);};
-    for(int K=From;K<Count;K++){
-        const FFolkEvent& E=Now[K];
-        FHeard Got{E,EHeard::Shown};
-        FHappening H;H.E=E;H.Born=Clock;
-        H.Count=Named(E,H.Ids);
-        // Where each named person stands: their circle now, or where the dead last stood.
+    // Where each person an event names stands now: their circle, or where the dead last stood.
+    auto Place=[&](FHappening& H){
         bool Placed=true;
         if(!H.Count)H.At[0]=FVector2D::ZeroVector; // a god's act lands on the village centre
         for(int I=0;I<H.Count;I++){
             const int32 Id=H.Ids[I];
-            const int S=V.Folk.IndexOfByPredicate([&](const FFolk& F){return F.Alive()&&F.Life.Id==Id;});
+            const int S=H.Slots[I]>=0&&V.Folk.IsValidIndex(H.Slots[I])&&V.Folk[H.Slots[I]].Alive()&&V.Folk[H.Slots[I]].Life.Id==Id?H.Slots[I]
+                :V.Folk.IndexOfByPredicate([&](const FFolk& F){return F.Alive()&&F.Life.Id==Id;});
             if(S>=0&&Marks.IsValidIndex(S)&&Marks[S].Id==Id){H.Slots[I]=int16(S);H.At[I]=Marks[S].At;}
-            else if(const FVector2D* G=Gone.Find(Id))H.At[I]=*G;
+            else if(const FVector2D* G=Gone.Find(Id)){H.Slots[I]=-1;H.At[I]=*G;}
+            else if(!H.At[I].IsZero())H.Slots[I]=-1; // placed when it arrived, gone since: where they last stood
             else Placed=false;
         }
+        return Placed;
+    };
+    if(HeardMap!=&M||HeardVillage!=InVillage){
+        // A new visit starts with what has already happened today taken as heard: nothing old becomes a mark.
+        Queue.Reset();HeardMap=&M;HeardVillage=InVillage;HeardDay=V.DayEventsDay;HeardTaken=Today.Num();NextRelease=Clock;
+    }else{
+        if(V.DayEventsDay!=HeardDay||Today.Num()<HeardTaken){
+            // A new day's events: what still waits from the last is dropped, counted.
+            for(const auto& H:Queue){LastHeard.Add({H.E,EHeard::Dropped});++Dropped;}
+            Queue.Reset();HeardDay=V.DayEventsDay;HeardTaken=0;
+        }
+        for(int K=HeardTaken;K<Today.Num();K++){
+            const FFolkEvent& E=Today[K];
+            Arrived.Add(E);++Taken;
+            FHappening H;H.E=E;H.Count=Named(E,H.Ids);
+            for(int I=0;I<H.Count;I++)H.At[I]=FVector2D::ZeroVector;
+            Place(H); // where they stand as it arrives (the dead before their circle goes)
+            const int R=Rank(E.Kind);
+            int At=Queue.Num();
+            while(At>0&&Rank(Queue[At-1].E.Kind)>R)--At; // after every waiting event of the same or a higher rank
+            Queue.Insert(MoveTemp(H),At);
+        }
+        HeardTaken=Today.Num();
+    }
+    // Out of the queue, in order: what cannot be placed or is out of view leaves at once, counted; a mark leaves when there
+    // is room and the gap since the last has passed.
+    while(Queue.Num()&&Happenings.Num()<L.HappeningsShown){
+        FHappening& H=Queue[0];
+        const bool Placed=Place(H);
         bool Visible=Placed;
         for(int I=0;Visible&&I<FMath::Max(1,H.Count);I++)Visible=Seen(H.At[I]);
-        Got.Outcome=!Placed?EHeard::Nobody:!Visible?EHeard::Unseen:EHeard::Shown;
-        if(Got.Outcome==EHeard::Shown&&Happenings.Num()>=L.HappeningsShown){
-            // Over the cap the mark of the kind lowest in the order leaves, unless the new one is no higher than it.
-            int Low=-1;
-            for(int J=0;J<Happenings.Num();J++)if(Low<0||Rank(Happenings[J].E.Kind)>Rank(Happenings[Low].E.Kind))Low=J;
-            if(Low>=0&&Rank(Happenings[Low].E.Kind)>Rank(E.Kind)){Happenings.RemoveAt(Low);++Evicted;}
-            else Got.Outcome=EHeard::Capped;
-        }
-        switch(Got.Outcome){
-        case EHeard::Shown: H.Text=Words(M,V,E);Happenings.Add(MoveTemp(H));++Shown;break;
-        case EHeard::Capped: ++Capped;break;
-        case EHeard::Unseen: ++Unseen;break;
-        default: ++Nobody;break;
-        }
-        LastHeard.Add(Got);
+        if(Placed&&Visible){
+            if(Clock<NextRelease)break;
+            H.Born=Clock;H.Text=Words(M,V,H.E);
+            LastHeard.Add({H.E,EHeard::Shown});++Shown;
+            Happenings.Add(MoveTemp(H));
+            NextRelease=Clock+L.HappeningGapSeconds;
+        }else{LastHeard.Add({H.E,Placed?EHeard::Unseen:EHeard::Nobody});++(Placed?Unseen:Nobody);}
+        Queue.RemoveAt(0,1,EAllowShrinking::No);
     }
-    for(int K=0;K<Count;K++)Heard[K]=Now[K];
-    HeardCount=Count;HeardMap=&M;HeardVillage=InVillage;HeardDay=M.Day;
-}
-void FFolkNear::RankHouses(const FFolkMap&,const FSettlement& V,TArray<FFolkHouseRow>& Out)
+}void FFolkNear::RankHouses(const FFolkMap&,const FSettlement& V,TArray<FFolkHouseRow>& Out)
 {
     // One walk over the living: each house's standing (the sum FFolkMap::HouseStanding makes), living and most regarded.
     Out.Reset();
@@ -1265,7 +1266,7 @@ void AGenesis::TickFolkNear(float Dt)
     auto& Near=*FolkNear;
     Near.Tick(*Folk,FolkVisit,Night,EFolkTint(FMath::Min<int>(FolkTint,int(EFolkTint::Count)-1)),Dt);
     Near.Shade(*Folk,Near.Tint,FolkPerson);
-    // New events in the village's ring, each a mark at the people it names if they all stand on screen, clear of the panels,
+    // The latest day's events through the queue, each a mark at the people it names if they all stand on screen, clear of the panels,
     // as the last frame drew them.
     Near.Listen(*Folk,FolkVisit,[&](FVector2D At){
         FVector2D Px;double Depth;
