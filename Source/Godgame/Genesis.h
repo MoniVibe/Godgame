@@ -16,9 +16,7 @@
 #include "Genesis.generated.h"
 
 namespace Nursery {struct FSession;}
-namespace Biosphere {struct FPackHistory;struct FFolkMap;struct FFolkNear;}
-class UInstancedStaticMeshComponent;
-class UDirectionalLightComponent;
+namespace Biosphere {struct FPackHistory;struct FFolkMap;struct FFolkNear;struct FFolkNearFit;}
 namespace Coast {struct FPatch;}
 class ACameraActor;
 class UAudioComponent;
@@ -359,17 +357,20 @@ public:
     void DrawVillage(AHearthHUD& Hud,int W,int H);
     // Folk up close (FolkNear.cpp): one circle per living person of the visited village.
     TSharedPtr<Biosphere::FFolkNear> FolkNear;
-    UPROPERTY(Transient) TArray<TObjectPtr<UInstancedStaticMeshComponent>> FolkMarks; // one per colour group
-    UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> FolkPins;            // pole and head over the selected person
-    UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> FolkInks;
-    UPROPERTY(Transient) TObjectPtr<UDirectionalLightComponent> FolkLamp;
-    bool FolkClose=true,FolkCirclesOff=false; // close height or overview; circles hidden (frame-cost comparison)
-    uint8 FolkTint=0;                         // Biosphere::EFolkTint
-    int FolkInkMode=-1;
+    bool FolkClose=true,FolkCirclesOff=false; // close view or overview; circles hidden (frame-cost comparison)
+    bool FolkPanels=false;                    // full panels in the close view (folded to slim strips otherwise)
+    uint8 FolkTint=2;                         // Biosphere::EFolkTint; the close view opens on what people are doing
+    FVector2D FolkAim{0,0};                   // close view aim, metres east and north of the village centre
     double FolkNearMs=0;                      // CPU time of the last close-view step
     void TickFolkNear(float Dt);
     void RenderFolkNear();
-    void DrawFolkNear(Illumination::FSheet& UI);
+    void DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float LegendRight);
+    Biosphere::FFolkNearFit FitFolkNear() const;
+    FIntPoint FolkFitScreen{0,0};             // screen size the close view was last fitted to
+    void EnterFolkClose(bool Doing);          // fit the close view to the village and the open screen; Doing: colour by what people do
+    TArray<FBox2D> FolkCovers;  // screen pixels covered by the village's panels in the last drawn frame
+    FIntPoint FolkScreen{0,0};  // that frame's size in pixels
+    void MeasureFolkNear(int& Circles,int& Under,int& Crowded) const; // circles on screen, under a panel, overlapping another by more than half
     bool WatchMigration(bool Next=false);
     void LeaveMigration();
     void TrackMigration(double Fraction);

@@ -1116,16 +1116,16 @@ public:
                     UE_LOG(LogTemp,Display,TEXT("Folk capture frame=%d day=%d village=%d living=%d person=%d panel_build_ms=%.3f altitude=%.0f"),Frame,World->Folk->Day,
                         World->FolkVisit,World->Folk->Villages[World->FolkVisit].Living,World->FolkPerson,Panel.BuildMs,World->Altitude);
                 }
-            }else if(Watch==TEXT("folkcircles")||Watch==TEXT("folkcirclesfar")){
+            }else if(Watch==TEXT("folkcircles")||Watch==TEXT("folkcircleshouse")||Watch==TEXT("folkcirclesfar")){
                 // Folk up close with isolated state: the first village at the close height (or the overview),
-                // the clock running, a person at work selected, house colours on. The take starts three seconds
+                // the clock running, a person at work selected, coloured by doing (or by house). The take starts three seconds
                 // before a local day ends on a day whose end falls in daylight, so new tasks set people walking.
                 using namespace Biosphere;
                 if(Frame==-WarmupFrames){
                     World->LiveRanges=true;World->Refresh();
-                    World->FolkClose=Watch==TEXT("folkcircles");
-                    World->FolkTint=uint8(EFolkTint::House);
+                    World->FolkClose=Watch!=TEXT("folkcirclesfar");World->FolkPanels=false;
                     if(!World->VisitVillage(0)){Test->AddError(TEXT("No folk villages on this world"));return true;}
+                    World->FolkTint=uint8(Watch==TEXT("folkcircles")?EFolkTint::Doing:EFolkTint::House);
                     const auto& Map=*World->Folk;
                     const FVector Village=Map.Villages[0].Direction;
                     const double Rate=FMath::Abs(World->SolarWorlds[World->ActiveWorld].SpinHours)/(24.*World->RotationSeconds); // Earth days per real second
@@ -1161,22 +1161,12 @@ public:
 #if WITH_EDITOR
                 if(Frame==-WarmupFrames&&GShaderCompilingManager)GShaderCompilingManager->FinishAllCompilation();
 #endif
-                if(Frame==0&&World->FolkNear&&World->FolkNear->Ground.Heights.Num()){
-                    // Where the village centre and the selected person land on a 1280x720 frame.
-                    const auto& N=*World->FolkNear;
-                    const auto Cam=World->Camera->GetActorQuat();
-                    const double F=640./FMath::Tan(FMath::DegreesToRadians(World->Camera->GetCameraComponent()->FieldOfView*.5));
-                    auto Screen=[&](FVector2D At){const auto P=Cam.UnrotateVector(N.Ground.Point(At,0)-World->EyeMetres);return FVector2D(640+F*P.Y/P.X,360-F*P.Z/P.X);};
-                    const auto C=Screen(FVector2D::ZeroVector);
-                    const auto S=N.Marks.IsValidIndex(World->FolkPerson)?Screen(N.Marks[World->FolkPerson].At):FVector2D(-1);
-                    const auto& P=World->Folk->Villages[World->FolkVisit].Folk[World->FolkPerson];
-                    UE_LOG(LogTemp,Display,TEXT("Folk circles screen centre=(%.0f,%.0f) person=(%.0f,%.0f) person_m=%.1f act=%d make_m=%.1f fov=%.1f"),C.X,C.Y,S.X,S.Y,
-                        N.Marks.IsValidIndex(World->FolkPerson)?N.Marks[World->FolkPerson].At.Size():-1.,int(FFolkNear::Act(*World->Folk,P)),N.Layout.Make.Size(),World->Camera->GetCameraComponent()->FieldOfView);
-                }
                 if(Frame>=0&&(Frame%30==0||Frame==Frames-1)&&World->FolkNear){
                     const auto& N=*World->FolkNear;
-                    UE_LOG(LogTemp,Display,TEXT("Folk circles frame=%d day=%d living=%d circles=%d walking=%d night=%d person=%d near_ms=%.4f altitude=%.0f shown=%d"),Frame,World->Folk->Day,
-                        World->Folk->Villages[World->FolkVisit].Living,N.Living,N.Walking,N.Night,World->FolkPerson,World->FolkNearMs,World->Altitude,!World->FolkCirclesOff);
+                    int OnScreen=0,Under=0,Crowded=0;World->MeasureFolkNear(OnScreen,Under,Crowded); // panels as drawn in the previous frame
+                    UE_LOG(LogTemp,Display,TEXT("Folk circles frame=%d day=%d living=%d circles=%d walking=%d night=%d person=%d near_ms=%.4f altitude=%.0f shown=%d on_screen=%d under_panel=%d overlap_over_half=%d share=%.3f"),Frame,World->Folk->Day,
+                        World->Folk->Villages[World->FolkVisit].Living,N.Living,N.Walking,N.Night,World->FolkPerson,World->FolkNearMs,World->Altitude,!World->FolkCirclesOff,
+                        OnScreen,Under,Crowded,OnScreen?double(Crowded)/OnScreen:0.);
                 }
             }else if(Watch==TEXT("bloodscar")||Watch.StartsWith(TEXT("bloodwater"))||Watch.StartsWith(TEXT("bloodland"))){
                 if(!TrailShot(*World)){Test->AddError(TEXT("Trail setup or replay failed"));return true;}

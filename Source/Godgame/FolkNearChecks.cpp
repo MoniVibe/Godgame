@@ -100,18 +100,25 @@ bool FFolkNearCheck::RunTest(const FString& Params)
         UE_LOG(LogTemp,Display,TEXT("Folk near census days=%d village_checks=%d births=%d deaths=%d living=%d mismatches=%d"),Days,Checks,Births-Births0,Deaths-Deaths0,M.Living(),Wrong);
         TestTrue(TEXT("One circle per living person through births and deaths"),Births>Births0&&Deaths>Deaths0&&!Wrong);
     }
-    // c. Places match state: foragers on foraging ground, learners beside their teacher,
-    // dependent children beside the adult who feeds them, everyone at home at night.
+    // c. Places match state: foragers on foraging ground, learners beside their teacher, dependent children beside
+    // the adult who feeds them, courting pairs together, everyone at home at night; and no two discs overlap.
     {
         FFolkMap M;M.Found(P,Villages,Members);M.Advance(20);
         int Foragers=0,ForageOff=0,Learners=0,LearnOff=0,Children=0,ChildOff=0,Sleepers=0,SleepOff=0,Courting=0,CourtOff=0,YoungProviders=0;
-        double WorstLearn=0,WorstChild=0,WorstHome=0;
+        int Touching=0,Besides=0,Overlaps=0,Pairs=0;
+        double WorstLearn=0,WorstChild=0,WorstHome=0,WorstForage=0;
+        const double Spill=2.*L.AdultMarkerM; // a forager may be pushed off the ground's edge by at most about one disc
         for(int D=21;D<=40;D++){
             M.Advance(D);
             for(int V=0;V<M.Villages.Num();V++){
                 const auto& S=M.Villages[V];
                 FFolkNear Day,Night;
                 Day.Tick(M,V,false,EFolkTint::None,0);Night.Tick(M,V,true,EFolkTint::None,0);
+                auto Beside=[&](const FFolkNear& N,int K,int O,double& Worst,int& Off){
+                    const double Gap=FVector2D::Distance(N.Marks[K].At,N.Marks[O].At);
+                    Worst=FMath::Max(Worst,Gap);Off+=Gap>L.BesideReachM+Eps;
+                    ++Besides;Touching+=Gap<=N.Marks[K].Radius+N.Marks[O].Radius+L.PackGapM+1e-3;
+                };
                 for(int K=0;K<S.Folk.Num();K++){
                     const auto& F=S.Folk[K];
                     if(!F.Alive())continue;
@@ -120,34 +127,36 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                     const bool Lesson=A==EFolkAct::Learn&&FFolkNear::Paired(M,S,K,EFolkAct::Teach);
                     if(A==EFolkAct::Forage&&Day.Provider[K]<0){
                         ++Foragers;const double R=At.Size();
-                        ForageOff+=R<Day.Layout.ForageInM-Eps||R>Day.Layout.ForageOutM+Eps;
+                        const double Out=FMath::Max(Day.Layout.ForageInM-R,R-Day.Layout.ForageOutM);
+                        WorstForage=FMath::Max(WorstForage,Out);ForageOff+=Out>Spill+Eps;
                     }
-                    if(Lesson){
-                        ++Learners;const double Gap=FVector2D::Distance(At,Day.Marks[F.Target].At);
-                        WorstLearn=FMath::Max(WorstLearn,Gap);LearnOff+=Gap>L.BesideM+Eps;
-                    }else if(Day.Provider[K]>=0&&A!=EFolkAct::Teach){
-                        ++Children;const double Gap=FVector2D::Distance(At,Day.Marks[Day.Provider[K]].At);
-                        WorstChild=FMath::Max(WorstChild,Gap);ChildOff+=Gap>L.BesideM+Eps;
+                    if(Lesson){++Learners;Beside(Day,K,F.Target,WorstLearn,LearnOff);}
+                    else if(Day.Provider[K]>=0&&A!=EFolkAct::Teach){
+                        ++Children;Beside(Day,K,Day.Provider[K],WorstChild,ChildOff);
                         YoungProviders+=Day.Provider[Day.Provider[K]]>=0; // fed by someone who is fed in turn
                     }
-                    if(A==EFolkAct::Court&&FFolkNear::Paired(M,S,K,EFolkAct::Court)){
-                        ++Courting;CourtOff+=FMath::Abs(FVector2D::Distance(At,Day.Marks[F.Target].At)-L.BesideM)>1e-3;
+                    if(A==EFolkAct::Court&&FFolkNear::Paired(M,S,K,EFolkAct::Court)&&Day.Provider[K]<0&&Day.Provider[F.Target]<0){
+                        ++Courting;double W=0;Beside(Day,K,F.Target,W,CourtOff);
                     }
                     ++Sleepers;
                     const double Home=FVector2D::Distance(Night.Marks[K].At,Night.Layout.Home(Night.Household[K]));
-                    WorstHome=FMath::Max(WorstHome,Home);SleepOff+=Home>L.HomeSpreadM+Eps;
+                    WorstHome=FMath::Max(WorstHome,Home);SleepOff+=Home>L.HomeReachM+Eps;
+                }
+                // Discs at most touch, by day and by night.
+                for(const FFolkNear* N:{&Day,&Night})for(int K=0;K<N->Marks.Num();K++)if(N->Marks[K].Id)for(int O=K+1;O<N->Marks.Num();O++)if(N->Marks[O].Id){
+                    ++Pairs;Overlaps+=FVector2D::Distance(N->Marks[K].At,N->Marks[O].At)<N->Marks[K].Radius+N->Marks[O].Radius-1e-3;
                 }
             }
         }
-        UE_LOG(LogTemp,Display,TEXT("Folk near places days=20 foragers=%d off=%d learners=%d off=%d worst_m=%.2f children=%d off=%d worst_m=%.2f fed_by_a_dependent=%d courting=%d off=%d night=%d off=%d worst_home_m=%.2f beside_m=%.1f home_spread_m=%.1f"),
-            Foragers,ForageOff,Learners,LearnOff,WorstLearn,Children,ChildOff,WorstChild,YoungProviders,Courting,CourtOff,Sleepers,SleepOff,WorstHome,L.BesideM,L.HomeSpreadM);
+        UE_LOG(LogTemp,Display,TEXT("Folk near places days=20 foragers=%d off=%d worst_outside_m=%.2f learners=%d off=%d worst_m=%.2f children=%d off=%d worst_m=%.2f fed_by_a_dependent=%d courting=%d off=%d beside_touching=%d/%d night=%d off=%d worst_home_m=%.2f overlapping_pairs=%d/%d reach_m=%.0f home_reach_m=%.0f"),
+            Foragers,ForageOff,WorstForage,Learners,LearnOff,WorstLearn,Children,ChildOff,WorstChild,YoungProviders,Courting,CourtOff,Touching,Besides,Sleepers,SleepOff,WorstHome,Overlaps,Pairs,L.BesideReachM,L.HomeReachM);
         TestTrue(TEXT("Foragers stand on the foraging ground"),Foragers>=200&&!ForageOff);
         TestTrue(TEXT("Learners stand beside their teacher"),Learners>=100&&!LearnOff);
         TestTrue(TEXT("Dependent children stand beside the adult who feeds them"),Children>=200&&!ChildOff);
         TestTrue(TEXT("Courting pairs stand together"),!CourtOff);
         TestTrue(TEXT("At night everyone is at home"),Sleepers>=10000&&!SleepOff);
-    }
-    // d. No circle moves faster than the walking speed, except when a visit starts.
+        TestTrue(TEXT("No two discs overlap"),!Overlaps);
+    }    // d. No circle moves faster than the walking speed, except when a visit starts.
     {
         FFolkMap M;M.Found(P,Villages,Members);M.Advance(10);
         const double Dt=1./30.;
