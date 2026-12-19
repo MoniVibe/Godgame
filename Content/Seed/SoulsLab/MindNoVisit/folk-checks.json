@@ -1,0 +1,7 @@
+{
+  "schemaKind": "GodgameFolkChecksV1",
+  "schemaVersion": 1,
+  "$comment": "No check rows: deeds, lessons, notice, judgement and the soul's pushes run as the step before intent and attempt (this folder's own situations carry no trouble options).",
+  "dice": { "die": 20, "critical": 10, "natural": true, "statMean": 10, "statPerMod": 2, "skillMost": 8 },
+  "checks": []
+}

@@ -34,7 +34,8 @@ inline constexpr FTiesLabLaw TiesLab{};
 const TCHAR* CauseNames[]={TEXT("starved"),TEXT("exposure"),TEXT("age"),TEXT("mishap"),TEXT("taken"),TEXT("injury"),TEXT("wear"),TEXT("sickness")};
 static_assert(UE_ARRAY_COUNT(CauseNames)==int(EDeath::Count));
 const TCHAR* EventWords[]={TEXT("given"),TEXT("refused"),TEXT("taken"),TEXT("lesson"),TEXT("takenIn"),TEXT("partnered"),TEXT("born"),TEXT("shared"),TEXT("granary"),TEXT("act"),
-    TEXT("bereaved"),TEXT("orphaned"),TEXT("injured"),TEXT("fellIll"),TEXT("recovered"),TEXT("unfed"),TEXT("discovered"),TEXT("parent"),TEXT("inherited"),TEXT("visited"),TEXT("declined")};
+    TEXT("bereaved"),TEXT("orphaned"),TEXT("injured"),TEXT("fellIll"),TEXT("recovered"),TEXT("unfed"),TEXT("discovered"),TEXT("parent"),TEXT("inherited"),TEXT("visited"),TEXT("declined"),
+    TEXT("foiled"),TEXT("madeGood"),TEXT("paidBack"),TEXT("rebuffed"),TEXT("forgave"),TEXT("drivenOff"),TEXT("forced"),TEXT("kinWronged"),TEXT("watched")};
 static_assert(UE_ARRAY_COUNT(EventWords)==int(ETieEvent::Count));
 TArray<uint8> Bytes(FFolkMap& Map){TArray<uint8> Out;FMemoryWriter W(Out);Map.Write(W);return Out;}
 int SlotOf(const FSettlement& V,int32 Id)
@@ -196,6 +197,8 @@ struct FVillageBook
     TArray<FString> Bonds; // the season's new friendships, told together at its end
     int BondCount=0;
     TMap<FString,int> Moved[SoulAxes]; // the year's soul drift in the village per axis and cause (the drift hook's receipts)
+    TSet<TPair<int32,int32>> Caught; // intent and attempt: taker and keeper pairs whose first foiled taking was told this season
+    int Foiled=0,Watched=0;          // foiled takings and crafts picked up by watching this season
     void Line(const FString& S){Text+=S;Text+=TEXT("\n");}
 };
 const TCHAR* SeasonNames[]={TEXT("spring"),TEXT("summer"),TEXT("autumn"),TEXT("winter")};
@@ -263,6 +266,8 @@ void Flush(FVillageBook& C,const FFolkMap& M,const FSettlement& V)
         C.Line(FString::Printf(TEXT("  Souls at the year's end (mean, +1000 at the first pole): %s.%s"),*Means,*What));
         for(auto& Mv:C.Moved)Mv.Reset();
     }
+    if(C.Foiled||C.Watched)C.Line(FString::Printf(TEXT("  Takings foiled by the keeper: %d. Crafts picked up by watching someone work: %d."),C.Foiled,C.Watched));
+    C.Foiled=C.Watched=0;C.Caught.Reset();
     C.Gifts=C.Lessons=C.BondCount=C.Refusals=0;C.Gave.Reset();C.Taught.Reset();C.Bonds.Reset();C.Refuser.Reset();C.Refused.Reset();C.Takings.Reset();
 }
 void Tell(FVillageBook& C,const FFolkMap& M,const FSettlement& V,const FFolkEvent& E)
@@ -385,6 +390,27 @@ void RunLab(FFolkMap& M,int Goal,FTiesRun& R,FVillageBook* Chronicle,bool Watch=
             if(int(&V-M.Villages.GetData())!=Chronicle->Village)return; // the chronicle's village only: per-village state
             Chronicle->Moved[Axis].FindOrAdd(Row>=0?M.Catalogue().Mind.Memories[Row].Cause:FString(TEXT("upbringing")))+=Delta;
         };
+        // Intent and attempt: trouble and how a wrong ends, told on its day in the chronicle's village.
+        if(Chronicle)M.Happened=[&M,Chronicle](const FSettlement& V,ETieEvent E,int Doer,int Done,int){
+            if(int(&V-M.Villages.GetData())!=Chronicle->Village||!V.Folk.IsValidIndex(Doer)||!V.Folk.IsValidIndex(Done))return;
+            const FString A=Who(M,V,V.Folk[Doer].Life.Id),B=Who(M,V,V.Folk[Done].Life.Id);
+            const FString Day=FString::Printf(TEXT("  Day %d: "),M.Day);
+            switch(E){
+            case ETieEvent::Foiled:
+                Chronicle->Foiled++;
+                if(!Chronicle->Caught.Contains({V.Folk[Doer].Life.Id,V.Folk[Done].Life.Id})){Chronicle->Caught.Add({V.Folk[Doer].Life.Id,V.Folk[Done].Life.Id});
+                    Chronicle->Line(Day+FString::Printf(TEXT("%s caught %s trying to take food from their store."),*B,*A));}
+                break;
+            case ETieEvent::MadeGood: Chronicle->Line(Day+FString::Printf(TEXT("%s faced %s over a wrong; %s made it good."),*B,*A,*A));break;
+            case ETieEvent::PaidBack: Chronicle->Line(Day+FString::Printf(TEXT("%s faced %s over a wrong; they fought, and %s won."),*A,*B,*A));break;
+            case ETieEvent::Rebuffed: Chronicle->Line(Day+FString::Printf(TEXT("%s faced %s over a wrong; they fought, and %s beat them off."),*A,*B,*B));break;
+            case ETieEvent::Forgave: Chronicle->Line(Day+FString::Printf(TEXT("%s let go of the wrong %s had done them."),*A,*B));break;
+            case ETieEvent::DrivenOff: Chronicle->Line(Day+FString::Printf(TEXT("%s drove %s off."),*A,*B));break;
+            case ETieEvent::Forced: Chronicle->Line(Day+FString::Printf(TEXT("%s, hungry, took food from %s by force."),*A,*B));break;
+            case ETieEvent::Watched: Chronicle->Watched++;break;
+            default: break;
+            }
+        };
         M.Told=[&](const FSettlement& V,const FFolkEvent& E){
             const int Index=int(&V-M.Villages.GetData());
             if(Chronicle&&Chronicle->Village==Index)Tell(*Chronicle,M,V,E);
@@ -449,7 +475,7 @@ void RunLab(FFolkMap& M,int Goal,FTiesRun& R,FVillageBook* Chronicle,bool Watch=
     }
     R.MsPerDay=(FPlatformTime::Seconds()-T0)*1000./FMath::Max(1,Goal);
     if(Chronicle&&M.Villages.IsValidIndex(Chronicle->Village))Flush(*Chronicle,M,M.Villages[Chronicle->Village]);
-    M.Dying=nullptr;M.Told=nullptr;M.Drifted=nullptr;
+    M.Dying=nullptr;M.Told=nullptr;M.Drifted=nullptr;M.Happened=nullptr;
     R.Days=M.Day;R.Living=M.Living();R.Stats=M.Stats;
     // i.
     for(const auto& P:Held){

@@ -23,10 +23,19 @@
     { "id": "leave-be", "label": "Leave the orphan be", "obeysOrder": true, "tagsQ": { "good": -700, "xeno": 400, "war": 200 }, "act": "leave", "need": "none", "days": 0, "tiredQ": 0, "work": false },
     { "id": "take-food", "label": "Take food from a pantry", "obeysOrder": true, "tagsQ": { "law": -1000, "good": -900, "pure": -500, "bold": 500 }, "act": "seize", "need": "food", "days": 1, "tiredQ": 6, "work": true },
     { "id": "decline-suitor", "label": "Turn the suitor down", "obeysOrder": true, "tagsQ": { "pure": 400, "bold": -300, "xeno": 300, "auth": 200 }, "act": "decline", "need": "none", "days": 0, "tiredQ": 0, "work": false },
-    { "id": "visit", "label": "Keep company with someone", "obeysOrder": true, "tagsQ": { "good": 600, "xeno": 300, "law": -200, "war": -400 }, "act": "visit", "need": "company", "days": 1, "tiredQ": 4, "work": false }
+    { "id": "visit", "label": "Keep company with someone", "obeysOrder": true, "tagsQ": { "good": 600, "xeno": 300, "law": -200, "war": -400 }, "act": "visit", "need": "company", "days": 1, "tiredQ": 4, "work": false },
+      { "id": "watch-store", "label": "Watch over one's own store", "obeysOrder": true, "tagsQ": { "bold": -600, "spirit": -400, "law": 300, "xeno": 300, "veng": 200 }, "act": "watch", "need": "store", "days": 1, "tiredQ": 6, "work": false },
+      { "id": "confront", "label": "Confront the one who wronged you", "obeysOrder": true, "tagsQ": { "veng": 900, "bold": 700, "war": 600, "law": -300, "spirit": -300, "pure": -200 }, "act": "confront", "need": "grudge", "days": 1, "tiredQ": 10, "work": true },
+      { "id": "let-go", "label": "Let a wrong go", "obeysOrder": true, "tagsQ": { "veng": -900, "war": -600, "bold": -300, "law": 300, "spirit": 500, "pure": 400, "good": 400 }, "act": "forgive", "need": "grudge", "days": 1, "tiredQ": 0, "work": false },
+      { "id": "drive-off", "label": "Drive someone off", "obeysOrder": true, "tagsQ": { "war": 700, "auth": 600, "xeno": 700, "bold": 500, "law": -300, "pure": -400, "good": -400 }, "act": "drive", "need": "grudge", "days": 1, "tiredQ": 10, "work": true },
+      { "id": "take-by-force", "label": "Take food by force", "obeysOrder": true, "tagsQ": { "war": 900, "bold": 700, "law": -800, "good": -800, "pure": -700, "spirit": -400, "might": 500 }, "act": "force", "need": "food", "days": 1, "tiredQ": 12, "work": true },
+      { "id": "amends", "label": "Make the wrong good", "obeysOrder": true, "tagsQ": { "good": 700, "law": 600, "pure": 500, "war": -500, "veng": -300, "bold": -300 }, "act": "amends", "need": "none", "days": 0, "tiredQ": 0, "work": false },
+      { "id": "stand-ground", "label": "Stand one's ground", "obeysOrder": true, "tagsQ": { "war": 600, "bold": 700, "law": -500, "pure": -400, "good": -400, "veng": 300 }, "act": "stand", "need": "none", "days": 0, "tiredQ": 0, "work": false }
   ],
   "situations": [
-    { "id": "courted", "label": "Someone comes courting", "description": "Another person offers courtship; the one courted answers for themselves.",
+    { "id": "confronted", "label": "Confronted over a wrong", "description": "Someone one wronged comes to have it out; the one confronted answers for themselves.",
+        "options": [ { "id": "amends", "worthQ": 520 }, { "id": "stand-ground", "worthQ": 480 } ] },
+      { "id": "courted", "label": "Someone comes courting", "description": "Another person offers courtship; the one courted answers for themselves.",
       "options": [ { "id": "court", "worthQ": 640 }, { "id": "decline-suitor", "worthQ": 260 } ] },
     { "id": "day", "label": "What to do next", "description": "A task ended, a need crossed its threshold, or something happened at home.",
       "options": [
@@ -34,7 +43,9 @@
         { "id": "make", "worthQ": 600 }, { "id": "build-shelter", "worthQ": 640 }, { "id": "teach", "worthQ": 470 },
         { "id": "learn", "worthQ": 480 }, { "id": "rest", "worthQ": 480 }, { "id": "court", "worthQ": 450 },
         { "id": "raise-child", "worthQ": 440 }, { "id": "explore", "worthQ": 520 }, { "id": "ask-for-food", "worthQ": 660 },
-        { "id": "take-food", "worthQ": 600 }, { "id": "visit", "worthQ": 420 }
+        { "id": "take-food", "worthQ": 600 }, { "id": "visit", "worthQ": 420 },
+        { "id": "watch-store", "worthQ": 320 }, { "id": "confront", "worthQ": 440 }, { "id": "let-go", "worthQ": 380 }, { "id": "drive-off", "worthQ": 360 },
+        { "id": "take-by-force", "worthQ": 520 }
       ] },
     { "id": "surplus", "label": "A full larder", "description": "The pantry holds more than the person needs while neighbours may go hungry.",
       "options": [ { "id": "share-food", "worthQ": 640 }, { "id": "keep-food", "worthQ": 300 } ] },

@@ -8,7 +8,7 @@ namespace Biosphere
 {
 namespace
 {
-const TCHAR* SourceNames[]={TEXT("food"),TEXT("rest"),TEXT("warmth"),TEXT("craft"),TEXT("neighbours"),TEXT("asker"),TEXT("care"),TEXT("constant"),TEXT("meter")};
+const TCHAR* SourceNames[]={TEXT("food"),TEXT("rest"),TEXT("warmth"),TEXT("craft"),TEXT("neighbours"),TEXT("asker"),TEXT("care"),TEXT("constant"),TEXT("meter"),TEXT("grudge"),TEXT("store")};
 static_assert(UE_ARRAY_COUNT(SourceNames)==int(ENeedSource::Count));
 const TCHAR* WhileNames[]={TEXT("unpartnered"),TEXT("childless"),TEXT("household"),TEXT("alone")};
 static_assert(UE_ARRAY_COUNT(WhileNames)==int(EMindWhile::Count));
@@ -61,7 +61,7 @@ int FFolkMind::Need(const FString& Name) const
 bool FFolkMind::ParseNeeds(const FString& Text,TFunctionRef<int(const FString&)> ActOf,FString& Error,const TCHAR* File)
 {
     const FFail Fail{Error,File};
-    Needs.Reset();Meters=0;CraftExplore=-1;Ids.Reset();
+    Needs.Reset();Meters=0;CraftExplore=-1;GrudgeRow=-1;Ids.Reset();
     for(auto& L:EaseOn)L.Reset();
     for(auto& L:EaseOfAct)L.Reset();
     for(auto& L:EaseWhile)L.Reset();
@@ -83,7 +83,7 @@ bool FFolkMind::ParseNeeds(const FString& Text,TFunctionRef<int(const FString&)>
         if(Need(N.Id)>=0)return Fail(N.Id,TEXT("id"),TEXT("duplicate"));
         FString Unknown;
         if(!Known(*Row,{TEXT("id"),TEXT("felt"),TEXT("also"),TEXT("source"),TEXT("level"),TEXT("floor"),TEXT("young"),TEXT("explore"),TEXT("rise"),TEXT("axis"),TEXT("scale"),
-            TEXT("trait"),TEXT("traitPower"),TEXT("ages"),TEXT("risesWhile"),TEXT("eases"),TEXT("wake"),TEXT("start"),TEXT("born"),TEXT("mood")},Unknown))
+            TEXT("trait"),TEXT("traitPower"),TEXT("ages"),TEXT("risesWhile"),TEXT("eases"),TEXT("wake"),TEXT("start"),TEXT("born"),TEXT("mood"),TEXT("full")},Unknown))
             return Fail(N.Id,Unknown,TEXT("unknown field"));
         const TArray<TSharedPtr<FJsonValue>>* Also=nullptr;
         if(Row->TryGetArrayField(TEXT("also"),Also))for(const auto& A:*Also){
@@ -97,11 +97,13 @@ bool FFolkMind::ParseNeeds(const FString& Text,TFunctionRef<int(const FString&)>
         FString Name;
         int K=0;
         if(!Row->TryGetStringField(TEXT("source"),Name)||(K=Named(SourceNames,Name))<0)
-            return Fail(N.Id,TEXT("source"),TEXT("needs food, rest, warmth, craft, neighbours, asker, care, constant or meter"));
+            return Fail(N.Id,TEXT("source"),TEXT("needs food, rest, warmth, craft, neighbours, asker, care, constant, meter, grudge or store"));
         N.Source=ENeedSource(K);
         double V=0;
         switch(N.Source){
         case ENeedSource::Constant: if(!Num(*Row,N.Id,TEXT("level"),0,1000,V))return false;N.Level=int(V);break;
+        case ENeedSource::Grudge: if(!Num(*Row,N.Id,TEXT("full"),1,63,N.Full))return false;if(GrudgeRow<0)GrudgeRow=I;break;
+        case ENeedSource::Store: if(!Num(*Row,N.Id,TEXT("full"),.5,1000,N.Full))return false;break;
         case ENeedSource::Care:
             if(!Num(*Row,N.Id,TEXT("floor"),0,1000,V))return false;N.Floor=int(V);
             if(!Num(*Row,N.Id,TEXT("young"),0,1000,V))return false;N.Young=int(V);
@@ -218,7 +220,7 @@ bool FFolkMind::ParseNeeds(const FString& Text,TFunctionRef<int(const FString&)>
 bool FFolkMind::ParseMind(const FString& Text,TFunctionRef<int(const FString&)> OptionOf,TFunctionRef<int(const FString&)> GodActOf,FString& Error,const TCHAR* File)
 {
     const FFail Fail{Error,File};
-    MoodBase=0;MoodScale=100;MoodWords.Reset();MoodTilts.Reset();MoodRules.Reset();MoodRuleBits=0;Memories.Reset();Cap=0;RegardUnit=500;
+    MoodBase=0;MoodScale=100;MoodWords.Reset();MoodTilts.Reset();MoodRules.Reset();MoodRuleBits=0;Memories.Reset();Cap=0;Shuns=false;RegardUnit=500;
     for(int& T:MoodTiltOf)T=INDEX_NONE;
     for(int R=0;R<int(EBodyRule::Count);R++)RuleLow[R]=RuleHigh[R]=1.f;
     for(auto& L:MemoryOn)L.Reset();
@@ -283,6 +285,7 @@ bool FFolkMind::ParseMind(const FString& Text,TFunctionRef<int(const FString&)> 
     if(!Num(**Block,TEXT("memory"),TEXT("cap"),0,FMindCaps::Cap,V))return false;
     Cap=int(V);
     if(!Num(**Block,TEXT("memory"),TEXT("regardUnit"),1,1000,RegardUnit))return false;
+    TArray<TPair<int,FString>> EndsOf; // a memory row and a row it ends, resolved once all rows are read
     if(!Root->TryGetArrayField(TEXT("memories"),List)||List->Num()>FMindCaps::Memories)
         return Fail(TEXT("file"),TEXT("memories"),FString::Printf(TEXT("needs 0 to %d rows"),FMindCaps::Memories));
     for(int I=0;I<List->Num();I++){
@@ -291,7 +294,7 @@ bool FFolkMind::ParseMind(const FString& Text,TFunctionRef<int(const FString&)> 
         if(!Row||!Row->TryGetStringField(TEXT("id"),R.Id)||R.Id.IsEmpty())return Fail(FString::Printf(TEXT("memory %d"),I),TEXT("id"),TEXT("missing"));
         if(Memories.ContainsByPredicate([&](const FMemoryRow& X){return X.Id==R.Id;}))return Fail(R.Id,TEXT("id"),TEXT("duplicate"));
         if(!Known(*Row,{TEXT("id"),TEXT("text"),TEXT("on"),TEXT("holder"),TEXT("about"),TEXT("kin"),TEXT("act"),TEXT("need"),TEXT("low"),TEXT("feeling"),TEXT("lasts"),
-            TEXT("keep"),TEXT("axis"),TEXT("scale"),TEXT("byRegard"),TEXT("tilts"),TEXT("other"),TEXT("drift"),TEXT("cause")},Unknown))return Fail(R.Id,Unknown,TEXT("unknown field"));
+            TEXT("keep"),TEXT("axis"),TEXT("scale"),TEXT("byRegard"),TEXT("tilts"),TEXT("other"),TEXT("drift"),TEXT("cause"),TEXT("shun"),TEXT("ends"),TEXT("wrong")},Unknown))return Fail(R.Id,Unknown,TEXT("unknown field"));
         if(!Row->TryGetStringField(TEXT("text"),R.Text)||R.Text.IsEmpty())return Fail(R.Id,TEXT("text"),TEXT("missing: the words the journal uses"));
         int K=0;
         if(!Row->TryGetStringField(TEXT("on"),Name)||(K=FFolkTies::EventOf(Name))<0)return Fail(R.Id,TEXT("on"),TEXT("unknown event ")+Name);
@@ -381,9 +384,26 @@ bool FFolkMind::ParseMind(const FString& Text,TFunctionRef<int(const FString&)> 
             }
             if(!Row->TryGetStringField(TEXT("cause"),R.Cause)||R.Cause.IsEmpty())return Fail(R.Id,TEXT("cause"),TEXT("missing: a row that drifts a soul names its cause in words (\"robbed\")"));
         }else if(Row->HasField(TEXT("cause")))return Fail(R.Id,TEXT("cause"),TEXT("only a row with drift names a cause"));
-        Ids+=FString::Printf(TEXT("m:%s:%d:%d:%d:%d:%d|"),*R.Id,int(R.On),int(R.Holder),int(R.About),R.Kin,R.Act);
+        if(Row->HasField(TEXT("shun"))&&!Row->TryGetBoolField(TEXT("shun"),R.Shun))return Fail(R.Id,TEXT("shun"),TEXT("needs true or false"));
+        if(R.Shun&&R.About!=EMemoryAbout::Other)return Fail(R.Id,TEXT("shun"),TEXT("needs about other: whom to keep away from"));
+        Shuns|=R.Shun;
+        if(Row->HasField(TEXT("wrong"))&&!Row->TryGetBoolField(TEXT("wrong"),R.Wrong))return Fail(R.Id,TEXT("wrong"),TEXT("needs true or false"));
+        if(R.Wrong&&(R.About!=EMemoryAbout::Other||R.Feeling>=0))return Fail(R.Id,TEXT("wrong"),TEXT("a wrong is about another person and feels bad"));
+        const TArray<TSharedPtr<FJsonValue>>* EndNames=nullptr;
+        if(Row->TryGetArrayField(TEXT("ends"),EndNames)){
+            if(R.About!=EMemoryAbout::Other)return Fail(R.Id,TEXT("ends"),TEXT("needs about other: whose wrong it ends"));
+            for(const auto& E:*EndNames)EndsOf.Add({Memories.Num(),E->AsString()});
+        }
+        Ids+=FString::Printf(TEXT("m:%s:%d:%d:%d:%d:%d:%d|"),*R.Id,int(R.On),int(R.Holder),int(R.About),R.Kin,R.Act,R.Shun+2*R.Wrong);
         MemoryOn[int(R.On)].Add(uint8(Memories.Num()));
         Memories.Add(MoveTemp(R));
+    }
+    for(const auto& E:EndsOf){
+        const int Ended=Memories.IndexOfByPredicate([&](const FMemoryRow& X){return X.Id==E.Value;});
+        if(Ended<0)return Fail(Memories[E.Key].Id,TEXT("ends"),TEXT("unknown memory row ")+E.Value);
+        if(Memories[Ended].About!=EMemoryAbout::Other)return Fail(Memories[E.Key].Id,TEXT("ends"),E.Value+TEXT(" is not about another person"));
+        Memories[E.Key].Ends.Add(Ended);
+        Ids+=FString::Printf(TEXT("e:%d:%d|"),E.Key,Ended);
     }
     if(Cap<=0&&!Memories.IsEmpty())return Fail(TEXT("memory"),TEXT("cap"),TEXT("needs at least 1 when any memory row exists"));
     // Upbringing (optional): finishing a day of raising nudges the child toward the raiser's current soul, Share of the

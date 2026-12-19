@@ -20,8 +20,10 @@ namespace
 constexpr uint8 EventFlag=1,SurplusFlag=2,KinHungryFlag=4,KinHungryNowFlag=8,NoOption=255;
 const TCHAR* ActNames[]={TEXT("none"),TEXT("forage"),TEXT("gather"),TEXT("study"),TEXT("make"),TEXT("build"),TEXT("teach"),
     TEXT("learn"),TEXT("rest"),TEXT("court"),TEXT("raise"),TEXT("explore"),TEXT("share"),TEXT("keep"),
-    TEXT("ask"),TEXT("give"),TEXT("refuse"),TEXT("take"),TEXT("leave"),TEXT("seize"),TEXT("visit"),TEXT("decline")};
-static_assert(UE_ARRAY_COUNT(ActNames)==int(EFolkAct::Decline)+1);
+    TEXT("ask"),TEXT("give"),TEXT("refuse"),TEXT("take"),TEXT("leave"),TEXT("seize"),TEXT("visit"),TEXT("decline"),
+    TEXT("watch"),TEXT("confront"),TEXT("forgive"),TEXT("drive"),TEXT("force"),TEXT("amends"),TEXT("stand")};
+static_assert(UE_ARRAY_COUNT(ActNames)==int(EFolkAct::Stand)+1);
+static_assert(int(EFolkAct::Stand)<32); // per-act tables hold 32
 constexpr int MeterFull=FMindCaps::Full; // a meter at its top (ticks x 256)
 const TCHAR* EffectNames[]={TEXT("tools"),TEXT("baskets"),TEXT("keep"),TEXT("shelter")};
 const TCHAR* GiftNames[]={TEXT("ground"),TEXT("granary"),TEXT("mend")};
@@ -62,6 +64,7 @@ static bool LoadRules(FFolkRules& R,const FString& Folder,FString& Error)
     if(R.Policy.Scale!=1000||!ReadSeed(Folder,TEXT("folk-situations.json"),Text,Error)||!R.Policy.AddCatalog(Text,Error))return false;
     R.Day=R.Policy.Situation(TEXT("day"));R.Surplus=R.Policy.Situation(TEXT("surplus"));
     R.Asked=R.Policy.Situation(TEXT("asked"));R.Orphan=R.Policy.Situation(TEXT("orphan"));R.Courted=R.Policy.Situation(TEXT("courted"));
+    R.Confronted=R.Policy.Situation(TEXT("confronted"));
     if(R.Day<0||R.Surplus<0||R.Asked<0||R.Orphan<0||R.Policy.Options.Num()>=NoOption){Error=TEXT("folk situations");return false;}
     // Needs are rows: options name them, so they load first.
     if(!ReadSeed(Folder,TEXT("folk-needs.json"),Text,Error)||!R.Mind.ParseNeeds(Text,[](const FString& Name){return Named(ActNames,Name);},Error))return false;
@@ -209,6 +212,36 @@ static bool LoadRules(FFolkRules& R,const FString& Folder,FString& Error)
     if(!ReadSeed(Folder,TEXT("folk-stats.json"),Text,Error)||!R.Sheet.Parse(Text,
         [&R](const FString& Name){return R.Heredity.Traits.IndexOfByPredicate([&](const FFolkTrait& T){return T.Id==Name;});},
         [&R](const FString& Name){return R.Body.Capacity(Name);},Error))return false;
+    // Intent and attempt: check rows read stats from the sheet, acts, options and injury rows. Optional: a folder without
+    // folk-checks.json rows keeps the step before.
+    if(!ReadSeed(Folder,TEXT("folk-checks.json"),Text,Error)||!R.Checks.Parse(Text,
+        [&R](const FString& Name){return R.Sheet.Stats.IndexOfByPredicate([&](const FStatRow& S){return S.Id==Name;});},
+        [](const FString& Name){return Named(ActNames,Name);},[&R](const FString& Name){return R.Policy.Find(Name);},
+        [&R](const FString& Name){return R.Body.Injuries.IndexOfByPredicate([&](const FInjuryRow& J){return J.Id==Name;});},Error))return false;
+    if(R.Checks.Active){
+        // A hold check's strongest push must keep within SoulSketcher R97 (|deltaQ| <= 15 per mutation): no clamp hides it.
+        if(const auto* H=R.Checks.Find(ECheckUse::Hold)){
+            double Most=0;
+            for(const auto& D:H->Degree)Most=FMath::Max(Most,FMath::Abs(D.Drift));
+            for(const auto& M:R.Mind.Memories)for(const auto& D:M.Drift)if(FMath::RoundToInt(FMath::Abs(D.Amount)*Most)>FMindCaps::DriftMost)
+            {Error=FString::Printf(TEXT("folk-checks.json: %s: degrees: drift x%g turns %s's push of %d past %d (SoulSketcher R97)"),*H->Id,Most,*M.Id,D.Amount,FMindCaps::DriftMost);return false;}
+        }
+        // The trouble options and their answers need their situation and rows.
+        if(R.Confronted>=0&&!Answers(R.Confronted,EFolkAct::Amends,EFolkAct::Stand))
+        {Error=TEXT("folk-situations.json: confronted: options: needs amends (yes) and stand (no) only, at most 4");return false;}
+        if(X.OptionOf[int(EFolkAct::Confront)]>=0&&(R.Confronted<0||!R.Checks.Find(ECheckUse::Fight)))
+        {Error=TEXT("folk-situations.json: confront: act: needs the confronted situation and a fight check (folk-checks.json)");return false;}
+        if(X.OptionOf[int(EFolkAct::Force)]>=0&&!R.Checks.Find(ECheckUse::Force)){Error=TEXT("folk-situations.json: force: act: needs a force check (folk-checks.json)");return false;}
+        if(X.OptionOf[int(EFolkAct::Drive)]>=0&&!R.Checks.Find(ECheckUse::Drive)){Error=TEXT("folk-situations.json: drive: act: needs a drive check (folk-checks.json)");return false;}
+        // Stats now enter rules, so the sheet enters the catalogue.
+        Ids+=R.Checks.Ids;
+        for(const auto& S:R.Sheet.Stats){
+            Ids+=S.Id+FString::Printf(TEXT(":%g:%g:%d:%d|"),S.Points,S.PerUnit,S.Low,S.High);
+            for(const auto& T:S.Traits)Ids+=FString::Printf(TEXT("t%d:%g|"),T.Key,T.Value);
+            for(const auto& C:S.Capacities)Ids+=FString::Printf(TEXT("c%d:%g|"),C.Key,C.Value);
+        }
+    }else for(int O=0;O<R.Act.Num();O++)if(R.Act[O]>=EFolkAct::Watch&&R.Act[O]!=EFolkAct::Amends&&R.Act[O]!=EFolkAct::Stand)
+    {Error=FString::Printf(TEXT("folk-situations.json: %s: act: %s needs check rows (folk-checks.json)"),*R.Policy.Options[O].Id,ActNames[int(R.Act[O])]);return false;}
     // Names are not rules: their syllables stay out of the catalogue, so renaming a people never refuses a save.
     R.Catalog=FCrc::StrCrc32(*Ids);
     return true;
@@ -241,7 +274,7 @@ FArchive& operator<<(FArchive& Ar,FFolk& F)
     for(auto& V:F.Skill)Ar<<V;
     for(auto& V:F.Handled)Ar<<V;
     Ar<<F.Sex<<F.Option<<F.Days<<F.Subject<<F.Tired<<F.Cold<<F.Tools<<F.Baskets<<F.Care<<F.Flags<<F.Wait<<F.Pick<<F.Runner<<F.Reason
-        <<F.Mouths<<F.Feeding<<F.House<<F.Kind<<F.Standing<<F.Mood;
+        <<F.Mouths<<F.Feeding<<F.House<<F.Kind<<F.Standing<<F.Mood<<F.Raised;
     for(auto& M:F.Meter)Ar<<M;
     // Trait bytes are derived from the genes and rebuilt on restore.
     for(auto& G:F.Genes)Ar<<G[0]<<G[1];
@@ -696,17 +729,26 @@ double FFolkMap::InjuryChance(const FFolk& F,bool Grown) const
     const auto& L=FolkLaw;
     return A.Injuries[Row].PerYear/DaysPerYear*(F.Tired>=255?L.ExhaustedRisk:1.)*(!Grown&&F.Care?L.CaredChildRisk:1.);
 }
+double FFolkMap::InjuryChance(const FFolk& F,bool Grown,int Act,double Exposure) const
+{
+    // A mishap is the critical failure of the deed in hand: a checked deed's own row is at risk only by its degree's harm.
+    const auto& A=Rules->Body;
+    const int Row=Grown&&Act>=0&&Act<32?A.InjuryOfAct[Act]:-1;
+    if(Row<0)return InjuryChance(F,Grown);
+    return A.Injuries[Row].PerYear/DaysPerYear*Exposure*(F.Tired>=255?FolkLaw.ExhaustedRisk:1.);
+}
 double FFolkMap::WearAt(int Lived,int Row) const
 {
     const auto& W=Rules->Body.Wear[Row];
     return W.PerYear*FMath::Exp((double(Lived)/DaysPerYear-W.OnsetYears)/W.ScaleYears)/DaysPerYear;
 }
-bool FFolkMap::Injure(FSettlement& V,int Slot,bool Grown,FRandomStream& Dice)
+bool FFolkMap::Injure(FSettlement& V,int Slot,bool Grown,FRandomStream& Dice,int ByRow,int ByDoing)
 {
     const auto& A=Rules->Body;
     auto& F=V.Folk[Slot];
     int Row=A.AnyRow;
-    if(!Grown)Row=A.ChildRow;
+    if(ByRow>=0)Row=ByRow;
+    else if(!Grown)Row=A.ChildRow;
     else if(F.Days&&F.Option!=NoOption&&A.InjuryOfAct[int(Rules->Act[F.Option])]>=0)Row=A.InjuryOfAct[int(Rules->Act[F.Option])];
     const auto& J=A.Injuries[Row];
     const int PlanIndex=Plan(F);
@@ -732,7 +774,7 @@ bool FFolkMap::Injure(FSettlement& V,int Slot,bool Grown,FRandomStream& Dice)
     else Land(EMark::Wound,Part,S,Row);
     // Severe damage bleeds into the pool part; the bleed remembers the part that bled.
     if(S>=A.BleedAt&&P.Pool>=0){Land(EMark::Bleed,P.Pool,(S-A.BleedAt)/(1.-A.BleedAt)*A.BleedMax,Part);Tally().Bleeds++;}
-    const int Doing=F.Days&&F.Option!=NoOption?F.Option:INDEX_NONE; // what they were doing when it happened
+    const int Doing=ByDoing>-2?ByDoing:F.Days&&F.Option!=NoOption?F.Option:INDEX_NONE; // what they were doing when it happened
     if(Settle(V,Slot,EDeath::Injury))return true;
     if(Hangs(ETieEvent::Injured))Happen(V,ETieEvent::Injured,INDEX_NONE,Slot,0,0,-1,Doing);
     return false;
@@ -790,8 +832,13 @@ void FFolkMap::Heal(FSettlement& V,FRandomStream& Dice)
     int Out=0;
     int32 Who=0;
     int16 Slot=-1;
-    double Heal=1,Hardy=1;
+    double Heal=1,Hardy=1,Fester=1;
     int PlanIndex=0;
+    // Mending a body (folk-checks.json mend row): a check per person on the first day's wound, bleed or sickness that
+    // heals; its yield is the day's healing pace and its harm the chance an open wound festers (the hardiness trait
+    // stops scaling those two; it still sets how hard a sickness bites and how easily one is caught).
+    const auto* Mends=Rules->Checks.Find(ECheckUse::Mend);
+    bool Mended=false;
     uint32 Spread=0; // illness rows this person already passed on today
     for(int I=0;I<L.Num();I++){
         FFolkMark M=L[I];
@@ -802,10 +849,15 @@ void FFolkMap::Heal(FSettlement& V,FRandomStream& Dice)
             if(Slot<0||!V.Folk.IsValidIndex(Slot)||V.Folk[Slot].Life.Id!=Who){L[Out++]=M;continue;} // kept as is; Valid() reports it
             const auto& F=V.Folk[Slot];
             Hardy=Scale(F,EFolkScale::Risk);
-            Heal=Hardy*(Resting(F)?A.HealRest:1.)*(F.Life.Lean?A.HealUnfed:1.);
+            Heal=(Mends?1.:Hardy)*(Resting(F)?A.HealRest:1.)*(F.Life.Lean?A.HealUnfed:1.);
+            Fester=1;Mended=false;
             PlanIndex=Plan(F);
         }
         if(Slot<0){L[Out++]=M;continue;}
+        if(Mends&&!Mended&&(M.Kind==EMark::Wound||M.Kind==EMark::Bleed||M.Kind==EMark::Sick)){
+            const auto& D=Mends->Of(Check(V,V.Folk[Slot],*Mends,-1,Mends->Dc,Dice).Degree);
+            Heal*=D.Yield;Fester=D.Harm;Mended=true;
+        }
         const auto& P=A.Plans[PlanIndex];
         double PerDay=0;
         int Rise=-1; // a sickness still worsening: severity added today
@@ -814,7 +866,7 @@ void FFolkMap::Heal(FSettlement& V,FRandomStream& Dice)
             // An open wound can fester: a wound-caused illness.
             for(int R=0;R<A.Illnesses.Num();R++){
                 const auto& S=A.Illnesses[R];
-                if(S.Cause==ECatch::Wound&&M.Severity>=S.WoundFrom*255&&Dice.FRand()<S.Catch/Hardy)Catches.Add({Slot,uint8(R),0});
+                if(S.Cause==ECatch::Wound&&M.Severity>=S.WoundFrom*255&&Dice.FRand()<(Mends?S.Catch*Fester:S.Catch/Hardy))Catches.Add({Slot,uint8(R),0});
             }
             PerDay=255./P.Parts[M.Part].RecoveryDays;break;
         case EMark::Bleed: PerDay=255./P.Parts[M.Part].RecoveryDays;break;
@@ -1401,6 +1453,11 @@ int FFolkMap::Need(const FSettlement& V,const FFolk& F,int Row) const
     case ENeedSource::Neighbours: return FMath::RoundToInt(1000.*FMath::Clamp(V.Hungry*FolkLaw.NeighbourGain,0.,1.));
     case ENeedSource::Constant: return N.Level;
     case ENeedSource::Meter: return F.Meter[N.Meter]*1000/MeterFull;
+    case ENeedSource::Grudge:{
+        int Felt=0;
+        return Wronged(V,F,&Felt)>=0?FMath::Clamp(FMath::RoundToInt(-Felt*1000./N.Full),0,1000):0;
+    }
+    case ENeedSource::Store: return FMath::Clamp(FMath::RoundToInt(F.Food/(N.Full*Daily(F))*1000.),0,1000);
     case ENeedSource::Care:{
         if(!V.Folk.IsValidIndex(F.Child))return N.Floor;
         // Tending warms a child; it does not feed one, so a hungry child raises the food need instead. The younger
@@ -1531,6 +1588,8 @@ void FFolkMap::Remember(FSettlement& V,int Slot,int Row,int32 About,int Feeling)
     F.FeltUntil=FMath::Max(F.FeltUntil,Day+L); // felt (and tilting) until it fades
     int Last=0;
     const int First=V.MemoryRange(F.Life.Id,Last);
+    // A wrong made good, paid back or let go ends the feeling of the wrong it answers (the memory stays in the story).
+    for(const int Ended:Mind.Memories[Row].Ends)for(int I=First;I<Last;I++)if(V.Memories[I].Row==Ended&&V.Memories[I].About==About)V.Memories[I].Feeling=0;
     auto ToEnd=[&](int I){for(;I+1<Last;I++)Swap(V.Memories[I],V.Memories[I+1]);}; // newest last within the holder
     // A repeat of the same row about the same one refreshes it.
     for(int I=First;I<Last;I++)if(V.Memories[I].Row==Row&&V.Memories[I].About==About){
@@ -1564,10 +1623,26 @@ void FFolkMap::Drift(FSettlement& V,int Slot,int Row,int32 About)
     auto& F=V.Folk[Slot];
     int Times=0;
     for(const auto& M:V.MemoriesOf(F.Life.Id))if(M.Row==Row)Times+=M.Count+1;
+    const auto* Hold=Rules->Checks.Find(ECheckUse::Hold);
     for(const auto& D:R.Drift){
         if(Times<D.From)continue;
+        int Amount=D.Amount;
+        if(Hold){
+            // Holding or yielding: a check on the person (the soul's lean against the push helps them hold); a critical
+            // success hardens them the other way. Inside a day the village's dice; outside it (a god's act) a stream keyed by
+            // village, day, person and row, so the same history follows at any worker count.
+            FRandomStream Keyed(int32(FolkMix(V.Key^uint32(Day)*0x9e3779b9u^uint32(F.Life.Id)*0x85ebca6bu^uint32(Row*16+D.Axis)*0xc2b2ae35u)));
+            FRandomStream& Dice=DiceHere()?*DiceHere():Keyed;
+            const int Lean=-FMath::Sign(D.Amount)*F.Soul.Q[D.Axis];
+            const int M=Mod(V,F,*Hold)+(Hold->LeanPer&&Lean>0?Lean/Hold->LeanPer:0);
+            const auto Got=Rules->Checks.Roll(M,Hold->Dc,Dice);
+            Tally().Checks[int(ECheckUse::Hold)][int(Got.Degree)]++;
+            Amount=FMath::RoundToInt(D.Amount*Hold->Of(Got.Degree).Drift);
+            Tally().Roll[int(Amount==0||FMath::Sign(Amount)==FMath::Sign(D.Amount)&&FMath::Abs(Amount)<FMath::Abs(D.Amount)?EFolkRoll::Held:
+                FMath::Sign(Amount)!=FMath::Sign(D.Amount)?EFolkRoll::Hardened:EFolkRoll::Yielded)]++;
+        }
         const int Before=F.Soul.Q[D.Axis];
-        F.Soul.Q[D.Axis]=int16(FMath::Clamp(Before+D.Amount,-1000,1000));
+        F.Soul.Q[D.Axis]=int16(FMath::Clamp(Before+Amount,-1000,1000));
         const int Delta=F.Soul.Q[D.Axis]-Before;
         if(!Delta)continue;
         Tally().Drifts++;
@@ -1702,6 +1777,7 @@ void FFolkMap::Upbring(FSettlement& V,int Raiser,int Child)
         const int Step=FMath::Clamp(int(FMath::RoundToZero(Gap*Mind.UpShare)),-Mind.UpMost,Mind.UpMost);
         if(!Step)continue;
         C.Soul.Q[A]=int16(FMath::Clamp(C.Soul.Q[A]+Step,-1000,1000));
+        C.Raised|=uint16(1u<<A);
         Moved=true;
         if(Drifted)Drifted(V,C,-1,P.Life.Id,A,Step,0);
     }
@@ -1871,6 +1947,19 @@ int FFolkMap::Urgency(const FSettlement& V,const FFolk& F,int Option,int& Subjec
     }
     // Keeping company waits out a visit nobody was found for, as teaching and courting do.
     case EFolkAct::Visit: return !F.Wait?Need(V,F,Rules->Need[Option]):INDEX_NONE;
+    // Trouble anyone may intend. Watching one's store: while there is food to watch. Confronting, letting go and driving
+    // off: the strongest wrong still felt, against the one who did it. Taking by force: hunger and a victim, as taking.
+    case EFolkAct::Watch: return F.Food>0?Need(V,F,Rules->Need[Option]):INDEX_NONE;
+    case EFolkAct::Confront: case EFolkAct::Forgive: case EFolkAct::Drive:
+        Subject=Wronged(V,F);
+        return Subject>=0?Need(V,F,Rules->Need[Option]):INDEX_NONE;
+    case EFolkAct::Force:{
+        if(!(F.Flags&FFolk::TieFlag))return INDEX_NONE;
+        const int Food=Hunger(V,F);
+        if(Food<L.AskNeedQ)return INDEX_NONE;
+        Subject=Victim(V,int(&F-V.Folk.GetData()),EFolkAct::Force);
+        return Subject>=0?Food:INDEX_NONE;
+    }
     default: return INDEX_NONE;
     }
 }
@@ -1907,12 +1996,13 @@ bool FFolkMap::Offer(FSettlement& V,int Slot,int Option,int From)
     Tally().Offers++;Tally().Decisions++;
     return Verdict.HasPick&&Verdict.Pick.Option==Option;
 }
-int FFolkMap::Victim(const FSettlement& V,int Slot) const
+int FFolkMap::Victim(const FSettlement& V,int Slot,EFolkAct Act) const
 {
     // Whom a hungry person would take from: among the people they hold a stored tie toward, the lowest scoring by the
-    // seize row (regard and standing), at most its least; never the household; the victim holds enough to spare.
+    // act's seek row (the seize row if it has none: regard and standing), at most its least; never the household; the
+    // victim holds enough to spare; nobody one keeps away from.
     const auto& X=Catalogue().Ties;
-    const int Row=X.SeekOf[int(EFolkAct::Seize)];
+    const int Row=X.SeekOf[int(Act)]>=0?X.SeekOf[int(Act)]:X.SeekOf[int(EFolkAct::Seize)];
     const auto& F=V.Folk[Slot];
     if(Row<0||!(F.Flags&FFolk::TieFlag))return INDEX_NONE;
     const auto& S=X.Seeks[Row];
@@ -1925,13 +2015,177 @@ int FFolkMap::Victim(const FSettlement& V,int Slot) const
         if(!Adult(G)||G.Food<X.TakeFromDays*Daily(G)||O==F.Partner||O==F.Mother||O==F.Sire||O==F.Kept||
            G.Life.Parent==F.Life.Id||G.Father==F.Life.Id||G.Keeper==F.Life.Id)continue;
         const int Q=FMath::RoundToInt(S.Regard*Regard(V,F,G.Life.Id,O)+Prestige*G.Standing);
-        if(Q>S.Least||(Best>=0&&Q>=Score))continue;
+        if(Q>S.Least||(Best>=0&&Q>=Score)||Shuns(V,F,G.Life.Id))continue;
         Best=O;Score=Q;
     }
     return Best;
 }
-bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStream& Dice)
+// ---- Intent and attempt (folk-checks.json): one check, read through these few helpers. ----
+int FFolkMap::Mod(const FSettlement& V,const FFolk& F,const FCheckRow& C,int Trade) const
 {
+    const auto& K=Rules->Checks;
+    double Sum=0;
+    for(const auto& S:C.Stats)Sum+=S.Value*FolkStatPoints(*this,F,S.Key);
+    int M=FMath::FloorToInt((Sum/C.Weight-K.StatMean)/K.StatPerMod);
+    if(C.Skill&&Trade>=0)M+=F.Skill[Trade]*K.SkillMost/256;
+    if(F.Days&&F.Option!=NoOption)for(const auto& W:C.While)if(int(Rules->Act[F.Option])==W.Key)M+=W.Value;
+    return M;
+}
+FCheckResult FFolkMap::Check(const FSettlement& V,const FFolk& F,const FCheckRow& C,int Trade,int Dc,FRandomStream& Dice)
+{
+    const auto R=Rules->Checks.Roll(Mod(V,F,C,Trade),Dc,Dice);
+    Tally().Checks[int(C.Use)][int(R.Degree)]++;
+    if(Checked)Checked(V,F,C.Use,R.Degree,R.Margin);
+    return R;
+}
+FCheckResult FFolkMap::Contest(const FSettlement& V,const FFolk& F,const FFolk& Other,const FCheckRow& C,int Trade,FRandomStream& Dice)
+{
+    const auto& A=Rules->Checks.Rows[C.Against];
+    const auto R=Rules->Checks.Opposed(Mod(V,F,C,Trade),Mod(V,Other,A,Trade),Dice);
+    Tally().Checks[int(C.Use)][int(R.Degree)]++;
+    if(Checked)Checked(V,F,C.Use,R.Degree,R.Margin);
+    return R;
+}
+FRandomStream* FFolkMap::DiceHere(){return Here.Part?&Here.Part->Dice:nullptr;}
+double FFolkMap::Moved(const FFolk& F,EBodyRule Rule) const
+{
+    const auto& Mind=Catalogue().Mind;
+    if(!(Mind.MoodRuleBits>>int(Rule)&1)||!F.Mood)return 1.;
+    const bool High=F.Mood>0;
+    return 1.+((High?Mind.RuleHigh:Mind.RuleLow)[int(Rule)]-1.)*MoodShare(F,High);
+}
+int FFolkMap::SlotOf(const FSettlement& V,const FFolk& F,int32 Id) const
+{
+    if(!(F.Flags&FFolk::TieFlag))return INDEX_NONE;
+    for(const auto& T:V.TiesOf(F.Life.Id))if(T.Target==Id)return Linked(V,T.Slot,Id)?int(T.Slot):int(INDEX_NONE);
+    return INDEX_NONE;
+}
+int FFolkMap::Wronged(const FSettlement& V,const FFolk& F,int* Felt) const
+{
+    // The strongest wrong still felt against a living person one holds a tie toward (a memory row marked wrong).
+    const auto& Mind=Catalogue().Mind;
+    if(!(F.Flags&FFolk::MemoryFlag)||Day>=F.FeltUntil)return INDEX_NONE;
+    int Best=INDEX_NONE,Most=0;
+    for(const auto& M:V.MemoriesOf(F.Life.Id)){
+        if(!Mind.Memories[M.Row].Wrong)continue;
+        const int Now=this->Felt(F,M);
+        if(Now>=Most)continue;
+        const int S=SlotOf(V,F,M.About);
+        if(S<0)continue;
+        Best=S;Most=Now;
+    }
+    if(Felt)*Felt=Most;
+    return Best;
+}
+bool FFolkMap::Shuns(const FSettlement& V,const FFolk& F,int32 Id) const
+{
+    const auto& Mind=Catalogue().Mind;
+    if(!Mind.Shuns||!(F.Flags&FFolk::MemoryFlag)||Day>=F.FeltUntil)return false;
+    for(const auto& M:V.MemoriesOf(F.Life.Id))if(M.About==Id&&Mind.Memories[M.Row].Shun&&Felt(F,M))return true;
+    return false;
+}
+bool FFolkMap::Lesson(FSettlement& V,int Teacher,int Learner,FRandomStream& Dice)
+{
+    // Learning from a lesson: the learner's check, against a difficulty the teacher's own check row lowers (no draw of theirs).
+    const auto& K=Rules->Checks;
+    const auto* C=K.Find(ECheckUse::Learn);
+    if(!C)return true;
+    const auto& L=V.Folk[Learner];
+    const int Trade=Matter::StudyTable.Trade[L.Subject];
+    const auto* T=K.Find(ECheckUse::Teach);
+    const int Dc=C->Dc-(T&&V.Folk.IsValidIndex(Teacher)?Mod(V,V.Folk[Teacher],*T,Trade):0);
+    const auto& D=C->Of(Check(V,L,*C,Trade,Dc,Dice).Degree);
+    Practice(V.Folk[Learner],Trade,D.Skill);
+    return D.Yield>=.5;
+}
+void FFolkMap::Watching(FSettlement& V,int Watcher,int Maker,int Study,FRandomStream& Dice)
+{
+    // Picking up a technique by watching someone work: notice how it is done (Senses), then make sense of it (Wits).
+    const auto& K=Rules->Checks;
+    auto& W=V.Folk[Watcher];
+    if(Study<0||Study>=Matter::StudyCount||(W.Known>>Study&1))return;
+    const auto* N=K.Find(ECheckUse::WatchNotice);
+    const auto* C=K.Find(ECheckUse::WatchLearn);
+    const int Trade=Matter::StudyTable.Trade[Study];
+    if(C->Of(Check(V,W,*N,Trade,N->Dc,Dice).Degree).Yield<.5)return;
+    if(C->Of(Check(V,W,*C,Trade,C->Dc,Dice).Degree).Yield<.5)return;
+    if(!Learn(W,Study))return;
+    Tally().Roll[int(EFolkRoll::WatchLearned)]++;
+    Happen(V,ETieEvent::Watched,Maker,Watcher,0,0,-1,Study);
+}
+void FFolkMap::Kin(FSettlement& V,int Harmed,int Doer,ETieEvent Event)
+{
+    if(!Hangs(ETieEvent::KinWronged))return;
+    const auto& H=V.Folk[Harmed];
+    const int16 Close[]={H.Partner,H.Mother,H.Sire,H.Child,H.Kept};
+    for(int16 K:Close)if(V.Folk.IsValidIndex(K)&&K!=Doer&&K!=Harmed&&V.Folk[K].Alive())Happen(V,ETieEvent::KinWronged,Doer,K,0,0,-1,int(Event));
+}
+void FFolkMap::Trouble(FSettlement& V,int Slot,int Other,EFolkAct Act,FRandomStream& Dice)
+{
+    const auto& K=Rules->Checks;
+    const auto& L=FolkLaw;
+    auto& F=V.Folk[Slot];
+    auto& O=V.Folk[Other];
+    switch(Act){
+    case EFolkAct::Forgive:
+        // Letting a wrong go: nothing is rolled; it ends the grudge (the forgave row's ends) and turns the person (its drift).
+        Tally().Roll[int(EFolkRoll::Forgives)]++;
+        Happen(V,ETieEvent::Forgave,Slot,Other);
+        break;
+    case EFolkAct::Confront:{
+        // Facing the one who wronged you: they answer through SoulSketcher (make it good, or stand their ground), swayed by the
+        // confronter's persuasion. Standing their ground comes to blows: an opposed fight whose losing degrees are injuries.
+        Tally().Roll[int(EFolkRoll::Confronts)]++;
+        const int Pick=Rules->Confronted>=0?Answer(V,Other,Rules->Confronted,Slot,&Dice):INDEX_NONE;
+        if(Pick>=0&&Rules->Act[Pick]==EFolkAct::Amends){
+            const double Back=FMath::Max(0.,FMath::Min<double>(O.Food-Rules->Ties.TakeLeaveDays*Daily(O),Rules->Ties.TakeDays*Daily(F)));
+            O.Food-=float(Back);F.Food+=float(Back);
+            Tally().Roll[int(EFolkRoll::Amends)]++;
+            Happen(V,ETieEvent::MadeGood,Other,Slot);
+            break;
+        }
+        const auto* C=K.Find(ECheckUse::Fight);
+        const auto Got=Contest(V,F,O,*C,-1,Dice);
+        const auto& D=C->Of(Got.Degree);
+        const bool Won=Got.Degree>=EDegree::Success;
+        if(Won){
+            const double Back=FMath::Max(0.,FMath::Min<double>(O.Food-Rules->Ties.TakeLeaveDays*Daily(O),Rules->Ties.TakeDays*Daily(F)*D.Yield));
+            O.Food-=float(Back);F.Food+=float(Back);
+            Tally().Roll[int(EFolkRoll::Paybacks)]++;
+            Happen(V,ETieEvent::PaidBack,Slot,Other);
+            Kin(V,Other,Slot,ETieEvent::PaidBack);
+        }else{
+            Tally().Roll[int(EFolkRoll::Rebuffs)]++;
+            Happen(V,ETieEvent::Rebuffed,Slot,Other);
+            Kin(V,Slot,Other,ETieEvent::Rebuffed);
+        }
+        // Blows land last: an injury can kill, and the events above read both alive.
+        const int Option=Rules->OptionOf[int(EFolkAct::Confront)];
+        if(D.Hurt>=1&&V.Folk[Other].Alive()){Tally().Roll[int(EFolkRoll::FightHurts)]++;Injure(V,Other,Adult(O),Dice,C->Injury,Rules->OptionOf[int(EFolkAct::Stand)]);}
+        if(D.Harm>=1&&V.Folk[Slot].Alive()){Tally().Roll[int(EFolkRoll::FightHurts)]++;Injure(V,Slot,Adult(F),Dice,C->Injury,Option);}
+        break;
+    }
+    case EFolkAct::Drive:{
+        // Driving someone off: an opposed check; driven off, they keep away (the driven-off row shuns).
+        Tally().Roll[int(EFolkRoll::Drives)]++;
+        const auto* C=K.Find(ECheckUse::Drive);
+        const auto Got=Contest(V,F,O,*C,-1,Dice);
+        const auto& D=C->Of(Got.Degree);
+        if(Got.Degree>=EDegree::Success){
+            Tally().Roll[int(EFolkRoll::DrivenOff)]++;
+            Happen(V,ETieEvent::DrivenOff,Slot,Other);
+            Kin(V,Other,Slot,ETieEvent::DrivenOff);
+        } // stood firm: nothing changes but what the blows below may do
+        const int Option=Rules->OptionOf[int(EFolkAct::Drive)];
+        if(C->Injury>=0&&D.Hurt>=1&&V.Folk[Other].Alive()){Tally().Roll[int(EFolkRoll::FightHurts)]++;Injure(V,Other,Adult(O),Dice,C->Injury,-1);}
+        if(C->Injury>=0&&D.Harm>=1&&V.Folk[Slot].Alive()){Tally().Roll[int(EFolkRoll::FightHurts)]++;Injure(V,Slot,Adult(F),Dice,C->Injury,Option);}
+        break;
+    }
+    default: break;
+    }
+    (void)L;
+}
+bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStream& Dice){
     const auto& L=FolkLaw;
     auto& F=V.Folk[Slot];
     int Days=Rules->Days[Option];
@@ -1967,7 +2221,9 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
         const auto& P=Rules->Products[Row];
         for(int S=0;S<Matter::SubstanceCount;S++)if((P.Materials>>S&1)&&V.Goods[S]>=P.Samples){V.Goods[S]-=float(P.Samples);break;}
         F.Subject=uint8(Row);
-        Days=FMath::Clamp(FMath::RoundToInt(P.Days*(1.-F.Skill[Matter::StudyTable.Trade[P.Study]]/255.*L.SkillSpeed)/Scale(F,EBodyRule::Making)),1,255);
+        // A checked product's maker enters through the check: its length keeps skill and mood, not the trait and body scale.
+        const double Pace=Rules->Checks.Find(ECheckUse::Make)?Moved(F,EBodyRule::Making):Scale(F,EBodyRule::Making);
+        Days=FMath::Clamp(FMath::RoundToInt(P.Days*(1.-F.Skill[Matter::StudyTable.Trade[P.Study]]/255.*L.SkillSpeed)/Pace),1,255);
         Ran(F,EFolkScale::Making,Days);
         break;
     }
@@ -1986,7 +2242,8 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
         int Other=Seek(V,Slot,EFolkAct::Teach,Fits);
         if(Other<0)Other=Search(Fits,Home);
         if(Other<0||!Offer(V,Other,LearnOption,Slot))return false;
-        Pair(Other,LearnOption,Lesson(F.Known&~V.Folk[Other].Known),Scale(V.Folk[Other],EBodyRule::Learning)*Scale(F,EBodyRule::Teaching));
+        // A checked lesson: the learner's and teacher's stats enter through the lesson's check, not its length.
+        Pair(Other,LearnOption,Lesson(F.Known&~V.Folk[Other].Known),Rules->Checks.Find(ECheckUse::Learn)?0.:Scale(V.Folk[Other],EBodyRule::Learning)*Scale(F,EBodyRule::Teaching));
         break;
     }
     case EFolkAct::Learn:{
@@ -1997,19 +2254,19 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
         int Other=Seek(V,Slot,EFolkAct::Learn,Fits);
         if(Other<0)Other=Search(Fits,Home);
         if(Other<0||!Offer(V,Other,TeachOption,Slot))return false;
-        Pair(Other,TeachOption,Lesson(V.Folk[Other].Known&~F.Known),Scale(F,EBodyRule::Learning)*Scale(V.Folk[Other],EBodyRule::Teaching));
+        Pair(Other,TeachOption,Lesson(V.Folk[Other].Known&~F.Known),Rules->Checks.Find(ECheckUse::Learn)?0.:Scale(F,EBodyRule::Learning)*Scale(V.Folk[Other],EBodyRule::Teaching));
         break;
     }
     case EFolkAct::Court:{
         const int Least=Years(L.CourtYears);
-        auto Fits=[&](const FFolk& C){return C.Sex!=F.Sex&&C.Partner<0&&BodyAge(C)>=Least&&!Busy(C)&&!Kin(V,F,C);};
+        auto Fits=[&](const FFolk& C){return C.Sex!=F.Sex&&C.Partner<0&&BodyAge(C)>=Least&&!Busy(C)&&!Kin(V,F,C)&&!Shuns(V,F,C.Life.Id);};
         int Other=Seek(V,Slot,EFolkAct::Court,Fits);
         if(Other<0)Other=Search(Fits,TArrayView<const int16>());
         if(Other<0)return false;
         if(Rules->Courted>=0){
             // A say in courtship: the one courted answers through SoulSketcher, as a neighbour answers a request for food
             // (their own longing, mood, memories and their tie toward the suitor weigh it). A no is an event both can remember.
-            const int Pick=Answer(V,Other,Rules->Courted,Slot);
+            const int Pick=Answer(V,Other,Rules->Courted,Slot,&Dice);
             if(Pick<0||Rules->Act[Pick]!=EFolkAct::Court){
                 Tally().Declines++;
                 Happen(V,ETieEvent::Declined,Other,Slot);
@@ -2037,7 +2294,7 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
             if(Other==Slot||!G.Alive()||!Spare(G))return false;
             if(X.Active){
                 for(int K=0;K<AskedCount;K++)if(Asked[K]==Other)return false;
-                if(Regard(V,F,G.Life.Id,Other)<X.AskFloor)return false; // nobody asks someone they resent
+                if(Regard(V,F,G.Life.Id,Other)<X.AskFloor||Shuns(V,F,G.Life.Id))return false; // nobody asks someone they resent or keep away from
                 if(AskedCount<int(UE_ARRAY_COUNT(Asked)))Asked[AskedCount++]=int16(Other);
             }
             if(Orphan){
@@ -2049,7 +2306,7 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
                     return true;
                 }
             }
-            const int Pick=Answer(V,Other,Rules->Asked,Slot);
+            const int Pick=Answer(V,Other,Rules->Asked,Slot,&Dice);
             if(Pick<0||Rules->Act[Pick]!=EFolkAct::Give){
                 Tally().Refusals++;Note(V,EFolkEvent::Refused,G.Life.Id,0,F.Life.Id,float(FMath::Max(0.,FMath::Min(G.Food-L.AskKeepDays*Daily(G),L.AskGiftDays*Daily(F)))));
                 Happen(V,ETieEvent::Refused,Other,Slot);
@@ -2076,14 +2333,59 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
         const int Best=Subject;
         if(Best<0)return false;
         auto& G=V.Folk[Best];
-        const double Got=FMath::Min(G.Food-X.TakeLeaveDays*Daily(G),X.TakeDays*Daily(F));
+        double Got=FMath::Min(G.Food-X.TakeLeaveDays*Daily(G),X.TakeDays*Daily(F));
         if(Got<=0)return false;
+        if(const auto* C=Rules->Checks.Find(ECheckUse::Take)){
+            // The taker's check against the keeper's (a keeper on watch is harder to take from). Foiled: nothing taken and
+            // the keeper knows who tried.
+            const auto R=Contest(V,F,G,*C,-1,Dice);
+            const auto& D=C->Of(R.Degree);
+            const bool Watching=G.Days&&G.Option!=NoOption&&Rules->Act[G.Option]==EFolkAct::Watch;
+            if(D.Yield<=0){
+                Tally().Roll[int(EFolkRoll::Foiled)]++;
+                if(Watching)Tally().Roll[int(EFolkRoll::FoiledWatching)]++;
+                G.Flags|=EventFlag;
+                Happen(V,ETieEvent::Foiled,Slot,Best);
+                F.Option=uint8(Option);F.Days=uint8(FMath::Clamp(Days,1,255));
+                return true; // the attempt took the day
+            }
+            Got=FMath::Min(G.Food-X.TakeLeaveDays*Daily(G),X.TakeDays*Daily(F)*D.Yield);
+            if(Got<=0)return false;
+        }
         G.Food-=float(Got);F.Food+=float(Got);Tally().Takes++;
         G.Flags|=EventFlag; // the one taken from knows who did it
         Note(V,EFolkEvent::Taken,F.Life.Id,0,G.Life.Id,float(Got));
         Happen(V,ETieEvent::Taken,Slot,Best);
         break;
     }
+    case EFolkAct::Force:{
+        // Taking openly by force: the taker's check against the victim's resistance; the losing degrees are injuries.
+        const auto& X=Rules->Ties;
+        const int Best=Subject;
+        if(Best<0)return false;
+        auto& G=V.Folk[Best];
+        const auto* C=Rules->Checks.Find(ECheckUse::Force);
+        const auto R=Contest(V,F,G,*C,-1,Dice);
+        const auto& D=C->Of(R.Degree);
+        const double Got=FMath::Max(0.,FMath::Min(G.Food-X.TakeLeaveDays*Daily(G),X.TakeDays*Daily(F)*D.Yield));
+        G.Flags|=EventFlag;
+        if(Got>0){
+            G.Food-=float(Got);F.Food+=float(Got);Tally().Roll[int(EFolkRoll::Forced)]++;
+            Note(V,EFolkEvent::Taken,F.Life.Id,1,G.Life.Id,float(Got));
+            Happen(V,ETieEvent::Forced,Slot,Best);
+            Kin(V,Best,Slot,ETieEvent::Forced);
+        }else{Tally().Roll[int(EFolkRoll::ForceFoiled)]++;Happen(V,ETieEvent::Foiled,Slot,Best);}
+        F.Option=uint8(Option);F.Days=uint8(FMath::Clamp(Days,1,255));
+        if(C->Injury>=0&&D.Hurt>=1&&G.Alive()){Tally().Roll[int(EFolkRoll::FightHurts)]++;Injure(V,Best,Adult(G),Dice,C->Injury,-1);}
+        if(C->Injury>=0&&D.Harm>=1&&F.Alive()){Tally().Roll[int(EFolkRoll::FightHurts)]++;Injure(V,Slot,true,Dice,C->Injury,Option);}
+        return true;
+    }
+    case EFolkAct::Watch: Tally().Roll[int(EFolkRoll::Watches)]++;break;
+    case EFolkAct::Confront: case EFolkAct::Forgive: case EFolkAct::Drive:
+        // The deed is done when the day is: the one in mind is who Urgency found.
+        if(Subject<0||!V.Folk.IsValidIndex(Subject))return false;
+        F.Target=int16(Subject);
+        break;
     case EFolkAct::Visit:{
         // Whom to keep company with: the ties file's visit row first (those held dear), then a few sampled neighbours
         // outside the household whom the visitor does not resent. The host is not taken from their own day.
@@ -2091,7 +2393,7 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
         auto Fits=[&](const FFolk& C){
             const int O=int(&C-V.Folk.GetData());
             for(int16 H:Home)if(H==O)return false;
-            return O!=Slot&&C.Alive()&&!Busy(C);
+            return O!=Slot&&C.Alive()&&!Busy(C)&&!Shuns(V,F,C.Life.Id);
         };
         int Other=Seek(V,Slot,EFolkAct::Visit,Fits);
         if(Other<0)Other=Search([&](const FFolk& C){return Fits(C)&&Regard(V,F,C.Life.Id,int(&C-V.Folk.GetData()))>=0;},TArrayView<const int16>());
@@ -2114,12 +2416,40 @@ void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
         const FLookScope Looking(*this,F);
         FFolkTilts Mem;TakeStock(V,F,Mem); // mood and felt memories, one pass
         const bool Grown=Adult(F)&&!Unable(F); // children and those whose bodies cannot work are offered no work
+        // Notice and judge (folk-checks.json): an option reaches SoulSketcher only if the person notices it (a Senses check
+        // against how plain it is, need lowering the bar), at the worth they judge it (a Wits check sets the error). The
+        // modifiers are read once per decision; each check is one draw.
+        const auto& K=Rules->Checks;
+        const auto* Notice=K.Find(ECheckUse::Notice);
+        const auto* Judge=K.Find(ECheckUse::Judge);
+        int Sees=MAX_int32,Weighs=MAX_int32;
         for(const auto& C:Rules->Policy.Situations[Rules->Day].Options){
             if(Rules->Work[C.Option]&&!Grown)continue;
             Subjects[C.Option]=INDEX_NONE;
             const int Urge=Urgency(V,F,C.Option,Subjects[C.Option]);
+            if(Urge<0)continue;
             // Group ties tilt it; so do the mood and what the person still feels about their past (folk-mind.json).
-            if(Urge>=0)Choices.Add({C.Option,FMath::Clamp(Scaled(C.Worth,Urge)+Shift(V,F,C.Option,INDEX_NONE)+Tilt(F,C.Option,Mem),0,1000)});
+            int Worth=FMath::Clamp(Scaled(C.Worth,Urge)+Shift(V,F,C.Option,INDEX_NONE)+Tilt(F,C.Option,Mem),0,1000);
+            if(Notice&&K.NoticeDc[C.Option]>=0){
+                if(Sees==MAX_int32)Sees=Mod(V,F,*Notice);
+                const auto R=K.Roll(Sees,K.NoticeDc[C.Option]-K.NeedEase*Urge/1000,Dice);
+                Tally().Checks[int(ECheckUse::Notice)][int(R.Degree)]++;
+                if(Checked)Checked(V,F,ECheckUse::Notice,R.Degree,R.Margin);
+                if(R.Degree<EDegree::Success){Tally().Roll[int(EFolkRoll::Unnoticed)]++;continue;}
+                Tally().Roll[int(EFolkRoll::Noticed)]++;
+            }
+            if(Judge&&K.Judged[C.Option]){
+                if(Weighs==MAX_int32)Weighs=Mod(V,F,*Judge);
+                const auto R=K.Roll(Weighs,Judge->Dc,Dice);
+                Tally().Checks[int(ECheckUse::Judge)][int(R.Degree)]++;
+                if(Checked)Checked(V,F,ECheckUse::Judge,R.Degree,R.Margin);
+                const int Error=Judge->Of(R.Degree).Error;
+                // Which way a judgement errs: the die's own parity; a critical failure reads a danger as a chance.
+                const int Sign=R.Degree==EDegree::CritFail?(K.Danger[C.Option]?1:-1):(R.Die&1?1:-1);
+                if(Error){Tally().Roll[int(EFolkRoll::Judged)]++;if(R.Degree==EDegree::CritFail&&K.Danger[C.Option])Tally().Roll[int(EFolkRoll::Overrated)]++;}
+                Worth=FMath::Clamp(Worth+Sign*Error,0,1000);
+            }
+            Choices.Add({C.Option,Worth});
         }
     }
     const int Standing=F.Option==NoOption?INDEX_NONE:F.Option;
@@ -2164,11 +2494,17 @@ void FFolkMap::Surplus(FSettlement& V,int Slot)
     F.Food-=float(Give);V.Granary+=Give;Tally().Shares++;
     Happen(V,ETieEvent::Shared,Slot,INDEX_NONE);
 }
-int FFolkMap::Answer(FSettlement& V,int Slot,int Situation,int Asker)
+int FFolkMap::Answer(FSettlement& V,int Slot,int Situation,int Asker,FRandomStream* Dice)
 {
     auto& F=V.Folk[Slot];
     FSoulChoice Choices[4];
     int Count=0;
+    // Persuading: the asker's check enters the answerer's judged worth of the yes options its row names (one draw).
+    int Sway=0;
+    if(const auto* P=Dice?Rules->Checks.Find(ECheckUse::Persuade):nullptr){
+        Sway=P->Of(Check(V,V.Folk[Asker],*P,-1,P->Dc,*Dice).Degree).Sway;
+        if(Sway>0)Tally().Roll[int(EFolkRoll::Persuaded)]++;
+    }
     {
         const FLookScope Looking(*this,F);
         FFolkTilts Mem;TakeStock(V,F,Mem); // mood and felt memories, one pass
@@ -2177,7 +2513,7 @@ int FFolkMap::Answer(FSettlement& V,int Slot,int Situation,int Asker)
             const bool ForAsker=Rules->Mind.Needs.IsValidIndex(Row)&&Rules->Mind.Needs[Row].Source==ENeedSource::Asker;
             const int Urge=ForAsker?Hunger(V,V.Folk[Asker]):Need(V,F,Row);
             // The tie toward the one at the door (and an orphan's dead parents) tilts giving and taking in; so do mood and memory.
-            if(Count<4)Choices[Count++]={C.Option,FMath::Clamp(Scaled(C.Worth,Urge)+Shift(V,F,C.Option,Asker)+Tilt(F,C.Option,Mem),0,1000)};
+            if(Count<4)Choices[Count++]={C.Option,FMath::Clamp(Scaled(C.Worth,Urge)+Shift(V,F,C.Option,Asker)+Tilt(F,C.Option,Mem)+(Rules->Checks.Sways[C.Option]?Sway:0),0,1000)};
         }
     }
     const auto Verdict=Rules->Policy.Evaluate(F.Soul,TConstArrayView<FSoulChoice>(Choices,Count));
@@ -2193,9 +2529,10 @@ double FFolkMap::Daily(const FFolk& F) const
 {
     return ((Adult(F)?1.:FolkLaw.ChildRation)*Scale(F,EBodyRule::Rations)+F.Mouths*.1)*FolkLaw.RationUnits;
 }
-void FFolkMap::Work(FSettlement& V,int Slot,FRandomStream& Dice)
+double FFolkMap::Work(FSettlement& V,int Slot,FRandomStream& Dice)
 {
     const auto& L=FolkLaw;
+    const auto& K=Rules->Checks;
     auto& F=V.Folk[Slot];
     auto Wear=[&](uint8& Held){if(Held&&Dice.FRand()<1./L.ToolLifeDays)--Held;};
     auto Handle=[&](int S,double Count){
@@ -2203,33 +2540,61 @@ void FFolkMap::Work(FSettlement& V,int Slot,FRandomStream& Dice)
         Reveal(V,F,S);
     };
     const double Carry=1.+(F.Baskets?Rules->Bonus[int(EFolkEffect::Baskets)]:0.);
+    // A checked deed: the stats and skill its row names enter through the check, so its yield keeps only tools,
+    // tiredness and the mood (the trait, body and skill factors of Output go). Its degree is what the day brings.
+    auto Tooled=[&](EBodyRule Rule){return (1.+(F.Tools?Rules->Bonus[int(EFolkEffect::Tools)]:0.))*(1.-F.Tired/255.*L.TiredDrag)*Moved(F,Rule);};
+    double Exposure=-1;
     switch(Rules->Act[F.Option]){
     case EFolkAct::Forage:{
         const int Trade=TradeOfSubstance(V.Plant);
         const double Reach=FMath::Clamp(V.Forage/(V.ForageCap*L.DepletionCover),0.,1.);
-        const double Yield=Output(F,Trade,EBodyRule::Foraging);
+        double Yield,Gain=1;
+        if(const auto* C=K.Find(ECheckUse::Forage)){
+            const auto& D=C->Of(Check(V,F,*C,Trade,C->Dc,Dice).Degree);
+            Yield=D.Yield*Tooled(EBodyRule::Foraging);Gain=D.Skill;Exposure=D.Harm;
+        }else Yield=Output(F,Trade,EBodyRule::Foraging);
         const double Got=FMath::Min(V.Forage,L.ForagePerDay*Yield*Carry*Reach);
         V.Forage-=Got;F.Food+=float(Got);Ran(F,EFolkScale::Yield,Yield);
-        Handle(V.Plant,1);Practice(F,Trade);Wear(F.Tools);Wear(F.Baskets);
+        if(Worked)Worked(V,F,EFolkAct::Forage,Got);
+        Handle(V.Plant,1);Practice(F,Trade,Gain);Wear(F.Tools);Wear(F.Baskets);
         break;
     }
     case EFolkAct::Gather:{
         const int S=F.Subject,Trade=TradeOfSubstance(S);
-        const double Yield=Output(F,Trade,EBodyRule::Gathering);
+        double Yield,Gain=1;
+        if(const auto* C=K.Find(ECheckUse::Gather)){
+            const auto& D=C->Of(Check(V,F,*C,Trade,C->Dc,Dice).Degree);
+            Yield=D.Yield*Tooled(EBodyRule::Gathering);Gain=D.Skill;Exposure=D.Harm;
+        }else Yield=Output(F,Trade,EBodyRule::Gathering);
         const double Got=FMath::Min(V.Supply(S),L.GatherPerDay*Yield*Carry);
         Ran(F,EFolkScale::Yield,Yield);
         if(S==V.Plant)V.Forage-=Got*Matter::FoodUnitsPerSample;else V.Ground[S]-=float(Got);
         V.Goods[S]+=float(Got);
-        Handle(S,1);Practice(F,Trade);Wear(F.Tools);Wear(F.Baskets);
+        if(Worked)Worked(V,F,EFolkAct::Gather,Got);
+        Handle(S,1);Practice(F,Trade,Gain);Wear(F.Tools);Wear(F.Baskets);
         break;
     }
     case EFolkAct::Study:{
-        const int Handling=FMath::RoundToInt(L.StudyHandling*Scale(F,EBodyRule::Studying));
-        Handle(F.Subject,Handling);Practice(F,TradeOfSubstance(F.Subject));Ran(F,EFolkScale::Learning,Handling);
+        // Working something out alone: the check sets how much handling the day's study gives.
+        const int Trade=TradeOfSubstance(F.Subject);
+        int Handling;double Gain=1;
+        if(const auto* C=K.Find(ECheckUse::Study)){
+            const auto& D=C->Of(Check(V,F,*C,Trade,C->Dc,Dice).Degree);
+            Handling=FMath::RoundToInt(L.StudyHandling*D.Yield*Moved(F,EBodyRule::Studying));Gain=D.Skill;Exposure=D.Harm;
+        }else Handling=FMath::RoundToInt(L.StudyHandling*Scale(F,EBodyRule::Studying));
+        Handle(F.Subject,Handling);Practice(F,Trade,Gain);Ran(F,EFolkScale::Learning,Handling);
+        if(Worked)Worked(V,F,EFolkAct::Study,Handling);
         break;
     }
-    case EFolkAct::Make: Practice(F,Matter::StudyTable.Trade[Rules->Products[F.Subject].Study],Scale(F,EBodyRule::Making));Wear(F.Tools);break;
-    case EFolkAct::Build: Handle(F.Subject,1);Practice(F,TradeOfSubstance(F.Subject));Wear(F.Tools);break;
+    case EFolkAct::Make:{
+        const int Trade=Matter::StudyTable.Trade[Rules->Products[F.Subject].Study];
+        // A checked product is attempted when it is finished; the days of work are practice without the trait scale.
+        if(K.Find(ECheckUse::Make)){Practice(F,Trade);Exposure=0;}
+        else Practice(F,Trade,Scale(F,EBodyRule::Making));
+        Wear(F.Tools);
+        break;
+    }
+    case EFolkAct::Build: Handle(F.Subject,1);Practice(F,TradeOfSubstance(F.Subject));Wear(F.Tools);if(K.Find(ECheckUse::Build))Exposure=0;break;
     case EFolkAct::Raise:
         if(V.Folk.IsValidIndex(F.Target)){
             auto& C=V.Folk[F.Target];
@@ -2238,12 +2603,14 @@ void FFolkMap::Work(FSettlement& V,int Slot,FRandomStream& Dice)
         break;
     default: break;
     }
-}
-void FFolkMap::Finish(FSettlement& V,int Slot,FRandomStream& Dice)
+    return Exposure;
+}double FFolkMap::Finish(FSettlement& V,int Slot,FRandomStream& Dice)
 {
     const auto& L=FolkLaw;
+    const auto& K=Rules->Checks;
     auto& F=V.Folk[Slot];
     const auto Act=Rules->Act[F.Option];
+    double Exposure=-1;
     auto Partnered=[&](EFolkAct With){
         if(!V.Folk.IsValidIndex(F.Target))return (FFolk*)nullptr;
         auto& O=V.Folk[F.Target];
@@ -2254,29 +2621,50 @@ void FFolkMap::Finish(FSettlement& V,int Slot,FRandomStream& Dice)
     switch(Act){
     case EFolkAct::Make:{
         const auto& P=Rules->Products[F.Subject];
+        // The attempt: the degree's yield is how many come out whole (a count product) or the share of its amount; under a
+        // half the materials are spoiled and nothing is made.
+        double Yield=1;
+        if(const auto* C=K.Find(ECheckUse::Make)){
+            const int Trade=Matter::StudyTable.Trade[P.Study];
+            const auto& D=C->Of(Check(V,F,*C,Trade,C->Dc,Dice).Degree);
+            Yield=D.Yield;Practice(F,Trade,D.Skill);Exposure=D.Harm*P.Days;
+        }
+        if(Yield<.5)break;
+        const int Count=FMath::Max(1,FMath::RoundToInt(Yield));
         switch(P.Effect){
-        case EFolkEffect::Tools: F.Tools=uint8(FMath::Min<int>(L.ToolHold,F.Tools+1));break;
-        case EFolkEffect::Baskets: F.Baskets=uint8(FMath::Min<int>(L.ToolHold,F.Baskets+1));break;
-        case EFolkEffect::Keep: V.Keep+=P.Amount;break;
-        case EFolkEffect::Shelter: V.Beds+=P.Amount;if(Rules->HouseholdBeds)Bed(V,HouseholdOf(V,Slot),P.Amount);break;
+        case EFolkEffect::Tools: F.Tools=uint8(FMath::Min<int>(L.ToolHold,F.Tools+Count));break;
+        case EFolkEffect::Baskets: F.Baskets=uint8(FMath::Min<int>(L.ToolHold,F.Baskets+Count));break;
+        case EFolkEffect::Keep: V.Keep+=P.Amount*Yield;break;
+        case EFolkEffect::Shelter: V.Beds+=P.Amount*Yield;if(Rules->HouseholdBeds)Bed(V,HouseholdOf(V,Slot),P.Amount*Yield);break;
         }
         Tally().Made[F.Subject]++;V.Made[F.Subject]++;
         Note(V,EFolkEvent::Made,F.Life.Id,F.Subject);
+        // Those at home may pick the technique up by watching (knowledge spreading without a lesson).
+        if(K.Find(ECheckUse::WatchLearn)){
+            const int16 Home[]={F.Partner,F.Child,F.Mother,F.Sire,F.Kept};
+            for(int16 H:Home)if(V.Folk.IsValidIndex(H)&&H!=Slot&&V.Folk[H].Alive())Watching(V,H,Slot,P.Study,Dice);
+        }
         break;
     }
     case EFolkAct::Build:{
-        const double Yield=Output(F,TradeOfSubstance(F.Subject),EBodyRule::Building);
+        double Yield;
+        if(const auto* C=K.Find(ECheckUse::Build)){
+            const int Trade=TradeOfSubstance(F.Subject);
+            const auto& D=C->Of(Check(V,F,*C,Trade,C->Dc,Dice).Degree);
+            Yield=D.Yield*(1.+(F.Tools?Rules->Bonus[int(EFolkEffect::Tools)]:0.))*(1.-F.Tired/255.*L.TiredDrag)*Moved(F,EBodyRule::Building);
+            Practice(F,Trade,D.Skill);Exposure=D.Harm*Rules->Days[F.Option];
+        }else Yield=Output(F,TradeOfSubstance(F.Subject),EBodyRule::Building);
         V.Beds+=L.HutBeds*Yield;Ran(F,EFolkScale::Yield,Yield);
         if(Rules->HouseholdBeds)Bed(V,HouseholdOf(V,Slot),L.HutBeds*Yield); // the builder's household sleeps in what they build
         break;
     }
     case EFolkAct::Teach:
-        if(auto* O=Partnered(EFolkAct::Learn);O&&Learn(*O,F.Subject)){
+        if(auto* O=Partnered(EFolkAct::Learn);O&&Lesson(V,Slot,F.Target,Dice)&&Learn(*O,F.Subject)){
             Tally().Lessons++;Note(V,EFolkEvent::Lesson,O->Life.Id,F.Subject,F.Life.Id);Happen(V,ETieEvent::Lesson,Slot,F.Target);
         }
         break;
     case EFolkAct::Learn:
-        if(auto* O=Partnered(EFolkAct::Teach);O&&Learn(F,F.Subject)){
+        if(auto* O=Partnered(EFolkAct::Teach);O&&Lesson(V,F.Target,Slot,Dice)&&Learn(F,F.Subject)){
             Tally().Lessons++;Note(V,EFolkEvent::Lesson,F.Life.Id,F.Subject,O->Life.Id);Happen(V,ETieEvent::Lesson,F.Target,Slot);
         }
         break;
@@ -2298,12 +2686,22 @@ void FFolkMap::Finish(FSettlement& V,int Slot,FRandomStream& Dice)
     }
     case EFolkAct::Visit:
         // The host still lives in that slot (not a newborn placed there since the visit began).
-        if(V.Folk.IsValidIndex(F.Target)&&F.Target!=Slot&&V.Folk[F.Target].Alive()&&V.Folk[F.Target].Life.Born<Day-Rules->Days[F.Option])
+        if(V.Folk.IsValidIndex(F.Target)&&F.Target!=Slot&&V.Folk[F.Target].Alive()&&V.Folk[F.Target].Life.Born<Day-Rules->Days[F.Option]){
             Happen(V,ETieEvent::Visited,Slot,F.Target);
+            // A visitor beside someone at work may pick up what they are making.
+            const auto& H=V.Folk[F.Target];
+            if(K.Find(ECheckUse::WatchLearn)&&H.Days&&H.Option!=NoOption&&Rules->Act[H.Option]==EFolkAct::Make)
+                Watching(V,Slot,F.Target,Rules->Products[H.Subject].Study,Dice);
+        }
+        break;
+    // A watch ends with the day; confronting, letting go and driving off are deeds against the one in mind.
+    case EFolkAct::Confront: case EFolkAct::Forgive: case EFolkAct::Drive:
+        if(V.Folk.IsValidIndex(F.Target)&&F.Target!=Slot&&V.Folk[F.Target].Alive())Trouble(V,Slot,F.Target,Act,Dice);
         break;
     default: break;
     }
     F.Target=-1;
+    return Exposure;
 }
 void FFolkMap::Live(FSettlement& V,FFolkDayPart& Part)
 {
@@ -2407,25 +2805,33 @@ void FFolkMap::Live(FSettlement& V,FFolkDayPart& Part)
         if(Sickened)continue;
         const int Tired=F.Tired;
         int Effort=0;
+        // A checked deed's days of exposure to its injury row today (its degree's harm); -1: the daily chance as before.
+        double Exposure=-1;
         if(F.Days>0&&F.Option!=NoOption){
             Effort=Rules->Tired[F.Option];
             if(Effort>0){Effort=FMath::RoundToInt(Effort/Scale(F,EBodyRule::Tiredness));Ran(F,EFolkScale::Tiredness,Effort);}
-            Work(V,I,Dice);
-            if(--F.Days==0){Finish(V,I,Dice);Event=true;}
+            Exposure=Work(V,I,Dice);
+            if(--F.Days==0){
+                const double More=Finish(V,I,Dice);
+                if(More>=0)Exposure=FMath::Max(Exposure,0.)+More;
+                Event=true;
+            }
         }
         F.Tired=uint8(FMath::Clamp(Tired+Effort-FMath::RoundToInt(L.TiredRecovery),0,255));
         Event|=Tired<L.TiredAt&&F.Tired>=L.TiredAt;
         // One draw for the body's daily chances, in a fixed order: wear of age (body age, hardiness), then an
         // injury from what the person is doing. Neither kills by itself: death comes when a fatal capacity fails.
         const double Worn=(Body<WearRisk.Num()?WearRisk[Body]:WearRisk.Last())/Hardy;
-        const double Injury=InjuryChance(F,Grown)/Hardy;
+        const int Doing=Exposure>=0&&F.Option!=NoOption?int(F.Option):-1; // the checked deed (its option), whose row the harm lands with
+        const double Injury=(Doing>=0?InjuryChance(F,Grown,int(Rules->Act[Doing]),Exposure):InjuryChance(F,Grown))/Hardy;
         Ran(F,EFolkScale::Ageing,Worn);Ran(F,EFolkScale::Risk,Injury);
         const float Roll=Dice.FRand();
         if(F.Life.Lean>=L.StarveDays){Remove(V,I,EDeath::Starved);continue;}
         if(F.Cold>=L.ColdLimit){Remove(V,I,EDeath::Exposure);continue;}
         if(Roll<Worn+Injury){
             const bool Able=!Unable(F);
-            if(Roll<Worn?WearDown(V,I,Body,Dice):Injure(V,I,Grown,Dice))continue;
+            const int Row=Doing>=0&&Grown?Anatomy.InjuryOfAct[int(Rules->Act[Doing])]:-1;
+            if(Roll<Worn?WearDown(V,I,Body,Dice):Row>=0?Injure(V,I,Grown,Dice,Row,Doing):Injure(V,I,Grown,Dice))continue;
             // Someone who can no longer work drops a task they hold alone and decides again.
             if(Able&&Unable(F)){
                 if(F.Days&&F.Option!=NoOption&&Rules->Work[F.Option]&&F.Target<0)F.Days=0;
@@ -2509,6 +2915,8 @@ void FFolkStats::Add(const FFolkStats& O)
     Inherited+=O.Inherited;ToGranary+=O.ToGranary;Refreshes+=O.Refreshes;
     for(int E=0;E<int(ETieEvent::Count);E++)Happened[E]+=O.Happened[E];
     Drifts+=O.Drifts;Upbringings+=O.Upbringings;Declines+=O.Declines;Remembered+=O.Remembered;Refreshed+=O.Refreshed;Forgotten+=O.Forgotten;Dropped+=O.Dropped;Visits+=O.Visits;Woken+=O.Woken;
+    for(int U=0;U<int(ECheckUse::Count);U++)for(int D=0;D<int(EDegree::Count);D++)Checks[U][D]+=O.Checks[U][D];
+    for(int K=0;K<int(EFolkRoll::Count);K++)Roll[K]+=O.Roll[K];
     if(Chosen.Num()<O.Chosen.Num())Chosen.SetNumZeroed(O.Chosen.Num());
     for(int K=0;K<O.Chosen.Num();K++)Chosen[K]+=O.Chosen[K];
     for(int R=0;R<int(EFolkScale::Count);R++)for(int K=0;K<FFolkCaps::Kinds;K++){Rule[R][K]+=O.Rule[R][K];Ran[R][K]+=O.Ran[R][K];}
@@ -2730,9 +3138,9 @@ bool FFolkMap::Valid() const
     return People==BodyCount();
 }
 void FFolkMap::Write(FArchive& Ar){Ar<<*this;}
-// "FOLA": each person keeps the soul they were born with beside their current soul (FOL9: each tie keeps its esteem share and a 24-bit day (FOL8: need meters, mood and memories per person, the sex of
-// the dead; FOL7: ties per village, standing, the god of each act; FOL6: body marks, what failed in the ledger).
-static constexpr uint32 FolkFormat=0x464f4c41;
+// "FOLB": each person keeps which soul axes upbringing moved (FOLA: each person keeps the soul they were born with beside their current soul (FOL9: each tie keeps its esteem share and a 24-bit day (FOL8: need meters, mood and memories per person, the sex of
+// the dead; FOL7: ties per village, standing, the god of each act; FOL6: body marks, what failed in the ledger)).
+static constexpr uint32 FolkFormat=0x464f4c42;
 bool FFolkMap::Save()
 {
     if(File.IsEmpty()||Protected||!Valid())return false;

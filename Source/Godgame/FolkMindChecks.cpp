@@ -19,7 +19,7 @@ FString FolkPoleWord(int Axis,bool Positive); // FolkView.cpp
 
 // Mind gate (Godgame.Genesis.FolkMind): needs as rows, mood, memories and names. Its lab section runs behind -FolkLab
 // (mind on against SoulsLab/NoMind, per salt), and one person's whole life behind
-// -FolkLife=<person id|eldest|most-regarded|most-bereaved|most-vengeful|most-good>, written under Saved/Automation
+// -FolkLife=<person id|eldest|most-regarded|most-bereaved|most-vengeful|most-good|most-robbed>, written under Saved/Automation
 // (most-vengeful and most-good: the living whose soul life moved furthest toward that pole).
 namespace Biosphere
 {
@@ -352,6 +352,8 @@ struct FLifeBook
     int Season=-1;
     bool Dead=false;
     TMap<int32,int> Visited,Hosted,GaveTo,GotFrom,Taught,Learned;
+    int Fought=-1; // local day of their last fight (blows land after the event that tells it)
+    TMap<int32,int> Caught,CaughtBy,Watched; // intent and attempt: takings foiled (by them, of them) and crafts picked up by watching, told once a person
     int Made=0,Asked=0;
     // Takings within a season, per person: the first is told on its day, the rest are counted into the season line.
     TMap<int32,TPair<int,float>> RobbedBy,Robbed;
@@ -494,7 +496,7 @@ void Attach(FLifeBook& B,FFolkMap& M)
                 const auto* F=S>=0?&V.Folk[S]:nullptr;
                 // The task only when its own injury row applies to a grown person; otherwise a mishap of the day (the child or any row).
                 const int Act=F&&F->Days&&R.Act.IsValidIndex(F->Option)?int(R.Act[F->Option]):-1;
-                const FString While=Act>=0&&M.Adult(*F)&&R.Body.InjuryOfAct[Act]>=0?FString::Printf(TEXT(" while %s"),FolkDoing(Act)):FString(TEXT(" in a mishap"));
+                const FString While=B.Fought==M.Day?FString(TEXT(" in the fight")):Act>=0&&M.Adult(*F)&&R.Body.InjuryOfAct[Act]>=0?FString::Printf(TEXT(" while %s"),FolkDoing(Act)):FString(TEXT(" in a mishap"));
                 B.Line(Day()+FString::Printf(TEXT("was hurt%s."),*While));
             }
             break;
@@ -536,6 +538,46 @@ void Attach(FLifeBook& B,FFolkMap& M)
         case ETieEvent::Visited:
             if(Doer==Me){B.Visited.FindOrAdd(V.Folk[Done].Life.Id)++;B.Why.Add(V.Folk[Done].Life.Id,TEXT("whom they kept company"));}
             if(Done==Me){B.Hosted.FindOrAdd(DoerId)++;B.Why.Add(DoerId,TEXT("who kept them company"));}
+            break;
+        // Intent and attempt: trouble and its endings, each told from this person's side.
+        default: break;
+        }
+        // Blows land after the event that tells a fight: an injury on the same day is told as the fight's.
+        if((E==ETieEvent::PaidBack||E==ETieEvent::Rebuffed||E==ETieEvent::DrivenOff||E==ETieEvent::Forced||E==ETieEvent::Foiled)&&(Doer==Me||Done==Me))B.Fought=M.Day;
+        switch(E){
+        case ETieEvent::Foiled:
+            if(Doer==Me&&!B.CaughtBy.FindOrAdd(V.Folk[Done].Life.Id)++){B.Why.Add(V.Folk[Done].Life.Id,TEXT("who had caught them stealing"));B.Line(Day()+FString::Printf(TEXT("tried to take food from %s and was caught."),*Name(V,V.Folk[Done].Life.Id)));}
+            if(Done==Me&&!B.Caught.FindOrAdd(DoerId)++){B.Why.Add(DoerId,TEXT("whom they had caught stealing"));B.Line(Day()+FString::Printf(TEXT("caught %s trying to take food from their store."),*Name(V,DoerId)));}
+            break;
+        case ETieEvent::MadeGood:
+            if(Doer==Me){B.Why.Add(V.Folk[Done].Life.Id,TEXT("to whom they had made amends"));B.Line(Day()+FString::Printf(TEXT("was faced by %s over a wrong, and made it good."),*Name(V,V.Folk[Done].Life.Id)));}
+            if(Done==Me){B.Why.Add(DoerId,TEXT("who had made a wrong good"));B.Line(Day()+FString::Printf(TEXT("faced %s over a wrong, and %s made it good."),*Name(V,DoerId),V.Folk[Doer].Sex?TEXT("she"):TEXT("he")));}
+            break;
+        case ETieEvent::PaidBack:
+            if(Doer==Me){B.Why.Add(V.Folk[Done].Life.Id,TEXT("whom they had made pay"));B.Line(Day()+FString::Printf(TEXT("faced %s over an old wrong, fought, and won."),*Name(V,V.Folk[Done].Life.Id)));}
+            if(Done==Me){B.Why.Add(DoerId,TEXT("who had beaten them"));B.Line(Day()+FString::Printf(TEXT("was faced by %s over an old wrong, fought, and was beaten."),*Name(V,DoerId)));}
+            break;
+        case ETieEvent::Rebuffed:
+            if(Doer==Me){B.Why.Add(V.Folk[Done].Life.Id,TEXT("who had beaten them off"));B.Line(Day()+FString::Printf(TEXT("faced %s over a wrong, fought, and was beaten off."),*Name(V,V.Folk[Done].Life.Id)));}
+            if(Done==Me){B.Why.Add(DoerId,TEXT("whom they had beaten off"));B.Line(Day()+FString::Printf(TEXT("was faced by %s over a wrong, and beat them off."),*Name(V,DoerId)));}
+            break;
+        case ETieEvent::Forgave:
+            if(Doer==Me){B.Why.Add(V.Folk[Done].Life.Id,TEXT("whom they had forgiven"));B.Line(Day()+FString::Printf(TEXT("let go of the wrong %s had done them."),*Name(V,V.Folk[Done].Life.Id)));}
+            if(Done==Me){B.Why.Add(DoerId,TEXT("who had forgiven them"));B.Line(Day()+FString::Printf(TEXT("was forgiven by %s."),*Name(V,DoerId)));}
+            break;
+        case ETieEvent::DrivenOff:
+            if(Doer==Me){B.Why.Add(V.Folk[Done].Life.Id,TEXT("whom they had driven off"));B.Line(Day()+FString::Printf(TEXT("drove %s off."),*Name(V,V.Folk[Done].Life.Id)));}
+            if(Done==Me){B.Why.Add(DoerId,TEXT("who had driven them off"));B.Line(Day()+FString::Printf(TEXT("was driven off by %s, and kept away after."),*Name(V,DoerId)));}
+            break;
+        case ETieEvent::Forced:
+            if(Doer==Me){B.Why.Add(V.Folk[Done].Life.Id,TEXT("whom they had robbed by force"));B.Line(Day()+FString::Printf(TEXT("hungry, took food from %s by force."),*Name(V,V.Folk[Done].Life.Id)));}
+            if(Done==Me){B.Why.Add(DoerId,TEXT("who had robbed them by force"));B.Line(Day()+FString::Printf(TEXT("was robbed by force by %s."),*Name(V,DoerId)));}
+            break;
+        case ETieEvent::KinWronged:
+            if(Done==Me)B.Why.Add(DoerId,TEXT("who had wronged their kin"));
+            break;
+        case ETieEvent::Watched:
+            if(Done==Me&&!B.Watched.FindOrAdd(DoerId)++)B.Line(Day()+FString::Printf(TEXT("watched %s at work and picked up the craft."),*Name(V,DoerId)));
             break;
         case ETieEvent::Bereaved: case ETieEvent::Orphaned:
             if(Done==Me){
@@ -586,23 +628,24 @@ FString WriteLife(const AGenesis& P,const FFolkRules& Rules,int Salt,int Years,c
         FFolkMap Pick=Fresh;
         TMap<int64,int> Losses;
         Pick.Happened=[&](const FSettlement& V,ETieEvent E,int,int Done,int){
-            if((E==ETieEvent::Bereaved||E==ETieEvent::Orphaned)&&V.Folk.IsValidIndex(Done))Pick.Later(V,[&Losses,K=int64(&V-Pick.Villages.GetData())<<32|uint32(V.Folk[Done].Life.Id)]{Losses.FindOrAdd(K)++;});
+            const bool Count=Which==TEXT("most-robbed")?(E==ETieEvent::Taken||E==ETieEvent::Forced):(E==ETieEvent::Bereaved||E==ETieEvent::Orphaned);
+            if(Count&&V.Folk.IsValidIndex(Done))Pick.Later(V,[&Losses,K=int64(&V-Pick.Villages.GetData())<<32|uint32(V.Folk[Done].Life.Id)]{Losses.FindOrAdd(K)++;});
         };
         Pick.Advance(Days);
         Pick.Happened=nullptr;
         int64 Best=-1;
         for(int I=0;I<Pick.Villages.Num();I++)for(const auto& F:Pick.Villages[I].Folk){
-            if(!F.Alive()&&Which!=TEXT("most-bereaved"))continue;
+            if(!F.Alive()&&Which!=TEXT("most-bereaved")&&Which!=TEXT("most-robbed"))continue;
             int64 Score=-1;
             if(Which==TEXT("eldest"))Score=Pick.Age(F);
             else if(Which==TEXT("most-regarded"))Score=F.Standing;
             else if(Which==TEXT("most-vengeful"))Score=1000+F.Soul.Q[int(ESoulAxis::Veng)]-F.Born.Q[int(ESoulAxis::Veng)];
             else if(Which==TEXT("most-good"))Score=1000+F.Soul.Q[int(ESoulAxis::Good)]-F.Born.Q[int(ESoulAxis::Good)];
-            else if(Which==TEXT("most-bereaved")){const int* L=Losses.Find(int64(I)<<32|uint32(F.Life.Id));Score=L?*L*100000+(F.Alive()?Pick.Age(F):0):-1;}
+            else if(Which==TEXT("most-bereaved")||Which==TEXT("most-robbed")){const int* L=Losses.Find(int64(I)<<32|uint32(F.Life.Id));Score=L?*L*100000+(F.Alive()?Pick.Age(F):0):-1;}
             if(Score>Best){Best=Score;Village=I;Id=F.Life.Id;}
         }
         // The most bereaved may have died; their loss count still names them (the ledger keeps the dead).
-        if(Which==TEXT("most-bereaved")){
+        if(Which==TEXT("most-bereaved")||Which==TEXT("most-robbed")){
             for(const auto& L:Losses)if(L.Value*100000>Best){Best=L.Value*100000;Village=int(L.Key>>32);Id=int32(L.Key&0xffffffff);}
         }
     }
@@ -1277,9 +1320,9 @@ bool FFolkMindCheck::RunTest(const FString& Params)
         TestTrue(TEXT("Restored timeline continues identically"),Same&&After.Valid());
         TArray<uint8> File;
         FFileHelper::LoadFileToArray(File,*Before.File);
-        const bool Tag=File.Num()>4&&File[0]==0x41&&File[1]==0x4c&&File[2]==0x4f&&File[3]==0x46;
-        const FString Old=Dir/TEXT("Folk9.bin");
-        File[0]=0x39; // "FOL9" little-endian: 39 4c 4f 46
+        const bool Tag=File.Num()>4&&File[0]==0x42&&File[1]==0x4c&&File[2]==0x4f&&File[3]==0x46;
+        const FString Old=Dir/TEXT("FolkA.bin");
+        File[0]=0x41; // "FOLA" little-endian: 41 4c 4f 46
         FFileHelper::SaveArrayToFile(File,*Old);
         FFolkMap Stale;Stale.File=Old;
         const bool Refused=!Stale.Restore();
@@ -1288,10 +1331,10 @@ bool FFolkMindCheck::RunTest(const FString& Params)
         TArray<uint8> Now;FFileHelper::LoadFileToArray(Now,*Old);
         int Living=0;for(const auto& V:Before.Villages)Living+=V.Living;
         int MemEnd=0;for(const auto& V:Before.Villages)MemEnd+=V.Memories.Num();
-        UE_LOG(LogTemp,Display,TEXT("Folk mind save tag=FOLA tag_ok=%d memories=%d holders=%d bytes=%d restored=%d old_file tag=FOL9 refused=%d protected_not_written=%d untouched=%d sizeof_folk=%d budget=256 bytes_per_memory=%d memories_per_person=%.2f bytes_per_person=%.1f cap=%d"),
+        UE_LOG(LogTemp,Display,TEXT("Folk mind save tag=FOLB tag_ok=%d memories=%d holders=%d bytes=%d restored=%d old_file tag=FOLA refused=%d protected_not_written=%d untouched=%d sizeof_folk=%d budget=256 bytes_per_memory=%d memories_per_person=%.2f bytes_per_person=%.1f cap=%d"),
             Tag,Memories,Holders,File.Num(),Restored,Refused,Kept,Now==File,int(sizeof(FFolk)),int(sizeof(FFolkMemory)),double(MemEnd)/FMath::Max(1,Living),double(MemEnd)*sizeof(FFolkMemory)/FMath::Max(1,Living),Mind.Cap);
-        TestTrue(TEXT("Saves carry the FOLA tag"),Tag);
-        TestTrue(TEXT("An old FOL9 file is refused and left untouched"),Refused&&Kept&&Now==File);
+        TestTrue(TEXT("Saves carry the FOLB tag"),Tag);
+        TestTrue(TEXT("An old FOLA file is refused and left untouched"),Refused&&Kept&&Now==File);
         TestTrue(TEXT("The person record stays within 256 bytes"),sizeof(FFolk)<=256);
         TestTrue(TEXT("A memory is at most 12 bytes"),sizeof(FFolkMemory)<=12);
     }

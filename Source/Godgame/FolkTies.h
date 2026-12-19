@@ -21,7 +21,15 @@ enum class ETieTarget:uint8 { Person,House,Village,God,Count };
 // became a parent of the doer, a newborn), Inherited (the done inherited from the doer, dying), Visited (the doer
 // kept the done company for a day), Declined (the doer turned down the done's courtship). Single-party events have no doer.
 enum class ETieEvent:uint8 { Given,Refused,Taken,Lesson,TakenIn,Partnered,Born,Shared,Granary,Act,
-    Bereaved,Orphaned,Injured,FellIll,Recovered,Unfed,Discovered,Parent,Inherited,Visited,Declined,Count };
+    Bereaved,Orphaned,Injured,FellIll,Recovered,Unfed,Discovered,Parent,Inherited,Visited,Declined,
+    // Intent and attempt: a taking foiled (doer the taker, done the keeper); a wrong made good (doer the one who made amends,
+    // done the wronged); payback taken (doer the wronged who won the fight, done the one beaten); justice denied (doer the
+    // wronged who lost, done the one who stood their ground); a wrong let go (doer the forgiver, done the one forgiven);
+    // driven off (doer the driver, done the one driven off); taken by force (doer the taker, done the one robbed); a kin
+    // wronged (doer the one who harmed, done the kin who learns of it; detail the event); a technique learned by watching
+    // (doer the one watched, done the watcher; detail the study).
+    Foiled,MadeGood,PaidBack,Rebuffed,Forgave,DrivenOff,Forced,KinWronged,Watched,Count };
+static_assert(int(ETieEvent::Count)<=32); // FFolkRules::Hangs holds a bit per event
 // The doer is absent (single party) or about to leave the living: no row may move regard toward them.
 inline bool TieAlone(ETieEvent E){return E==ETieEvent::Shared||E==ETieEvent::Granary||E==ETieEvent::Injured||E==ETieEvent::FellIll||
     E==ETieEvent::Recovered||E==ETieEvent::Unfed||E==ETieEvent::Discovered;}

@@ -8,6 +8,7 @@
 #include "FolkTies.h"
 #include "FolkMind.h"
 #include "FolkNames.h"
+#include "FolkRolls.h"
 
 class AGenesis;
 namespace Biosphere
@@ -78,7 +79,11 @@ struct FFolkLaw
 inline constexpr FFolkLaw FolkLaw{};
 // Seize: take food from another's pantry without asking (Take is taking an orphan in). Visit: keep someone company
 // for a day (whom: the ties file's visit seek row, else a sampled neighbour the visitor does not resent).
-enum class EFolkAct:uint8 { None,Forage,Gather,Study,Make,Build,Teach,Learn,Rest,Court,Raise,Explore,Share,Keep,Ask,Give,Refuse,Take,Leave,Seize,Visit,Decline };
+// Watch: keep an eye on one's own store; Confront: face the one who wronged you; Forgive: let a wrong go; Drive: drive
+// someone off; Force: take food openly by force; Amends and Stand: the answers of one confronted (make the wrong good, or
+// stand one's ground).
+enum class EFolkAct:uint8 { None,Forage,Gather,Study,Make,Build,Teach,Learn,Rest,Court,Raise,Explore,Share,Keep,Ask,Give,Refuse,Take,Leave,Seize,Visit,Decline,
+    Watch,Confront,Forgive,Drive,Force,Amends,Stand };
 enum class EFolkEffect:uint8 { Tools,Baskets,Keep,Shelter };
 // Age and Mishap were dice causes; bodies replaced them and they stay zero. A body death names what landed
 // last: an injury, wear of age or a sickness; the ledger keeps the capacity and the part that failed.
@@ -119,13 +124,14 @@ struct FFolkRules
     FFolkTies Ties;
     FFolkMind Mind;   // needs, mood and memories (folk-needs.json, folk-mind.json)
     FFolkNames Names; // folk-names.json; read by the view only
-    FFolkSheet Sheet; // folk-stats.json: the stat sheet and callings; read by the view and the life story only
+    FFolkSheet Sheet; // folk-stats.json: the stat sheet and callings; read by the view, the life story and check rows
+    FFolkChecks Checks; // folk-checks.json: intent and attempt (no rows: the step before it)
     uint8 Plan[FFolkCaps::Kinds]{};      // body plan of each kind
     uint8 NameTable[FFolkCaps::Kinds]{}; // name table of each kind
     // Homes and land (folk-land.json): beds held by households and read per person, or the village's pool (the old rule); wood
     // regrowth toward the habitat's standing wood, share of it per local year.
     bool HouseholdBeds=false;double WoodRegrowth=0,ForageScale=1; // ForageScale: a site's standing forage times this (what-ifs of scarce or rich land)
-    int Day=-1,Surplus=-1,Asked=-1,Orphan=-1,Courted=-1; // situations (courted is optional: without it a courtship is offered as before)
+    int Day=-1,Surplus=-1,Asked=-1,Orphan=-1,Courted=-1,Confronted=-1; // situations (courted and confronted are optional: without courted a courtship is offered as before)
     TArray<EFolkAct> Act;
     TArray<int8> Need; // the need row whose level scales each option's worth, -1 none (full urgency)
     TArray<int> Days,Tired;
@@ -164,6 +170,7 @@ struct FFolk
     int16 Margin=0; // receipt of the last SoulSketcher decision: margin in thousandths
     int16 Standing=0; // what others' stored ties toward this person add up to, as of the village's last refresh (saved, so a restore continues exactly)
     int16 Mood=0;     // MoodOf as the person last took stock (a decision); the derived sum is the only truth; saved, read by mood rows
+    uint16 Raised=0;  // bit per soul axis that upbringing moved (so a story can name upbringing as a cause); saved
     int32 FeltUntil=0; // derived, not saved: no memory of theirs is felt or tilts a choice from this local day on (an upper bound; rebuilt on restore)
     uint16 Meter[FMindCaps::Meters]{}; // need meters (folk-needs.json meter rows), ticks 0..255 x 256
     uint8 Trait[FFolkCaps::Traits]{};      // expressed trait bytes, derived from Genes at birth and read every day; not saved
@@ -253,6 +260,12 @@ struct FSettlement
     double Supply(int Substance) const; // samples available at the site
     friend FArchive& operator<<(FArchive& Ar,FSettlement& S);
 };
+// Intent and attempt counters: options noticed and missed, judged and misjudged (a danger read as a chance), takings
+// foiled (and foiled by a keeper on watch), watches kept, confrontations and how they ended, wrongs let go, people driven
+// off and those who stood firm, takings by force and those resisted, techniques picked up by watching, soul pushes held,
+// hardened against and yielded to, answers swayed by persuasion.
+enum class EFolkRoll:uint8 { Noticed,Unnoticed,Judged,Overrated,Foiled,FoiledWatching,Watches,Confronts,Amends,Paybacks,Rebuffs,Forgives,
+    Drives,DrivenOff,Forced,ForceFoiled,WatchLearned,Held,Hardened,Yielded,Persuaded,FightHurts,Count };
 // Counters the test and README read. Not part of the saved state.
 struct FFolkStats
 {
@@ -264,6 +277,8 @@ struct FFolkStats
     int64 Drifts=0,Upbringings=0,Declines=0; // soul drift landings (memory rows), upbringing days that moved a soul, courtships turned down
     int64 Remembered=0,Refreshed=0,Forgotten=0,Dropped=0,Visits=0,Woken=0; // memories formed, refreshed, pushed out, not kept (full of stronger); visits begun; meter wakes
     TArray<int64> Chosen; // option * 3 + band of the option's lead axis (low, middle, high third)
+    int64 Checks[int(ECheckUse::Count)][int(EDegree::Count)]{}; // checks rolled per use and degree
+    int64 Roll[int(EFolkRoll::Count)]{};
     // What each trait-scaled rule gave each time it ran, by the person's kind: yield factor, tiredness
     // gained, ration, mishap chance, age risk, conceiving chance, handling per study, days per product, find chance.
     double Rule[int(EFolkScale::Count)][FFolkCaps::Kinds]{};
@@ -320,6 +335,8 @@ struct FFolkMap
     // Every event the one dispatch carries (FolkTies.h), before its rows land; Detail as the event names it.
     TFunction<void(const FSettlement&,ETieEvent,int Doer,int Done,int Detail)> Happened;
     TFunction<void(const FSettlement&,const FFolkMemory&,bool Refreshed)> Remembered; // a memory formed or refreshed
+    TFunction<void(const FSettlement&,const FFolk& Roller,ECheckUse,EDegree,int Margin)> Checked; // a check rolled (the roller; opposed: the one who started it)
+    TFunction<void(const FSettlement&,const FFolk&,EFolkAct,double Got)> Worked; // a day of foraging or gathering (food or samples got) or study (handling)
     // A soul moved: Row is the memory row (-1: upbringing by About, the raiser), Delta the change actually applied on Axis,
     // Times how often the row had formed for the holder. Current minus inborn is the sum of these, always.
     TFunction<void(const FSettlement&,const FFolk& Holder,int Row,int32 About,int Axis,int Delta,int Times)> Drifted;
@@ -434,6 +451,8 @@ struct FFolkMap
         return Other>=0&&Other<V.Folk.Num()&&V.Folk[Other].Alive()&&V.Folk[Other].Life.Id==Id;
     }
     void Inherit(FSettlement& V,int Slot); // the dead's belongings and a share of the regard held for them pass on (public: the self gate calls it on a set-up case)
+    // A check's modifier: the row's weighted stat points as an ability modifier, the trade's skill, the doing modifiers (public: the rolls gate reads it).
+    int Mod(const FSettlement& V,const FFolk& F,const FCheckRow& C,int Trade=-1) const;
 private:
     void Live(FSettlement& V,FFolkDayPart& Part);   // the village part of a day: everything up to the births
     void Bear(FSettlement& V,FFolkDayPart& Part);   // the births (ids given out in the ordered part) and the day's tail
@@ -443,14 +462,29 @@ private:
     bool Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStream& Dice);
     bool Offer(FSettlement& V,int Slot,int Option,int From);
     int Seek(FSettlement& V,int Slot,EFolkAct Act,TFunctionRef<bool(const FFolk&)> Fits); // best tied or regarded candidate, -1 none
-    int Victim(const FSettlement& V,int Slot) const; // whom a hungry person would take from (seize row), -1 none
+    int Victim(const FSettlement& V,int Slot,EFolkAct Act=EFolkAct::Seize) const; // whom a person would take from or drive off (that act's seek row), -1 none
+    int Wronged(const FSettlement& V,const FFolk& F,int* Felt=nullptr) const; // the living slot of the strongest wrong F still feels, -1 none
+    bool Shuns(const FSettlement& V,const FFolk& F,int32 Id) const; // a felt memory keeps F away from this person
+    int SlotOf(const FSettlement& V,const FFolk& F,int32 Id) const;  // a person F holds a tie toward, by id: their slot, -1 none
+    // Intent and attempt (folk-checks.json). Mod: the row's stats, the deed's skill (Trade, -1 none) and what the
+    // roller is doing. Check: one draw from Dice, counted per use and degree.
+    FCheckResult Check(const FSettlement& V,const FFolk& F,const FCheckRow& C,int Trade,int Dc,FRandomStream& Dice);
+    FCheckResult Contest(const FSettlement& V,const FFolk& F,const FFolk& Other,const FCheckRow& C,int Trade,FRandomStream& Dice);
+    FRandomStream* DiceHere(); // the village's dice inside its day part, null outside
+    double Moved(const FFolk& F,EBodyRule Rule) const; // the mood's factor on a rule only (a checked deed's stats enter through the check)
     void Raised(FSettlement& V,int Slot);  // a newborn takes a share of its parents' group and god ties
     void Note(FSettlement& V,EFolkEvent Kind,int Who,int Detail,int Whom=0,float Amount=0);
     void Word(FSettlement& V,const FFolk& Holder,int32 Target,int Before,int After); // bond and grudge feed lines
-    void Work(FSettlement& V,int Slot,FRandomStream& Dice);
-    void Finish(FSettlement& V,int Slot,FRandomStream& Dice);
+    // Work and Finish return the days of exposure to the deed's injury row they add (a checked deed: its degree's harm),
+    // or -1 for a deed with no check row (the step before: the daily chance as it was).
+    double Work(FSettlement& V,int Slot,FRandomStream& Dice);
+    double Finish(FSettlement& V,int Slot,FRandomStream& Dice);
+    void Watching(FSettlement& V,int Watcher,int Maker,int Study,FRandomStream& Dice); // pick up a technique by watching someone work
+    bool Lesson(FSettlement& V,int Teacher,int Learner,FRandomStream& Dice); // a lesson's check; true when learned
+    void Trouble(FSettlement& V,int Slot,int Other,EFolkAct Act,FRandomStream& Dice); // confront, forgive, drive off: the deed against Other
+    void Kin(FSettlement& V,int Harmed,int Doer,ETieEvent Event); // the harmed one's close kin learn of it (KinWronged)
     void Surplus(FSettlement& V,int Slot);
-    int Answer(FSettlement& V,int Slot,int Situation,int Asker); // a neighbour's pick about the asker's slot, -1 for none
+    int Answer(FSettlement& V,int Slot,int Situation,int Asker,FRandomStream* Dice=nullptr); // a neighbour's pick about the asker's slot, -1 for none; with Dice the asker's persuasion sways it
     bool Provided(const FSettlement& V,const FFolk& F) const; // a living parent or keeper feeds this child
     double Daily(const FFolk& F) const; // food units a day for the person and the dependants they fed
     int Urgency(const FSettlement& V,const FFolk& F,int Option) const;
@@ -495,10 +529,11 @@ private:
     bool Settle(FSettlement& V,int Slot,EDeath Cause);  // re-evaluate one body; true when a fatal capacity killed them
     void Refresh(FSettlement& V,int Slot);
     bool Catch(FSettlement& V,int Slot,int Illness,int32 From,FRandomStream* Dice=nullptr); // true when they died of it
-    bool Injure(FSettlement& V,int Slot,bool Grown,FRandomStream& Dice);
+    bool Injure(FSettlement& V,int Slot,bool Grown,FRandomStream& Dice,int Row=-1,int Doing=-2); // Row: an injury row by index (fights); Doing: the option it happened in (-2: what they are doing)
     bool WearDown(FSettlement& V,int Slot,int Lived,FRandomStream& Dice);
     void Mend(FSettlement& V,double Share,TArray<int16>& Eased); // Eased: the slots whose bodies it eased
     double InjuryChance(const FFolk& F,bool Grown) const;
+    double InjuryChance(const FFolk& F,bool Grown,int Act,double Exposure) const; // a checked deed: its row's daily chance x days of exposure
     double WearAt(int Lived,int Row) const; // daily wear steps of one row at a body age in days
     bool Resting(const FFolk& F) const;
     void Practice(FFolk& F,int Trade,double Gain=1) const;

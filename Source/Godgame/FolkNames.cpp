@@ -266,6 +266,17 @@ double Body(const FStatRow& S,const FFolkBody* B)
     return W>0?Sum/W:1.;
 }
 }
+double FolkStatValue(const FFolkMap& M,const FFolk& F,int Row)
+{
+    const auto& S=M.Catalogue().Sheet.Stats[Row];
+    return Inborn(M,S,F)*Body(S,M.BodyOf(F));
+}
+int FolkStatPoints(const FFolkMap& M,const FFolk& F,int Row)
+{
+    const auto& Sheet=M.Catalogue().Sheet;
+    const auto& S=Sheet.Stats[Row];
+    return Sheet.Points(S,Inborn(M,S,F)*Body(S,M.BodyOf(F)));
+}
 void FolkSheet(const FFolkMap& M,const FSettlement& V,const FFolk& F,TArray<FFolkStat>& Out)
 {
     Out.Reset();
@@ -332,7 +343,47 @@ FString FolkCalling(const FFolkRules& R,const FFolk& F)
     const TCHAR* Trade=TEXT("worker");
     for(int S=0;S<Matter::StudyCount;S++)if(Matter::StudyTable.Trade[S]==T){Trade=Matter::Studies[S]->Trade;break;}
     return R.Sheet.Ranks[K].Word+TEXT(" ")+FString(Trade).ToLower();
-}FString FolkTimes(int N)
+}FString FolkDegreeWords(EDegree D)
+{
+    switch(D){
+    case EDegree::CritFail: return TEXT("a critical failure");
+    case EDegree::Fail: return TEXT("a failure");
+    case EDegree::Success: return TEXT("a success");
+    default: return TEXT("a critical success");
+    }
+}
+FString FolkAttemptWords(ECheckUse U,EDegree D)
+{
+    // Rows: one line per use, the four degrees worst first.
+    static const TCHAR* Words[][4]={
+        {TEXT("came home hurt and empty-handed"),TEXT("found little to eat"),TEXT("foraged well"),TEXT("found a rich patch")},
+        {TEXT("was hurt gathering"),TEXT("gathered little"),TEXT("gathered well"),TEXT("gathered a great load")},
+        {TEXT("learned nothing from the work"),TEXT("made slow headway"),TEXT("made good headway"),TEXT("saw something new")},
+        {TEXT("spoiled the work and was hurt"),TEXT("made poor work"),TEXT("made good work"),TEXT("made fine work")},
+        {TEXT("botched the building and was hurt"),TEXT("built slowly"),TEXT("built well"),TEXT("built fast and true")},
+        {TEXT("worsened under the wound"),TEXT("healed slowly"),TEXT("healed well"),TEXT("healed fast")},
+        {TEXT("understood nothing"),TEXT("did not take it in"),TEXT("took the lesson in"),TEXT("took the lesson to heart")},
+    };
+    const int Row=int(U)<=int(ECheckUse::Learn)?int(U):-1;
+    if(Row<0||Row>=int(UE_ARRAY_COUNT(Words)))return FolkDegreeWords(D);
+    return Words[Row][int(D)];
+}
+FString FolkTroubleWords(ETieEvent E,const FString& Other)
+{
+    switch(E){
+    case ETieEvent::Foiled: return FString::Printf(TEXT("was caught trying to take food from %s"),*Other);
+    case ETieEvent::MadeGood: return FString::Printf(TEXT("made good a wrong to %s"),*Other);
+    case ETieEvent::PaidBack: return FString::Printf(TEXT("faced %s over a wrong and won"),*Other);
+    case ETieEvent::Rebuffed: return FString::Printf(TEXT("faced %s over a wrong and was beaten off"),*Other);
+    case ETieEvent::Forgave: return FString::Printf(TEXT("let go of a wrong %s had done"),*Other);
+    case ETieEvent::DrivenOff: return FString::Printf(TEXT("drove %s off"),*Other);
+    case ETieEvent::Forced: return FString::Printf(TEXT("took food from %s by force"),*Other);
+    case ETieEvent::KinWronged: return FString::Printf(TEXT("was wronged through their kin by %s"),*Other);
+    case ETieEvent::Watched: return FString::Printf(TEXT("watched %s at work and picked up the craft"),*Other);
+    default: return FString();
+    }
+}
+FString FolkTimes(int N)
 {
     return N==1?FString(TEXT("once")):N==2?FString(TEXT("twice")):FString::Printf(TEXT("%d times"),N);
 }
@@ -369,9 +420,10 @@ void FolkDriftWords(const FFolkRules& R,const FSettlement& V,const FFolk& F,TArr
                 if(I==INDEX_NONE){Rows.Add(Mem.Row);Times.Add(Mem.Count+1);}else Times[I]+=Mem.Count+1;
             }
         }
-        FString Why;
+        // Upbringing is known per axis (F.Raised, a bit per axis a raiser moved); the rest is what memory still holds.
+        FString Why=F.Raised&(1<<A)?TEXT("upbringing"):TEXT("");
         for(int I=0;I<Rows.Num();I++)Why+=(Why.IsEmpty()?TEXT(""):TEXT(", "))+R.Mind.Memories[Rows[I]].Cause+TEXT(" ")+FolkTimes(Times[I]);
-        if(Why.IsEmpty())Why=R.Mind.UpShare>0&&F.Life.Born>0?TEXT("upbringing or things now forgotten"):TEXT("things now forgotten");
+        if(Why.IsEmpty())Why=TEXT("things now forgotten");
         Out.Add(FString::Printf(TEXT("grew more %s (%+d): %s"),*::FolkPoleWord(A,D>0),D,*Why));
     }
 }

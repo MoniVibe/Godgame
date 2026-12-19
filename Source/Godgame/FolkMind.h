@@ -16,8 +16,10 @@ namespace Biosphere
 struct FMindCaps { static constexpr int Needs=16,Meters=4,Eases=12,Bands=8,Memories=48,Tilts=4,Cap=16,Full=255*256,DriftMost=15; }; // DriftMost: SoulSketcher R97, |deltaQ| <= 15 per axis per mutation // Full: a meter at 255 ticks, stored x 256
 // Where a need row reads its level (thousandths): the household food need, tiredness, cold or shelter, the strongest
 // product need (craft), the village's unfed share, the asker's food need (read by the one asked), a child's state
-// (care), a constant, or a stored meter.
-enum class ENeedSource:uint8 { Food,Rest,Warmth,Craft,Neighbours,Asker,Care,Constant,Meter,Count };
+// (care), a constant, a stored meter, the strongest wrong still felt against a living person (grudge: the most negative
+// memory feeling about another, full at Full mood points), or the food one holds (store: own pantry in days of one's
+// ration, full at Full days).
+enum class ENeedSource:uint8 { Food,Rest,Warmth,Craft,Neighbours,Asker,Care,Constant,Meter,Grudge,Store,Count };
 // Conditions a meter rises or is eased under: no living partner, no living child of one's own, someone at home
 // (a partner, an own child or a living provider), nobody at home.
 enum class EMindWhile:uint8 { Unpartnered,Childless,Household,Alone,Count };
@@ -41,6 +43,7 @@ struct FNeedRow
     TArray<FString> Also;        // other names options may use for this row
     ENeedSource Source=ENeedSource::Constant;
     int Level=0;                 // constant: thousandths
+    double Full=1;               // grudge: mood points of a wrong felt in full; store: days of food in full
     int Floor=0,Young=0;         // care: the least level; the level a newborn own child adds, falling to 0 at care age
     int Explore=-1;              // craft: the need row whose level drives handling a material not yet understood
     int Meter=-1;                // meter: the person's meter slot
@@ -81,6 +84,9 @@ struct FMemoryRow
     TArray<FMemoryTilt> Tilts;
     TArray<FMemoryDrift> Drift;  // soul drift when this memory forms or refreshes at or past each entry's repeat gate
     FString Cause;               // the drift's cause in words, counted ("robbed 3 times"); no rule reads it
+    bool Wrong=false;            // a wrong done to the holder by the one it is about: the grudge need reads it, and it can be confronted, driven off or let go
+    bool Shun=false;             // while felt, the holder keeps away from the one it is about (not asked, visited, taken from or courted)
+    TArray<int> Ends;            // memory rows about the same person whose feeling this one ends when it forms (a wrong made good, paid back, let go)
 };
 // One memory: 12 bytes. Day is the local day modulo 65536 (a memory never outlives its holder). Row, feeling and the
 // repeat count share 16 bits: row 0..63 (FMindCaps::Memories), feeling -63..63 mood points when fresh, and Count the
@@ -135,6 +141,8 @@ struct FFolkMind
     bool Active=false;           // any meter, mood row or memory row: false is today's constants (the NoMind control)
     bool Tilted=false;           // any mood or memory tilt
     bool Bereaving=false;        // anything hangs on bereaved or orphaned
+    bool Shuns=false;            // any memory row shuns
+    int GrudgeRow=-1;            // the grudge need row, -1 none (its level is read for options and the trouble lab)
     FString Ids;                 // for the save catalogue
     int Need(const FString& Name) const; // row by id or also-name, -1 if none
     // Any unknown id, missing field or bad range fails with "<file>: <row>: <field>: <problem>".
