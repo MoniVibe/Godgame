@@ -48,7 +48,7 @@ Run **Godgame.Genesis.FaunaSouls** (in `Tools/Verify.ps1`). It checks, on the li
 | first day, 44 animals, 960 steps | 56.5 ms | 56.5 ms |
 | save, per resident | 20 bytes | 44 bytes |
 
-A range year is 67% slower: each month every wolf now decides through its soul and each hunter samples six elk, where the old hunt was one draw per wolf. The whole planet's 32 ranges cost 1.5 ms per simulated year. Hares and foxes are individuals only while their plot is open; keeping them as saved individuals across the planet would add a resident record (about 44 bytes) per animal and a breeding and death pass per plot.
+Timings on this shared PC drift by a third between runs (the unchanged first day measured 56.5 and 72.5 ms an hour apart); against the first day in the same run, a range year is about 60% slower after `FFaunaSouls::Choose` skipped building a verdict (proven equal to `Evaluate` on 20,000 cases). It is slower because each month every wolf now decides through its soul and each hunter samples six elk, where the old hunt was one draw per wolf. The whole planet's 32 ranges cost 1.5 to 1.8 ms per simulated year. Hares and foxes are individuals only while their plot is open; keeping them as saved individuals across the planet would add a resident record (about 44 bytes) per animal and a breeding and death pass per plot.
 
 
 ## Folk up close
