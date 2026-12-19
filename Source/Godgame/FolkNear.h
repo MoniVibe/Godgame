@@ -232,7 +232,8 @@ struct FFolkHeadline
     int64 Run[FFolkNearLaw::EventKinds]{};
     int RunFrom=-1,RunDays=0;      // the first day counted in the run (-1: no run), days counted
     int Taken=0;bool InRun=false;  // events of the day already counted; whether the day belongs to the run
-    uint8 RunRate=0;               // the rate the run was raised to
+    uint8 RunRate=0;               // the fastest rate of the run
+    bool Raised=false;             // the rate is above the slowest now
 };
 // A watched person's days: every event of each latest day that names them, from the day they were selected, newest first.
 // Kept by the view, not saved; it starts again when another person is selected.

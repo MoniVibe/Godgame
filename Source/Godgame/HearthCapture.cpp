@@ -1582,9 +1582,19 @@ public:
                         const double Off=FMath::Abs((World->Poses[World->ActiveWorld].LocalSun|Village)-.55);
                         if(Off<Miss){Miss=Off;Best=D;}
                     }
-                    World->SetDay(Map.Epoch+(Map.Day+Best)*Map.LocalDay-Ahead);
+                    // The time of day whose sun stays highest over the slow part (0 to 68 s), so it is daylight throughout.
+                    double Back=Ahead,High=-2;
+                    for(int K=0;K<96;K++){
+                        const double B=Ahead+K*Map.LocalDay/96.;
+                        double Low=2;
+                        for(const double S:{0.,34.,68.}){World->SetDay(Map.Epoch+(Map.Day+Best)*Map.LocalDay-B+S*Rate);Low=FMath::Min(Low,double(World->Poses[World->ActiveWorld].LocalSun|Village));}
+                        if(Low>High){High=Low;Back=B;}
+                    }
+                    World->SetDay(Map.Epoch+(Map.Day+Best)*Map.LocalDay-Back);
                     World->AdvanceFolk(World->SystemDays);
                     World->VisitVillage(TourVillage);
+                    World->FolkPerson=INDEX_NONE;World->FolkJournal=false;
+                    UE_LOG(LogTemp,Display,TEXT("Folk tour start day=%d lowest_sun_over_slow_part=%.2f"),Map.Day,High);
                     World->FolkCaption=TEXT("A village from above: one circle per living person, coloured by what they are doing");
                 }
                 static bool Slowed=false;
@@ -1594,6 +1604,7 @@ public:
                 if(Frame>=Slow&&!Slowed&&World->Folk){
                     const double Sun=World->Poses[World->ActiveWorld].LocalSun|World->Folk->Villages[World->FolkVisit].Direction;
                     if(Sun>.4||Frame>=Frames-At(4)){Slowed=true;World->FolkRate=0;World->FolkLines=uint8(EFolkLines::Family);World->FolkTint=uint8(EFolkTint::House);
+                        if(World->FolkPerson>=0){World->FolkFollow=true;if(World->FolkNearHeight>0)World->Requested=World->FolkNearHeight;}
                         World->FolkCaption=TEXT("Back at x1: the card keeps every day of theirs since they were picked");}
                 }
                 if(Frame>0)World->TickVillageDay(1.f/FramesPerSecond);
@@ -1610,7 +1621,9 @@ public:
                     World->FolkCaption=TEXT("Freshest grief, clicked: selected and followed as they walk");
                     UE_LOG(LogTemp,Display,TEXT("Folk tour picks slot=%d follow=%d"),TourPerson,World->FolkFollow);
                 }
-                if(Frame==Card){World->FolkStories=false;World->FolkLines=uint8(EFolkLines::Memory);World->EnterFolkClose(false);
+                if(Frame==Card){World->FolkStories=false;World->EnterFolkClose(false);
+                    // Memory lines if they remember someone living; else family and regard (the card lists memories of the dead).
+                    World->FolkLines=uint8(Near&&Near->Recall.Lines.Num()?EFolkLines::Memory:EFolkLines::Both);
                     World->FolkCaption=TEXT("Their card: mood, the needs they feel, what they still remember; lines to whom");}
                 if(Frame==House){World->FolkHouseShown=true;World->FolkLines=uint8(EFolkLines::Family);World->EnterFolkClose(false);
                     World->FolkCaption=TEXT("Their house: the family tree, the living and the dead");}
@@ -1634,14 +1647,16 @@ public:
                     if(Pick>=0)World->FolkMouse=Near->TreeAt[Pick]*Near->TreeUnit;
                 }
                 if(Frame==Regard){
-                    World->FolkHouseShown=false;World->FolkMouse=FVector2D(-1,-1);World->FolkLines=uint8(EFolkLines::Regard);World->FolkTint=uint8(EFolkTint::Standing);World->EnterFolkClose(false);
+                    // The fitted view (follow let go) so the most regarded stands in the open, not under a panel.
+                    World->FolkHouseShown=false;World->FolkMouse=FVector2D(-1,-1);World->FolkLines=uint8(EFolkLines::Regard);World->FolkTint=uint8(EFolkTint::Standing);
+                    World->FolkFollow=false;World->EnterFolkClose(false);
                     World->FolkCaption=TEXT("Regard: lines of warm and cold ties; circles by standing; the pointer on the most regarded");
                 }
                 if(Frame>=Regard&&Frame<Mood&&Near){
                     // The pointer on the most regarded person's circle as last drawn (their stories row, built here if closed).
                     if(Near->Stories.Day!=World->Folk->Day)FFolkNear::Story(*World->Folk,World->FolkVisit,Near->Household,Near->Stories);
                     World->FolkPointer=FVector2D(-1,-1);
-                    if(const FFolkStory* Top=Row(TEXT("most-regarded")))for(const auto& D:Near->Discs)if(D.Slot==Top->Slot){World->FolkPointer=D.C;break;}
+                    if(const FFolkStory* Top=Row(TEXT("most-regarded")))for(const auto& D:Near->Discs)if(D.Slot==Top->Slot&&!World->FolkCovers.ContainsByPredicate([&](const FBox2D& B){return B.IsInsideOrOn(D.C);})){World->FolkPointer=D.C;break;}
                 }
                 if(Frame==Mood){World->FolkPointer=FVector2D(-1,-1);World->FolkTint=uint8(EFolkTint::Mood);World->FolkLines=uint8(EFolkLines::Family);
                     World->FolkCaption=TEXT("Mood across the village: dark is low, bright is high; a light bar marks the very low");}

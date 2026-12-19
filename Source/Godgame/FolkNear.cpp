@@ -788,12 +788,12 @@ void FFolkNear::Headlines(const FFolkMap& M,int InVillage,uint8 Rate,FFolkHeadli
     bool Fresh=false;
     if(H.Map!=&M||H.Village!=InVillage){H=FFolkHeadline();H.Map=&M;H.Village=InVillage;Fresh=true;}
     // The rate raised starts a run; lowered, the run stands until the next day turns.
-    if(Rate>0&&H.RunRate==0){H.RunRate=Rate;H.RunFrom=-1;H.RunDays=0;FMemory::Memzero(H.Run);H.InRun=false;}
-    if(Rate==0)H.RunRate=0;
+    if(Rate>0&&!H.Raised){H.RunRate=Rate;H.RunFrom=-1;H.RunDays=0;FMemory::Memzero(H.Run);H.InRun=false;}
+    H.Raised=Rate>0;H.RunRate=FMath::Max(H.RunRate,Rate);
     if(Fresh||V.DayEventsDay!=H.Day||Today.Num()<H.Taken){
         FMemory::Memzero(H.Count);H.Deaths.Reset();H.Day=V.DayEventsDay;H.Taken=0;
-        if(H.RunRate>0&&!Fresh){if(H.RunFrom<0)H.RunFrom=H.Day;++H.RunDays;H.InRun=true;}
-        else{H.InRun=false;if(H.RunRate==0){H.RunFrom=-1;H.RunDays=0;FMemory::Memzero(H.Run);}}
+        if(H.Raised&&!Fresh){if(H.RunFrom<0)H.RunFrom=H.Day;++H.RunDays;H.InRun=true;}
+        else{H.InRun=false;if(!H.Raised){H.RunFrom=-1;H.RunDays=0;FMemory::Memzero(H.Run);}}
     }
     for(int K=H.Taken;K<Today.Num();K++){
         const auto& E=Today[K];
