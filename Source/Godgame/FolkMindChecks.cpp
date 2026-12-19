@@ -1281,6 +1281,7 @@ bool FFolkMindCheck::RunTest(const FString& Params)
             }
             UE_LOG(LogTemp,Display,TEXT("Folk mind cost one_worker best_ms_per_day=%.4f no_mind_best=%.4f per_person_us=%.3f (every worker: %.4f, workers=%d)"),
                 One,OneControl,One*1000./FMath::Max(1,Living),Best,FTaskGraphInterface::Get().GetNumWorkerThreads()+1);
+            TestTrue(TEXT("A day at 10,000 folk on one worker costs under the work budget (best of three)"),One<FolkLaw.DayWorkBudgetMs);
         }
         // Where the added cost goes: the same founding under what-if folders that each take one part away (diagnostic).
         for(const TCHAR* Folder:{TEXT("SoulsLab/MindNoVisit"),TEXT("SoulsLab/MindNoMemory"),TEXT("SoulsLab/MindNoMood"),TEXT("SoulsLab/MindLean")}){

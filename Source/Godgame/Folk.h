@@ -60,9 +60,12 @@ struct FFolkLaw
     // Bodies (folk-bodies.json holds the rows): body ages with a precomputed daily wear chance; injury
     // chance multipliers for a child someone tends and for an exhausted person.
     double AgeTableYears=130,CaredChildRisk=.3,ExhaustedRisk=3;
-    // Cost budget the tests hold: milliseconds for one local day of 10,000 folk, best of three. It was 3 until
-    // ties landed at 2.95 (2026-12-19); it comes back down when the day is made cheaper.
-    double DayBudgetMs=4;
+    // Cost budgets the tests hold: milliseconds for one local day of 10,000 folk, best of three.
+    // DayBudgetMs: the day as the game runs it, villages side by side on every worker (0.65 on 24 threads when the
+    // mind landed, 2026-12-19; the budget was 4 while the day ran on one thread).
+    // DayWorkBudgetMs: the same day on one worker, the work itself, so more cores cannot hide growth (4.50 when the
+    // mind landed). Many watched places share the cores, so this is the number a new behaviour has to state.
+    double DayBudgetMs=1.5,DayWorkBudgetMs=6;
     // Decisions: urgency floor in thousandths, sampled candidates per search. The urges that were constants
     // (curiosity, longing, care) are need rows in folk-needs.json.
     int UrgencyFloorQ=300,Candidates=6;
