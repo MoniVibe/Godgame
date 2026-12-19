@@ -93,10 +93,10 @@ struct FFolkNearLaw
     int HappeningsShown=10;         // at most this many at once; the queue waits while that many show
     double HappeningGapSeconds=.4;  // real seconds between two marks leaving the queue (what is out of view leaves at once)
     float HappeningU=13;            // label text height, design units
-    static constexpr int EventKinds=17;
+    static constexpr int EventKinds=int(EFolkEvent::Visited)+1;
     EFolkEvent HappeningOrder[EventKinds]{EFolkEvent::Death,EFolkEvent::Birth,EFolkEvent::Act,EFolkEvent::Taken,EFolkEvent::Paired,
         EFolkEvent::TakenIn,EFolkEvent::Inherited,EFolkEvent::Injured,EFolkEvent::Caught,EFolkEvent::Recovered,EFolkEvent::Given,
-        EFolkEvent::Refused,EFolkEvent::Discovery,EFolkEvent::Lesson,EFolkEvent::Grudge,EFolkEvent::Bond,EFolkEvent::Made};
+        EFolkEvent::Refused,EFolkEvent::Discovery,EFolkEvent::Lesson,EFolkEvent::Grudge,EFolkEvent::Bond,EFolkEvent::Made,EFolkEvent::Visited};
     FColor HappeningInk{255,250,235};
     // Watching time pass: the village clock's rates, multiples of the planet's own day (a local day lasts RotationSeconds
     // at 1).
@@ -155,7 +155,7 @@ struct FFolkNearLaw
     // Today in the village: the latest day's events counted by kind, in HappeningOrder, in these words (EFolkEvent order).
     const TCHAR* KindWords[EventKinds]{TEXT("born"),TEXT("died"),TEXT("discoveries"),TEXT("lessons"),TEXT("things made"),TEXT("god acts"),
         TEXT("gifts"),TEXT("refusals"),TEXT("taken in"),TEXT("injuries"),TEXT("fell ill"),TEXT("recovered"),TEXT("thefts"),TEXT("bonds"),
-        TEXT("grudges"),TEXT("inheritances"),TEXT("pairs")};
+        TEXT("grudges"),TEXT("inheritances"),TEXT("pairs"),TEXT("visits")};
     int HeadlineDeaths=2;           // deaths named (name, age, cause) at most
     float CaptionU=17;              // a film's caption line, text height
     FColor NeedBar{150,160,180},NeedPressing{255,170,60},WakeTick{255,255,255};

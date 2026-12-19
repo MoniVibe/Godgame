@@ -468,26 +468,38 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
         }else Doing.Add(TEXT("waiting for a need or an event"));
         Line(TEXT("Needs"))={FString::Printf(TEXT("pantry %.1f food units"),F.Food),FString::Printf(TEXT("tired %d%%"),F.Tired*100/255),
             FString::Printf(TEXT("cold %d%%"),F.Cold*100/255),FString::Printf(TEXT("unfed %d days"),F.Life.Lean)};
-        // The felt needs: every meter row by its level (folk-needs.json), so the reader sees what presses.
+        // The felt needs: every row the needs file marks felt, by its label and level, so the reader sees what presses.
         {
             auto& Felt=Line(TEXT("Felt"));
-            for(int K=0;K<R.Mind.Meters;K++){
-                const auto& N=R.Mind.Needs[R.Mind.MeterRow[K]];
-                const int Level=M.Need(V,F,R.Mind.MeterRow[K]);
-                Felt.Add(FString::Printf(TEXT("%s %d%%%s"),*N.Id,Level/10,Level>=N.Wake?TEXT(" (pressing)"):TEXT("")));
+            for(int NeedRow=0;NeedRow<R.Mind.Needs.Num();NeedRow++){
+                const auto& N=R.Mind.Needs[NeedRow];
+                if(!N.Felt)continue;
+                const int Level=M.Need(V,F,NeedRow);
+                Felt.Add(FString::Printf(TEXT("%s %d%%%s"),*N.Label.ToLower(),Level/10,N.Meter>=0&&Level>=N.Wake?TEXT(" (pressing)"):TEXT("")));
             }
             if(Felt.IsEmpty())Felt.Add(TEXT("no felt needs in this data"));
         }
-        // Mood: derived now from needs and felt memories; the word from the mood scale only (no rule reads the word).
+        // The sheet: each stat now, and inborn with the mark that costs it when the body holds it back (no rule reads it).
+        {
+            TArray<FFolkStat> Stats;
+            FolkSheet(M,V,F,Stats);
+            auto& Sheet=Line(TEXT("Sheet"));
+            for(const auto& S:Stats){
+                const auto& Stat=R.Sheet.Stats[S.Row];
+                Sheet.Add(S.NowPoints<S.InbornPoints?FString::Printf(TEXT("%s %d of %d (%s)"),*Stat.Label,S.NowPoints,S.InbornPoints,*FolkStatWhy(M,V,F,S))
+                    :FString::Printf(TEXT("%s %d"),*Stat.Label,S.NowPoints));
+            }
+            const FString Calling=FolkCalling(R,F);
+            Line(TEXT("Calling")).Add(Calling.IsEmpty()?FString(TEXT("no calling yet")):Calling);
+        }
+        // Mood: derived now from needs and felt memories; the word from the mind file's bands (no rule reads the word).
         if(R.Mind.Active){
             const int Mood=M.MoodOf(V,F);
-            const double Scale=R.Mind.MoodScale;
-            const TCHAR* Word=Mood<=-Scale?TEXT("miserable"):Mood<=-Scale/2?TEXT("low"):Mood<0?TEXT("uneasy"):Mood<Scale/2?TEXT("content"):Mood<Scale?TEXT("glad"):TEXT("joyful");
-            Line(TEXT("Mood"))={FString::Printf(TEXT("%s %d"),Word,Mood)};
+            Line(TEXT("Mood"))={FString::Printf(TEXT("%s %d"),*FolkMoodWord(R,Mood),Mood)};
             auto& Mem=Line(TEXT("Remembers"));
             const auto Mine=V.MemoriesOf(F.Life.Id);
             for(int I=Mine.Num()-1;I>=0;I--){
-                const int Felt=M.Felt(Mine[I]);
+                const int Felt=M.Felt(F,Mine[I]);
                 Mem.Add(FString::Printf(TEXT("%s, day %d%s"),*FolkRemembers(R,V,Mine[I]),M.Lived(Mine[I]),Felt?*FString::Printf(TEXT(" (%+d)"),Felt):TEXT("")));
             }
             if(Mem.IsEmpty())Mem.Add(TEXT("nothing that stayed"));

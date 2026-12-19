@@ -73,9 +73,19 @@ bool Pair(const FFolkMap& M,const FSettlement& V,int& A,int& B)
     }
     return false;
 }
-const TCHAR* MoodWord(int Mood,double Scale)
+// One person's stat sheet and calling in a line (FolkNames.h; words only).
+FString SheetWords(const FFolkMap& M,const FSettlement& V,const FFolk& F)
 {
-    return Mood<=-Scale?TEXT("miserable"):Mood<=-Scale/2?TEXT("low"):Mood<0?TEXT("uneasy"):Mood<Scale/2?TEXT("content"):Mood<Scale?TEXT("glad"):TEXT("joyful");
+    const auto& R=M.Catalogue();
+    TArray<FFolkStat> Stats;
+    FolkSheet(M,V,F,Stats);
+    TArray<FString> Parts;
+    for(const auto& S:Stats){
+        const auto& Row=R.Sheet.Stats[S.Row];
+        Parts.Add(S.NowPoints<S.InbornPoints?FString::Printf(TEXT("%s %d (born %d; %s)"),*Row.Label,S.NowPoints,S.InbornPoints,*FolkStatWhy(M,V,F,S)):FString::Printf(TEXT("%s %d"),*Row.Label,S.NowPoints));
+    }
+    const FString Calling=FolkCalling(R,F);
+    return FString::Join(Parts,TEXT(", "))+(Calling.IsEmpty()?FString(TEXT("; no calling yet")):TEXT("; a ")+Calling);
 }
 const TCHAR* DeathWords[]={TEXT("hunger"),TEXT("cold"),TEXT("old age"),TEXT("a mishap"),TEXT("a raid"),TEXT("their injuries"),TEXT("a worn-out body"),TEXT("sickness")};
 static_assert(UE_ARRAY_COUNT(DeathWords)==int(EDeath::Count));
@@ -363,7 +373,7 @@ void Flush(FLifeBook& B,const FFolkMap& M,const FSettlement& V)
     FString Line=FString::Printf(TEXT("  %s of year %d, aged %d:"),SeasonWords[B.Season%4],B.Season/4+1,M.Age(F)/Year);
     if(R.Mind.Active){
         const int Mood=M.MoodOf(V,F);
-        Line+=FString::Printf(TEXT(" %s (mood %d)"),MoodWord(Mood,R.Mind.MoodScale),Mood);
+        Line+=FString::Printf(TEXT(" %s (mood %d)"),*FolkMoodWord(R,Mood),Mood);
         FString Pressing;
         for(int K=0;K<R.Mind.Meters;K++){
             const auto& N=R.Mind.Needs[R.Mind.MeterRow[K]];
@@ -391,7 +401,10 @@ void Attach(FLifeBook& B,FFolkMap& M)
         case EFolkEvent::Birth:{
             const int S=MindSlot(V,E.Who);
             const int32 Father=S>=0?V.Folk[S].Father:0;
-            if(E.Who==Me)B.Line(Day()+FString::Printf(TEXT("born, a %s, to %s%s."),E.Detail?TEXT("girl"):TEXT("boy"),*Name(V,E.Whom),Father?*(TEXT(" and ")+Name(V,Father)):TEXT("")));
+            if(E.Who==Me){
+                B.Line(Day()+FString::Printf(TEXT("born, a %s, to %s%s."),E.Detail?TEXT("girl"):TEXT("boy"),*Name(V,E.Whom),Father?*(TEXT(" and ")+Name(V,Father)):TEXT("")));
+                if(S>=0)B.Line(TEXT("  Born with: ")+SheetWords(M,V,V.Folk[S])+TEXT("."));
+            }
             else if(E.Whom==Me||Father==Me)B.Line(Day()+FString::Printf(TEXT("a %s was born to them: %s."),E.Detail?TEXT("daughter"):TEXT("son"),*Name(V,E.Who)));
             break;
         }
@@ -488,6 +501,7 @@ void Attach(FLifeBook& B,FFolkMap& M)
         const auto& R=M.Catalogue();
         Flush(B,M,V);
         B.Line(Day()+FString::Printf(TEXT("died of %s, aged %d."),DeathWords[int(Cause)],M.Age(F)/FMath::Max(1,M.DaysPerYear)));
+        B.Line(TEXT("  At the end: ")+SheetWords(M,V,F)+TEXT("."));
         if(F.Flags&FFolk::MemoryFlag){
             B.Line(TEXT("What they still remembered at the end:"));
             const auto Held=V.MemoriesOf(F.Life.Id);
@@ -551,6 +565,7 @@ FString WriteLife(const AGenesis& P,const FFolkRules& Rules,int Salt,int Years,c
         if(V0.Folk.IsValidIndex(F.Partner)&&V0.Folk[F.Partner].Alive())With+=TEXT(", with their partner ")+FolkName(R,V0,V0.Folk[F.Partner].Life.Id);
         if(!Kids.IsEmpty())With+=(With.IsEmpty()?TEXT(", with "):TEXT(" and "))+FString(Kids.Num()==1?TEXT("their child "):TEXT("their children "))+FString::Join(Kids,TEXT(", "));
         B.Line(FString::Printf(TEXT("  Day 0: among the founders of the village, aged %d%s."),M.Age(F)/FMath::Max(1,M.DaysPerYear),*With));
+        B.Line(TEXT("  At the start: ")+SheetWords(M,V0,F)+TEXT("."));
     }
     while(M.Day<Days){
         M.Advance(M.Day+1);
@@ -565,11 +580,12 @@ FString WriteLife(const AGenesis& P,const FFolkRules& Rules,int Salt,int Years,c
             const auto& F=V.Folk[S];
             const auto& R=M.Catalogue();
             B.Line(FString::Printf(TEXT("Still living at the end, aged %d, standing %d."),M.Age(F)/FMath::Max(1,M.DaysPerYear),F.Standing));
+            B.Line(TEXT("  At the end: ")+SheetWords(M,V,F)+TEXT("."));
             if(F.Flags&FFolk::MemoryFlag){
                 B.Line(TEXT("What they remember:"));
                 const auto Held=V.MemoriesOf(Id);
                 for(int I=Held.Num()-1;I>=0;I--){
-                    const int Felt=M.Felt(Held[I]);
+                    const int Felt=M.Felt(F,Held[I]);
                     B.Line(FString::Printf(TEXT("  - %s (day %d%s)"),*FolkRemembers(R,V,Held[I]),M.Lived(Held[I]),Felt?*FString::Printf(TEXT(", still felt %+d"),Felt):TEXT("")));
                 }
             }
@@ -929,13 +945,15 @@ bool FFolkMindCheck::RunTest(const FString& Params)
                 for(const auto& Y:V.MemoriesOf(Id))if(Y.Row==Row){Count++;Day=M.Lived(Y);Mem=&Y;}
                 const bool Refreshed=Count==1&&Day==M.Day&&Mem&&Mem->Count==1; // refreshed and counted once
                 // Fading: fresh, then nothing at lasts.
-                const int Fresh=Mem?M.Felt(*Mem):0;
+                const auto& HolderF=V.Folk[Holder];
+                const int Fresh=Mem?M.Felt(HolderF,*Mem):0;
                 const FFolkMemory Copy=Mem?*Mem:FFolkMemory{};
-                M.Day+=X.Lasts-1;
-                const int Before=M.Felt(Copy);
+                const int Lasts=M.Lasts(HolderF,Row); // the row's lasts times the holder's memory trait
+                M.Day+=Lasts-1;
+                const int Before=M.Felt(HolderF,Copy);
                 M.Day++;
-                const int Gone=M.Felt(Copy);
-                M.Day-=X.Lasts;
+                const int Gone=M.Felt(HolderF,Copy);
+                M.Day-=Lasts;
                 const bool Fades=Fresh==Copy.Feeling&&FMath::Abs(Before)<=FMath::Abs(Fresh)&&Gone==0;
                 Ok&=Refreshed&&Fades;
                 Notes+=FString::Printf(TEXT(" repeats=%d refreshed=%d fresh=%d at_lasts_minus_1=%d at_lasts=%d"),Mem?int(Mem->Count):-1,Refreshed,Fresh,Before,Gone);
@@ -1018,11 +1036,11 @@ bool FFolkMindCheck::RunTest(const FString& Params)
         if(LostChild>=0){
             M.Remember(V,S,LostChild,12345,-20);
             Grieved=M.MoodOf(V,F);
-            M.Day+=Mind.Memories[LostChild].Lasts/2;
+            M.Day+=M.Lasts(F,LostChild)/2;
             Half=M.MoodOf(V,F);HalfStated=Stated();
-            M.Day-=Mind.Memories[LostChild].Lasts/2;
+            M.Day-=M.Lasts(F,LostChild)/2;
         }
-        const int L=Mind.Memories.IsValidIndex(LostChild)?Mind.Memories[LostChild].Lasts:1;
+        const int L=Mind.Memories.IsValidIndex(LostChild)?M.Lasts(F,LostChild):1; // the row's lasts times this holder's memory trait
         const int HalfFelt=-20*(L-L/2)/L;
         UE_LOG(LogTemp,Display,TEXT("Folk mind mood calm=%d stated=%d base=%.0f pressed=%d stated=%d meter_weights=%.0f grieved=%d (expected %d) half_way=%d stated=%d felt=%d"),
             Calm,CalmStated,Mind.MoodBase,Pressed,PressedStated,Weights,Grieved,Pressed-20,Half,HalfStated,HalfFelt);
