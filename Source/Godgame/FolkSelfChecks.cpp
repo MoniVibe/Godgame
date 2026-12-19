@@ -33,6 +33,8 @@ struct FSelfLabLaw
     int Visits=30;               // f: local days the day events are compared with the visit count
 };
 inline constexpr FSelfLabLaw SelfLab{};
+const TCHAR* SelfScales[]={TEXT("yield"),TEXT("tiredness"),TEXT("rations"),TEXT("risk"),TEXT("ageing"),TEXT("fertility"),TEXT("learning"),TEXT("making"),TEXT("finding"),TEXT("esteem"),TEXT("memory")};
+static_assert(UE_ARRAY_COUNT(SelfScales)==int(EFolkScale::Count));
 constexpr int SelfActs=int(EFolkAct::Visit)+1; // acts in EFolkAct; SelfActs itself stands for "between tasks", +1 for "never hurt"
 TArray<uint8> SelfBytes(FFolkMap& Map){TArray<uint8> Out;FMemoryWriter W(Out);Map.Write(W);return Out;}
 // Two living adults of different houses who are not kin and hold nothing toward each other.
@@ -372,6 +374,44 @@ bool FFolkSelfCheck::RunTest(const FString& Params)
     if(!World)return false;
     auto& P=*World;
     P.Director=true;
+    // The game's own founding (-FolkLiveDay=N): FoundFolk calls Found(*this,FolkVillages,FolkMembers) on the world as it
+    // loads; live folk are off under -unattended, so found the same way here before the gate resets the sky, advance to
+    // day N and count child leaders with esteem and with whole regard; then compare with the lab's founding.
+    int LiveDay=0;
+    if(FParse::Value(FCommandLine::Get(),TEXT("FolkLiveDay="),LiveDay)&&LiveDay>0){
+        const auto& Regard=FFolkRules::From(TEXT("SoulsLab/SelfRegard"));
+        auto Print=[](const FFolkMap& M){uint32 H=0;for(const auto& V:M.Villages){H=HashCombine(H,GetTypeHash(V.Zone));for(const auto& F:V.Folk)H=HashCombine(H,HashCombine(GetTypeHash(F.Life.Id),GetTypeHash(F.Genes[0][0])));}return H;};
+        uint32 LivePrint=0;
+        const bool WasIn=P.InSystem;
+        if(P.InSystem)P.CloseSystem(2); // the planet at its loaded date, ranges in place, as SettleFolk finds it
+        UE_LOG(LogTemp,Display,TEXT("Folk self live_founding state was_in_system=%d world=%d system_days=%.2f ranges=%d"),WasIn,P.ActiveWorld,P.SystemDays,P.Ranges.Num());
+        for(int Side=0;Side<2;Side++){
+            FFolkMap M;
+            M.Found(P,P.FolkVillages,P.FolkMembers,0,Side?&Regard:nullptr);
+            if(!Side)LivePrint=Print(M);
+            M.Advance(LiveDay);
+            int Villages=0,ChildFirst=0,Top=0,ChildTop=0;FString Names;
+            for(const auto& V:M.Villages){
+                TArray<int> Order;for(int S=0;S<V.Folk.Num();S++)if(V.Folk[S].Alive())Order.Add(S);
+                if(Order.IsEmpty())continue;
+                Order.Sort([&V](int A,int B){return V.Folk[A].Standing>V.Folk[B].Standing||(V.Folk[A].Standing==V.Folk[B].Standing&&A<B);});
+                Villages++;
+                if(!M.Adult(V.Folk[Order[0]])){ChildFirst++;if(Names.Len()<300)Names+=FString::Printf(TEXT(" %s aged %d standing %d;"),*FolkName(M.Catalogue(),V,V.Folk[Order[0]].Life.Id),M.Age(V.Folk[Order[0]])/FMath::Max(1,M.DaysPerYear),V.Folk[Order[0]].Standing);}
+                for(int K=0;K<4&&K<Order.Num();K++){Top++;ChildTop+=!M.Adult(V.Folk[Order[K]]);}
+            }
+            UE_LOG(LogTemp,Display,TEXT("Folk self live_founding counts=%s villages=%d members=%d day=%d year=%d living=%d villages_led_by_a_child=%d/%d children_in_top4=%d/%d%s"),
+                Side?TEXT("regard"):TEXT("esteem"),P.FolkVillages,P.FolkMembers,M.Day,M.Day/FMath::Max(1,M.DaysPerYear)+1,M.Living(),ChildFirst,Villages,ChildTop,Top,*Names);
+        }
+        FFolkMap Lab;
+        {
+            if(!P.InSystem)P.OpenSystem();
+            auto Held=MoveTemp(P.Ranges);
+            P.SetDay(0.,true);P.CloseSystem(2);
+            Lab.Found(P,SelfLab.Villages,SelfLab.Members,0);
+            P.OpenSystem();P.Ranges=MoveTemp(Held);
+        }
+        UE_LOG(LogTemp,Display,TEXT("Folk self live_founding same_as_lab_salt0=%d (live print %08x, lab print %08x, lab villages=%d)"),Print(Lab)==LivePrint,LivePrint,Print(Lab),Lab.Villages.Num());
+    }
     if(!P.InSystem)P.OpenSystem();
     auto SavedRanges=MoveTemp(P.Ranges);
     ON_SCOPE_EXIT{P.OpenSystem();P.Ranges=MoveTemp(SavedRanges);};
@@ -639,6 +679,97 @@ bool FFolkSelfCheck::RunTest(const FString& Params)
         TestTrue(TEXT("A tie stays 16 bytes and a person within 256"),sizeof(FFolkTie)==16&&sizeof(FFolk)<=256);
     }
 
+    // Mood by village year (-FolkMoodYears=N with -FolkLabSalts): the mean and deciles each year, split into the base,
+    // each need row's loss and the felt memories, with each mood row's mean level. A lab measure, not an assertion.
+    int MoodYears=0;
+    if(FParse::Value(FCommandLine::Get(),TEXT("FolkMoodYears="),MoodYears)&&MoodYears>0){
+        FString List=TEXT("3,4,5,6");
+        FParse::Value(FCommandLine::Get(),TEXT("FolkLabSalts="),List,false);
+        TArray<FString> Salts;List.ParseIntoArray(Salts,TEXT(","));
+        const auto& Data=FolkLabRules();
+        const auto& Mind=Data.Mind;
+        if(!TestTrue(TEXT("Mood lab data loads with a mind"),Data.Valid&&Mind.Active))return false;
+        const int Rows=Mind.MoodRows.Num();
+        struct FYear { TArray<int> Moods; TArray<double> Loss,Level; TArray<int64> Full; double Memory=0,Grieving=0,Cold=0,Unbedded=0,Living=0;int64 N=0,Adults=0,Children=0,VillageSamples=0,Discoveries=0,Lessons=0,Visits=0,Made=0,Villages=0,ChildFirst=0,Top4=0,ChildTop4=0; };
+        const int Traits=Data.Heredity.Traits.Num();
+        TArray<TArray<double>> Founders,BornYear5;Founders.SetNum(Traits);BornYear5.SetNum(Traits);
+        TArray<FYear> Years;Years.SetNum(MoodYears);
+        for(auto& Y:Years){Y.Loss.SetNumZeroed(Rows);Y.Level.SetNumZeroed(Rows);Y.Full.SetNumZeroed(Rows);}
+        constexpr int Every=5; // local days between samples
+        for(const auto& SaltText:Salts){
+            FFolkMap M;
+            M.Found(P,SelfLab.Villages,SelfLab.Members,FCString::Atoi(*SaltText),&Data);
+            const int Yr=FMath::Max(1,M.DaysPerYear);
+            TArray<int64> Counts;Counts.SetNumZeroed(M.Villages.Num()*4); // per village: discoveries, lessons, visits, made (a hook runs on its village's worker)
+            M.Told=[&](const FSettlement& V,const FFolkEvent& E){
+                const int I=int(&V-M.Villages.GetData())*4;
+                switch(E.Kind){case EFolkEvent::Discovery:Counts[I]++;break;case EFolkEvent::Lesson:Counts[I+1]++;break;case EFolkEvent::Visited:Counts[I+2]++;break;case EFolkEvent::Made:Counts[I+3]++;break;default:break;}
+            };
+            ON_SCOPE_EXIT{M.Told=nullptr;};
+            for(const auto& V:M.Villages)for(const auto& F:V.Folk)if(F.Alive())for(int T=0;T<Traits;T++)Founders[T].Add(M.Trait(F,T));
+            bool Took5=false;
+            while(M.Day<MoodYears*Yr){
+                M.Advance(M.Day+Every);
+                auto& Y=Years[FMath::Min(MoodYears-1,(M.Day-1)/Yr)];
+                for(int I=0;I<M.Villages.Num();I++){Y.Discoveries+=Counts[I*4];Y.Lessons+=Counts[I*4+1];Y.Visits+=Counts[I*4+2];Y.Made+=Counts[I*4+3];}
+                FMemory::Memzero(Counts.GetData(),Counts.Num()*sizeof(int64));
+                if(!Took5&&M.Day>=6*Yr){
+                    Took5=true;
+                    for(const auto& V:M.Villages)for(const auto& F:V.Folk)if(F.Alive()&&F.Life.Born>=4*Yr&&F.Life.Born<5*Yr)for(int T=0;T<Traits;T++)BornYear5[T].Add(M.Trait(F,T));
+                }
+                // Who leads: each village's most regarded and top four, and how many are children.
+                for(const auto& V:M.Villages){
+                    TArray<int> Order;for(int S=0;S<V.Folk.Num();S++)if(V.Folk[S].Alive())Order.Add(S);
+                    if(Order.IsEmpty())continue;
+                    Order.Sort([&V](int A,int B){return V.Folk[A].Standing>V.Folk[B].Standing||(V.Folk[A].Standing==V.Folk[B].Standing&&A<B);});
+                    Y.Villages++;Y.ChildFirst+=!M.Adult(V.Folk[Order[0]]);
+                    for(int K=0;K<4&&K<Order.Num();K++){Y.Top4++;Y.ChildTop4+=!M.Adult(V.Folk[Order[K]]);}
+                }
+                for(const auto& V:M.Villages){if(V.Living){Y.Unbedded+=1.-FMath::Min(1.,V.Beds/V.Living);Y.Living+=V.Living;Y.VillageSamples++;}}
+                for(const auto& V:M.Villages)for(const auto& F:V.Folk){
+                    if(!F.Alive())continue;
+                    const int Mood=M.MoodOf(V,F);
+                    int Needs=FMath::RoundToInt(Mind.MoodBase);
+                    for(int K=0;K<Rows;K++){
+                        const auto& Nr=Mind.Needs[Mind.MoodRows[K]];
+                        const int Level=M.Need(V,F,Mind.MoodRows[K]);
+                        const int Lost=Level>Nr.MoodFrom?FMath::RoundToInt(Nr.Mood*(Level-Nr.MoodFrom)/double(1000-Nr.MoodFrom)):0;
+                        Needs-=Lost;Y.Loss[K]+=Lost;Y.Level[K]+=Level;Y.Full[K]+=Level>=1000;
+                    }
+                    const int Felt=Mood-Needs; // what memories add (the rest of the sum)
+                    Y.Memory+=Felt;Y.Grieving+=Felt<0;
+                    Y.Moods.Add(Mood);Y.N++;Y.Cold+=F.Cold*1000./255;(M.Adult(F)?Y.Adults:Y.Children)++;
+                }
+            }
+        }
+        // How different people are: each trait's multiplier deciles over the founders and over those born in year 5.
+        for(int T=0;T<Traits;T++){
+            const auto& Tr=Data.Heredity.Traits[T];
+            auto Dec=[](TArray<double>& L){L.Sort();FString D;for(int K=1;K<10;K++)D+=FString::Printf(TEXT("%s%.3f"),K>1?TEXT("/"):TEXT(""),L.IsEmpty()?0.:L[L.Num()*K/10]);return D;};
+            FString Genes;
+            for(const auto& G:Data.Heredity.Genes)if(G.Weight[T])Genes+=FString::Printf(TEXT(" %s(%+.2f)"),*G.Id,G.Weight[T]/1000.);
+            UE_LOG(LogTemp,Display,TEXT("Folk self trait_spread trait=%s scales=%s min=%.2f max=%.2f genes:%s founders=%d deciles=%s born_year5=%d deciles=%s"),
+                *Tr.Id,SelfScales[int(Tr.Rule)],Tr.Min,Tr.Max,*Genes,Founders[T].Num(),*Dec(Founders[T]),BornYear5[T].Num(),*Dec(BornYear5[T]));
+        }
+        FString Head;for(int K=0;K<Rows;K++)Head+=FString::Printf(TEXT(" %s"),*Mind.Needs[Mind.MoodRows[K]].Id);
+        UE_LOG(LogTemp,Display,TEXT("Folk self mood_years data=%s salts=%s base=%.0f rows:%s (loss = mean points lost; level = mean need level 0..1000; full = share at 1000)"),*Data.Folder,*List,Mind.MoodBase,*Head);
+        for(int I=0;I<MoodYears;I++){
+            auto& Y=Years[I];
+            if(!Y.N)continue;
+            Y.Moods.Sort();
+            double Mean=0;for(const int X0:Y.Moods)Mean+=X0;Mean/=Y.N;
+            FString Dec;for(int D=1;D<10;D++)Dec+=FString::Printf(TEXT("%s%d"),D>1?TEXT("/"):TEXT(""),Y.Moods[Y.Moods.Num()*D/10]);
+            FString Parts;
+            for(int K=0;K<Rows;K++)Parts+=FString::Printf(TEXT(" %s=-%.1f(lvl %.0f full %.2f)"),*Mind.Needs[Mind.MoodRows[K]].Id,Y.Loss[K]/Y.N,Y.Level[K]/Y.N,double(Y.Full[K])/Y.N);
+            UE_LOG(LogTemp,Display,TEXT("Folk self mood_year year=%d samples=%lld adults=%.2f mean=%.2f deciles=%s memories=%+.2f grieving=%.3f |%s"),
+                I+1,Y.N,double(Y.Adults)/Y.N,Mean,*Dec,Y.Memory/Y.N,Y.Grieving/Y.N,*Parts);
+            const double PersonYears=double(Y.N)*Every/FMath::Max(1,Small.DaysPerYear);
+            UE_LOG(LogTemp,Display,TEXT("Folk self leaders_year year=%d counts=%s village_samples=%lld child_most_regarded=%.4f children_in_top4=%.4f"),
+                I+1,Data.Ties.StandingEsteem?TEXT("esteem"):TEXT("regard"),Y.Villages,double(Y.ChildFirst)/FMath::Max<int64>(1,Y.Villages),double(Y.ChildTop4)/FMath::Max<int64>(1,Y.Top4));
+            UE_LOG(LogTemp,Display,TEXT("Folk self mood_cause year=%d living_per_village=%.0f without_a_bed=%.3f body_cold=%.0f per_person_year: discoveries=%.3f lessons=%.3f visits=%.3f made=%.3f"),
+                I+1,Y.Living/FMath::Max<int64>(1,Y.VillageSamples),Y.Unbedded/FMath::Max<int64>(1,Y.VillageSamples),Y.Cold/Y.N,Y.Discoveries/PersonYears,Y.Lessons/PersonYears,Y.Visits/PersonYears,Y.Made/PersonYears);
+        }
+    }
     // The lab section: who leads and the four things seen in lives, data against NoSelf per salt.
     if(!FParse::Param(FCommandLine::Get(),TEXT("FolkLab"))){
         UE_LOG(LogTemp,Display,TEXT("Folk self lab skipped: add -FolkLab (and -FolkLabSalts, -FolkLabYears, -FolkData) for leaders, curiosity, memory slots, injuries and teachers"));

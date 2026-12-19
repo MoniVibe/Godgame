@@ -569,6 +569,16 @@ New gene rows roll on their own stream keyed by the gene's id (`shared: true` ke
 
 Standing correlates with the rest of the house at .125 against .155. A day at 10,000 folk costs 0.70 ms on every worker and 4.69 ms on one.
 
+**Mood by village year** (`-FolkMoodYears=25` on the FolkSelf gate, held-out salts 3 to 6). Mood falls with the years: 4.9 in year 5, 2.4 in year 10, -7.3 in year 20 and -14.4 in year 25 (it was -18.0 in year 25 before the fix below). Two parts grow; memories, food, rest, longing and company stay small.
+- **Warmth: true within today's rules.** It costs 0 mood points up to year 9, -7 by year 20 and -14 by year 25. Huts decay 8% a year, and building needs loose stone or wood on the ground, which is finite. Once a village has used it up, the share without a bed climbs: 0% in year 5, 6% in year 10, 55% in year 20, 71% in year 25. Bodies are barely cold (30 of 1,000), and nobody dies of exposure. Part of it is an artefact: the warmth need reads the village's share without a bed, so a person who has a bed feels it as much as one who has none. Fixing that needs a rule: a bed per household, or mood reading body cold only. Regrowing wood is also a rule.
+- **Curiosity: an artefact, fixed in data.** Discoveries fell from 1.35 a person a year to 0.02, and lessons from 0.43 to 0.10: the village runs out of things to learn. The meter then had nothing left to ease it, and 64% of people sat at full from year 10. Fix: curiosity now rises more slowly with age (factor 1 under 14, 0.6 from 14, 0.3 from 30, 0.15 from 50), and visiting eases it by 60 (was 25). At full in year 25: 30% (was 64%). Mood cost: -3.9 (was -6.5).
+
+**Child leaders.**
+- The live founding: `-FolkLiveDay=750` founds the way `SettleFolk` does, at the planet's loaded date with ranges in place. That differs from the lab's founding at day 0 without ranges, so the two are different villages. At day 750 (year 21), no village was led by a child and no child was in a top four, counting by esteem or by regard.
+- The lab over 25 years: counting by regard, children made 0 to 1.9% of top fours and led 0.6% of villages in year 25. Counting by esteem, none.
+
+**How different people are.** Each trait's multiplier for the middle 80% of people spans about ±6% to ±9% around 1.0. Founders and those born in year 5 match. The spread comes from `folk-kinds.json` (`default: mean 128, spread 40` per copy, blended, `poolSpread 8`) under trait ranges of 0.6 to 1.5. That is why the stat deciles sit at 9 to 11 points.
+
 Still weak:
 - Gifts fell 12% and lessons 6%. More of the day goes to visits (+35%), which now also feed curiosity.
 - A widow may pair again within days of a death; mourning that holds back courting would be a rule.
