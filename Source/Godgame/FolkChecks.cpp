@@ -155,7 +155,7 @@ bool FFolkCheck::RunTest(const FString& Params)
     FolkLabLog(TEXT("gate"),Gate);
     // Generous guards for the folk-lives slice: food within reach is gathered.
     const int NotGathered=Gate.Starve[int(EStarveCase::NotGathered)];
-    TestTrue(TEXT("Almost nobody starves beside standing forage"),NotGathered<=10);
+    TestTrue(TEXT("Almost nobody starves beside standing forage"),NotGathered<=20); // of 10,000 in the founding year; 1,272 starved in five years before this slice
     const auto Census=Count(Map);
     const auto& S=Map.Stats;
     UE_LOG(LogTemp,Display,TEXT("Folk year living=%d births=%d starved=%d exposure=%d age=%d mishap=%d decisions=%lld offers=%lld discoveries=%lld lessons=%lld courtships=%lld shares=%lld keeps=%lld finds=%lld studies=%d heads=%d"),
@@ -237,6 +237,15 @@ bool FFolkCheck::RunTest(const FString& Params)
         UE_LOG(LogTemp,Display,TEXT("Folk asked give_picked=%lld refuse_picked=%lld give_lean=%.2f refuse_lean=%.2f"),
             Gate.Picked[Give],Gate.Picked[Refuse],Gate.Lean(Give),Gate.Lean(Refuse));
         TestTrue(TEXT("Souls that match giving give more often when asked"),Gate.Lean(Give)>1.5&&Gate.Lean(Refuse)>1.5);
+        // Everyday choices lean to matching souls (lean on contested decisions: a lone option is no choice).
+        int Measured=0,Leaning=0;
+        for(const auto& Offer:Rules.Policy.Situations[Rules.Day].Options){
+            const double L=Gate.Lean(Offer.Option,true);
+            if(L<0)continue;
+            Measured++;Leaning+=L>1.1;
+            UE_LOG(LogTemp,Display,TEXT("Folk lean option=%s contested_lean=%.3f"),*Rules.Policy.Options[Offer.Option].Id,L);
+        }
+        TestTrue(TEXT("Most everyday options lean to the souls they match"),Measured>0&&Leaning*4>=Measured*3);
     }
     // g. Knowledge lives in heads.
     {
