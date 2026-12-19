@@ -51,6 +51,8 @@ struct FFolkLaw
     int UrgencyFloorQ=300,CuriosityQ=450,KinUrgeQ=650,CareUrgeQ=600,Candidates=6;
     int SearchWaitDays=6; // local days before asking around again after a failed teach, learn or court search
     double NeighbourGain=3,ExploreFind=.4;
+    // Live clock: local days one map may advance in one frame; the rest waits for later frames.
+    int DaysPerFrame=8;
 };
 inline constexpr FFolkLaw FolkLaw{};
 enum class EFolkAct:uint8 { None,Forage,Gather,Study,Make,Build,Teach,Learn,Rest,Court,Raise,Explore,Share,Keep };
@@ -134,9 +136,12 @@ struct FFolkMap
 {
     int Seed=0,World=-1,DaysPerYear=0,Day=0,Next=1;
     double Epoch=0,LocalDay=1,Radius=1;
+    double Myr=0,Star=0; // geological age (Myr) and luminosity the map was founded under; part of its save key
     TArray<FSettlement> Villages;
     FFolkStats Stats;
     FString File;
+    bool Protected=false,WriteFailed=false; // a damaged or incompatible file is kept, never overwritten
+    double Through() const{return Epoch+Day*LocalDay;} // system day (Earth days) the map has lived to
     // Founds Count villages of Members on habitable sites of the active world.
     // Returns how many distinct sites were found; the rest reuse them with new keys.
     int Found(const AGenesis& P,int Count,int Members);

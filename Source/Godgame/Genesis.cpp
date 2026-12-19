@@ -83,7 +83,7 @@ void AGenesis::EndPlay(const EEndPlayReason::Type Reason)
 {
     if(auto* Queries=IConsoleManager::Get().FindConsoleVariable(TEXT("r.AllowOcclusionQueries")))
         Queries->Unset(ECVF_SetByPluginHighPriority,TEXT("GodgameGenesis"));
-    RecordEncounter();SaveRanges();
+    RecordEncounter();SaveRanges();SaveFolk();
     SaveFamily();
     Chimes.Stop();
     Super::EndPlay(Reason);
@@ -159,6 +159,7 @@ void AGenesis::Refresh()
     }
     BindSky(Air,Inspect<0?ActiveWorld:-1);
     if(ActiveWorld>=0&&!InSystem&&Inspect<0&&!Migration)PrepareRanges();
+    if(ActiveWorld>=0&&!InSystem&&Inspect<0)SettleFolk();
     RenderWisps();
     if(EyeMetres.Equals(LastEye,.00001)){
         Air->SetVectorParameterValue(TEXT("Solar"),FLinearColor(Light.X,Light.Y,Light.Z));UpdateEcology();RenderMigration();RenderForest();UpdateShade();return;
@@ -189,6 +190,9 @@ void AGenesis::StreamTerrain()
 void AGenesis::Tick(float Dt)
 {
     Super::Tick(Dt);if(!Camera||Director)return;
+    // Folk follow forward solar time every frame, so a backlog drains even while the clock is paused.
+    // Time-lapse views move the sky temporarily and are skipped, as for ranges in SetDay.
+    if(!DayWatch&&!Gardening&&!Forming&&!Twilight)AdvanceFolk(SystemDays);
     ON_SCOPE_EXIT { AdvanceUI(Dt);Chimes.Update(*this); };
     auto* PC=GetWorld()->GetFirstPlayerController();
     if(PC->WasInputKeyJustPressed(EKeys::F2)||

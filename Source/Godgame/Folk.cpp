@@ -136,7 +136,7 @@ double FSettlement::Supply(int Substance) const
 FArchive& operator<<(FArchive& Ar,FFolkMap& M)
 {
     uint32 Catalog=M.Rules?M.Rules->Catalog:FFolkRules::Shared().Catalog;
-    Ar<<M.Seed<<M.World<<M.DaysPerYear<<M.Day<<M.Next<<M.Epoch<<M.LocalDay<<M.Radius<<Catalog;
+    Ar<<M.Seed<<M.World<<M.DaysPerYear<<M.Day<<M.Next<<M.Epoch<<M.LocalDay<<M.Radius<<M.Myr<<M.Star<<Catalog;
     if(Ar.IsLoading()&&Catalog!=FFolkRules::Shared().Catalog){Ar.SetError();return Ar;}
     int N=M.Villages.Num();Ar<<N;
     if(N<0||N>65536){Ar.SetError();return Ar;}
@@ -802,10 +802,10 @@ bool FFolkMap::Valid() const
     return true;
 }
 void FFolkMap::Write(FArchive& Ar){Ar<<*this;}
-static constexpr uint32 FolkFormat=0x464f4c31; // "FOL1"
+static constexpr uint32 FolkFormat=0x464f4c32; // "FOL2"
 bool FFolkMap::Save()
 {
-    if(File.IsEmpty()||!Valid())return false;
+    if(File.IsEmpty()||Protected||!Valid())return false;
     TArray<uint8> Bytes;
     FMemoryWriter Out(Bytes);
     uint32 Tag=FolkFormat;

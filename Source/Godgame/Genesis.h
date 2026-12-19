@@ -16,7 +16,7 @@
 #include "Genesis.generated.h"
 
 namespace Nursery {struct FSession;}
-namespace Biosphere {struct FPackHistory;}
+namespace Biosphere {struct FPackHistory;struct FFolkMap;}
 namespace Coast {struct FPatch;}
 class ACameraActor;
 class UAudioComponent;
@@ -335,7 +335,15 @@ public:
     void SettleRanges();
     void RemoveWolves();
     void RecordEncounter();
-    bool LiveRanges=false;
+    bool LiveRanges=false; // also gates live folk: off under -unattended, so automation never touches the player's saves
+    // Folk on the live clock (FolkLive.cpp, FolkView.cpp). Founded once per seed, world, age and star.
+    UPROPERTY(EditAnywhere,Category="Folk",meta=(ClampMin="0",ClampMax="400")) int32 FolkVillages=40;
+    UPROPERTY(EditAnywhere,Category="Folk",meta=(ClampMin="1",ClampMax="4000")) int32 FolkMembers=250;
+    TMap<int32,TSharedPtr<Biosphere::FFolkMap>> Peoples;
+    TSharedPtr<Biosphere::FFolkMap> Folk;
+    void SettleFolk();
+    void AdvanceFolk(double Day);
+    void SaveFolk();
     bool WatchMigration(bool Next=false);
     void LeaveMigration();
     void TrackMigration(double Fraction);
