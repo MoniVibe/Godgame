@@ -23,7 +23,7 @@
   "memory": { "cap": 8, "regardUnit": 500 },
   "upbringing": { "share": 0.02, "most": 3 },
   "memories": [
-    { "id": "lost-partner", "on": "bereaved", "kin": "partner", "holder": "done", "about": "other", "feeling": -20, "byRegard": true, "lasts": 74, "keep": 900, "tilts": [ { "option": "decline-suitor", "amount": 400 } ], "drift": [ { "axis": "spirit", "amount": 15, "from": 1 } ], "cause": "lost a partner", "text": "lost {who}, their partner", "other": "was mourned by {holder}, their partner" },
+    { "id": "lost-partner", "on": "bereaved", "kin": "partner", "holder": "done", "about": "other", "feeling": -20, "byRegard": true, "lasts": 74, "keep": 900, "tilts": [ { "option": "decline-suitor", "amount": 220 } ], "drift": [ { "axis": "spirit", "amount": 15, "from": 1 } ], "cause": "lost a partner", "text": "lost {who}, their partner", "other": "was mourned by {holder}, their partner" },
     { "id": "lost-child", "on": "bereaved", "kin": "child", "holder": "done", "about": "other", "feeling": -25, "byRegard": true, "lasts": 74, "keep": 950, "drift": [ { "axis": "spirit", "amount": 15, "from": 1 } ], "cause": "lost a child", "text": "lost {who}, their child", "other": "was mourned by {holder}, their parent" },
     { "id": "lost-parent", "on": "bereaved", "kin": "parent", "holder": "done", "about": "other", "feeling": -12, "byRegard": true, "lasts": 37, "keep": 700, "text": "lost {who}, their parent", "other": "was mourned by {holder}, their child" },
     { "id": "lost-sibling", "on": "bereaved", "kin": "sibling", "holder": "done", "about": "other", "feeling": -8, "byRegard": true, "lasts": 25, "keep": 500, "text": "lost {who}, their sibling", "other": "was mourned by {holder}, their sibling" },
