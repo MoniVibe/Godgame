@@ -995,17 +995,25 @@ void FFolkNear::Trees(const FFolkMap& M,int InVillage,int Slot,FFolkTree& Out)
     if(Out.HeirRows)M.Heirs(V,Slot,Out.Heirs);
     Out.Ms=(FPlatformTime::Seconds()-T0)*1000.;
 }
-void FFolkNear::PlaceTree(const FFolkTree& Tree,FBox2D Panel,TArray<FVector2D>& At,float& Radius)
+void FFolkNear::PlaceTree(const FFolkTree& Tree,FBox2D Panel,TArray<FVector2D>& At,float& Radius,float Zoom,double Centre,float* OutGap,float* OutLeft)
 {
-    // Generations top to bottom, neighbours a gap apart (narrower when the tree is wide), centred in the panel.
+    // Generations top to bottom, neighbours a gap apart (narrower when the tree is wide), centred in the panel. Zoomed,
+    // the gap grows Zoom times and the panel shows the part of the tree around Centre (a share of its width).
     const auto& L=FolkNearLaw;
     At.SetNum(Tree.Nodes.Num());
     const FVector2D Span=Panel.GetSize();
-    const float Gap=FMath::Min(L.TreeGapU,float(Span.X/FMath::Max(1,Tree.Width)));
+    const float Gap=FMath::Min(L.TreeGapU,float(Span.X/FMath::Max(1,Tree.Width)))*FMath::Clamp(Zoom,1.f,L.TreeZoomMost);
     Radius=FMath::Clamp(L.TreeNodeU*Gap/L.TreeGapU,L.TreeNodeMinU,L.TreeNodeU);
     const int Rows=FMath::Max(1,Tree.Generations);
     const float Row=Rows>1?FMath::Max(0.f,float(Span.Y)-2*Radius-4)/(Rows-1):0;
-    const float Left=Panel.Min.X+.5f*(float(Span.X)-Gap*Tree.Width);
+    const float Wide=Gap*Tree.Width;
+    float Left=Panel.Min.X+.5f*(float(Span.X)-Wide);
+    if(Wide>Span.X){
+        const double Half=.5*Span.X/Wide,C=FMath::Clamp(Centre,Half,1.-Half);
+        Left=float(Panel.GetCenter().X-C*Wide);
+    }
+    if(OutGap)*OutGap=Gap;
+    if(OutLeft)*OutLeft=Left;
     for(int K=0;K<Tree.Nodes.Num();K++)At[K]=FVector2D(Left+Gap*(Tree.Nodes[K].X+.5),Panel.Min.Y+Radius+2+Row*Tree.Nodes[K].Gen);
 }
 int FFolkNear::PickTree(TConstArrayView<FVector2D> At,float Radius,FVector2D P)
@@ -1086,9 +1094,15 @@ int PaintFolkTree(Illumination::FBrush& Brush,const FFolkNear& Near,const FFolkT
     const auto& L=FolkNearLaw;
     const FLinearColor Rim=FLinearColor::FromSRGBColor(L.Rim),Line=FLinearColor::FromSRGBColor(L.TreeLine),Pair=FLinearColor::FromSRGBColor(L.Link[int(EFolkLink::Partner)]);
     const float W=FMath::Max(1.f,Radius*.28f);
+    // A zoomed tree shows only what falls in its panel: nodes outside are left out, lines are cut at the panel's sides.
+    const bool Clip=Near.TreeBox.bIsValid;
+    const double Lo=Clip?Near.TreeBox.Min.X:-1e9,Hi=Clip?Near.TreeBox.Max.X:1e9;
+    auto In=[&](FVector2D P){return P.X>=Lo-Radius&&P.X<=Hi+Radius;};
+    auto Cut=[&](FVector2D P){return FVector2D(FMath::Clamp(P.X,Lo,Hi),P.Y);};
     for(const auto& J:Tree.Joins){
         if(!At.IsValidIndex(J.A)||!At.IsValidIndex(J.B))continue;
-        const FVector2D A=At[J.A],B=At[J.B];
+        if((At[J.A].X<Lo&&At[J.B].X<Lo)||(At[J.A].X>Hi&&At[J.B].X>Hi))continue;
+        const FVector2D A=Cut(At[J.A]),B=Cut(At[J.B]);
         if(J.Partner){Brush.Stroke(A,B,Rim,W+2.f);Brush.Stroke(A,B,Pair,W);continue;}
         const float Mid=float(A.Y+.55*(B.Y-A.Y));
         const FVector2D P1(A.X,Mid),P2(B.X,Mid);
@@ -1098,6 +1112,7 @@ int PaintFolkTree(Illumination::FBrush& Brush,const FFolkNear& Near,const FFolkT
     for(int K=0;K<Tree.Nodes.Num()&&K<At.Num();K++){
         const auto& N=Tree.Nodes[K];
         const FVector2D C=At[K];
+        if(!In(C))continue;
         if(N.Slot>=0){
             Brush.Fill(C,FVector2D(Radius+1.4f),Rim,14);
             Brush.Fill(C,FVector2D(Radius),FLinearColor::FromSRGBColor(FolkDiscColour(Near,N.Slot)),14);
@@ -1631,6 +1646,7 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
     const EFolkLines Show=EFolkLines(FMath::Min<int>(FolkLines,int(EFolkLines::Count)-1));
     Near.Discs.Reset();FolkHover=INDEX_NONE;
     Near.Eye=Eye;Near.Eyed=Close&&!FolkCirclesOff;
+    Near.DrawParts[0]=(FPlatformTime::Seconds()-T0)*1000.;double Mark=FPlatformTime::Seconds();
     if(Close&&!FolkCirclesOff){
         Near.Screen(Eye,Near.Discs);
         if(FolkPointer.X>=0)FolkHover=FFolkNear::Pick(Near.Discs,FolkPointer);
@@ -1639,6 +1655,7 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
         Brush.Submit(UI.Hud);
     }
     auto DiscOf=[&](int Slot)->const FFolkNearDisc*{return Near.Discs.FindByPredicate([&](const FFolkNearDisc& D){return D.Slot==Slot;});};
+    Near.DrawParts[1]=(FPlatformTime::Seconds()-Mark)*1000.;Mark=FPlatformTime::Seconds();
     // The selected person's ring and label; event words keep clear of both.
     TArray<FBox2D> Placed;
     FVector2D TagAt=FVector2D::ZeroVector;FString Tag;float TagR=0;
@@ -1733,6 +1750,7 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
         }
         if(FMath::Abs(FolkCardLeftU-Was)>L.RefitLegendU&&!FolkSteer&&!FolkFollow&&FMath::IsNearlyEqual(Requested,FolkFitHeight,1.))FolkRefit=true;
     }
+    Near.DrawParts[2]=(FPlatformTime::Seconds()-Mark)*1000.;Mark=FPlatformTime::Seconds();
     // The shown house: its card and its family tree in a panel along the bottom, above the dock.
     Near.HouseRows.Reset();Near.TreeUnit=UI.U;
     if(Housed&&Tree.Id){
@@ -1770,14 +1788,27 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
         // The tree.
         const float TX=PX+L.TreeCardU+Pad,TW=PX+PW-Pad-TX;
         UI.Text(Tree.Hidden?FString::Printf(TEXT("generations from the founder:  filled living,  hollow dead,  pink partners    /    %d of %d members not shown"),Tree.Hidden,Tree.Members)
-            :FString(TEXT("generations from the founder:  filled living,  hollow dead,  pink partners    /    click the living to select, point at the dead")),TX,PY+Pad+8,13,Slate,0,TW);
+            :FString(TEXT("generations from the founder:  filled living,  hollow dead,  pink partners    /    click the living to select, point at the dead")),TX,PY+Pad+8,13,Slate,0,TW*.72f);
+        UI.Text(Near.TreeZoom>1.01f?FString::Printf(TEXT("x%.1f    wheel zooms,  drag pans"),Near.TreeZoom):FString(TEXT("wheel zooms,  drag pans")),TX+TW,PY+Pad+8,13,Slate,1);
         const FBox2D Box(FVector2D(TX,PY+L.TreeHeadU),FVector2D(TX+TW,PY+PH-Pad));
-        FFolkNear::PlaceTree(Tree,Box,Near.TreeAt,Near.TreeRadius);
+        if(Near.TreeZoomHouse!=Tree.House){Near.TreeZoom=1;Near.TreeCentre=.5;Near.TreeZoomHouse=Tree.House;} // another house opens unzoomed
+        FFolkNear::PlaceTree(Tree,Box,Near.TreeAt,Near.TreeRadius,Near.TreeZoom,Near.TreeCentre,&Near.TreeGap,&Near.TreeLeft);
         Near.TreeBox=Box;Near.TreeUnit=UI.U;
-        const int Hover=FolkMouse.X>=0?FFolkNear::PickTree(Near.TreeAt,Near.TreeRadius,FolkMouse/UI.U):INDEX_NONE;
+        int Hover=FolkMouse.X>=0?FFolkNear::PickTree(Near.TreeAt,Near.TreeRadius,FolkMouse/UI.U):INDEX_NONE;
+        if(Hover>=0&&!Box.ExpandBy(Near.TreeRadius+2).IsInsideOrOn(Near.TreeAt[Hover]))Hover=INDEX_NONE; // zoomed out of the panel
         FBrush Brush(UI.U,Tree.Nodes.Num()*40+Tree.Joins.Num()*8+256);
         PaintFolkTree(Brush,Near,Tree,Near.TreeAt,Near.TreeRadius,Hover);
         Brush.Submit(UI.Hud);
+        // Zoomed in far enough, each node's given name under it (the first word of the simulation's name).
+        if(Near.TreeGap>=L.TreeNameMinGapU){
+            for(int K=0;K<Tree.Nodes.Num()&&K<Near.TreeAt.Num();K++){
+                const FVector2D C=Near.TreeAt[K];
+                if(C.X<Box.Min.X||C.X>Box.Max.X)continue;
+                FString Given=FolkLabel(M,V,Tree.Nodes[K].Id,false);
+                int32 Space;if(Given.FindChar(TEXT(' '),Space))Given.LeftInline(Space);
+                UI.Text(Given,float(C.X),float(C.Y)+Near.TreeRadius+8,10,Tree.Nodes[K].Slot>=0?Ivory:Slate,.5f,Near.TreeGap-4);
+            }
+        }
         if(Hover>=0){
             const FString Words=FFolkNear::TreeWords(M,V,Tree,Hover);
             const float Wd=UI.Measure(Words,L.TagU)+20,Hd=26;
@@ -1796,6 +1827,7 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
         UI.Rect(X,Y,Wd,Hd,Ink);UI.Line(X,Y+Hd,X+Wd,Y+Hd,Aqua,1.5f);
         UI.Text(Hovered,X+10,Y+Hd*.5f,L.TagU,Ivory);
     }
+    Near.DrawParts[3]=(FPlatformTime::Seconds()-Mark)*1000.;Mark=FPlatformTime::Seconds();
     // Legend: what one circle is, what its colour shows and, with someone selected, what each line and ring is.
     const float Width=FMath::Min(760.f,LegendRight-LegendLeft);
     if(Width>=200){
@@ -1943,7 +1975,33 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
             At+=Row;
         }
     }
+    Near.DrawParts[4]=(FPlatformTime::Seconds()-Mark)*1000.;
     FolkDrawMs=(FPlatformTime::Seconds()-T0)*1000.;
+}
+bool AGenesis::FolkTreeWheel(FVector2D Px,int Notches)
+{
+    // The wheel over the tree panel zooms the tree about the pointer: the part of the tree under it stays under it.
+    using namespace Biosphere;
+    if(!FolkNear||!FolkHouseShown||Px.X<0||!Notches)return false;
+    auto& Near=*FolkNear;
+    const FVector2D P=Px/FMath::Max(.01f,Near.TreeUnit);
+    if(!Near.TreeBox.bIsValid||!Near.TreeBox.IsInsideOrOn(P)||Near.Tree.Width<=0)return false;
+    const auto& L=FolkNearLaw;
+    const double Wide=Near.TreeGap*Near.Tree.Width,Share=Wide>0?(P.X-Near.TreeLeft)/Wide:.5;
+    const float Was=Near.TreeZoom;
+    Near.TreeZoom=FMath::Clamp(Near.TreeZoom*FMath::Pow(L.TreeZoomStep,float(Notches)),1.f,L.TreeZoomMost);
+    const double Now=Wide*Near.TreeZoom/FMath::Max(.01f,Was);
+    if(Now>0)Near.TreeCentre=FMath::Clamp((Near.TreeBox.GetCenter().X-(P.X-Share*Now))/Now,0.,1.);
+    return true;
+}
+void AGenesis::FolkTreePan(FVector2D DeltaPx)
+{
+    // A drag on the tree panel moves the tree sideways by the pointer's travel.
+    using namespace Biosphere;
+    if(!FolkNear)return;
+    auto& Near=*FolkNear;
+    const double Wide=Near.TreeGap*Near.Tree.Width;
+    if(Wide>0)Near.TreeCentre=FMath::Clamp(Near.TreeCentre+DeltaPx.X/FMath::Max(.01f,Near.TreeUnit)/Wide,0.,1.);
 }
 bool AGenesis::FolkPanelClick(FVector2D Px)
 {
@@ -1956,10 +2014,10 @@ bool AGenesis::FolkPanelClick(FVector2D Px)
     const FVector2D P=Px/FMath::Max(.01f,Near.TreeUnit);
     if(FolkHouseShown&&Near.TreeBox.bIsValid&&Near.TreeBox.ExpandBy(Near.TreeRadius+2).IsInsideOrOn(P)){
         const int K=FFolkNear::PickTree(Near.TreeAt,Near.TreeRadius,P);
-        if(Near.Tree.Nodes.IsValidIndex(K)){
+        if(Near.Tree.Nodes.IsValidIndex(K)&&Near.TreeBox.ExpandBy(Near.TreeRadius+2).IsInsideOrOn(Near.TreeAt[K])){
             const int16 S=Near.Tree.Nodes[K].Slot;
             if(V.Folk.IsValidIndex(S)&&V.Folk[S].Alive()){FolkPerson=S;FolkJournal=true;FolkFollow=false;}
-        }
+        }else if(K<0)FolkTreePress=Px; // a press on the panel's empty ground drags the tree
         return true;
     }
     for(const auto& Row:Near.HouseRows){

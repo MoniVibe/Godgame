@@ -387,7 +387,10 @@ public:
     float FolkCardLeftU=0;                    // design units: the selected person's card's left edge as last drawn (0: none)
     float FolkLegendBottomU=0;                // design units: the close view's legend's lower edge as last drawn
     float FolkOpenBottom() const;             // design units: the open area's lower edge
-    bool FolkPanelClick(FVector2D Px);        // a click on the tree panel or the leading houses list: true when it took it
+    bool FolkPanelClick(FVector2D Px);
+    bool FolkTreeWheel(FVector2D Px,int Notches); // the wheel over the tree panel zooms it (Notches > 0 in); true if it took the wheel
+    void FolkTreePan(FVector2D DeltaPx);          // a drag on the tree panel moves it sideways
+    FVector2D FolkTreePress{-1,-1};               // where a drag on the tree panel began; negative for none        // a click on the tree panel or the leading houses list: true when it took it
     FVector2D FolkFollowAim() const;          // the aim that puts the selected person at the open area's centre
     void FolkShift(FVector2D Pixels);         // slide the close view so the ground moves by -Pixels
     bool WatchMigration(bool Next=false);

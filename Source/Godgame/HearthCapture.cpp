@@ -1416,9 +1416,9 @@ public:
                 if(Frame>=0&&(Frame%30==0||Frame==Frames-1)&&Near){
                     const auto& Tr=Near->Tree;
                     int OnScreen=0,Under=0,Crowded=0;World->MeasureFolkNear(OnScreen,Under,Crowded);
-                    UE_LOG(LogTemp,Display,TEXT("Folk house frame=%d day=%d person=%d house=%d shown=%d tint=%d generations=%d members=%d living=%d dead=%d not_shown=%d nodes=%d descent=%d standing=%lld rank=%d of %d warm=%d cold=%d resents=%d resented_by=%d heirs=%d tree_ms=%.3f draw_ms=%.3f on_screen=%d under_panel=%d"),
+                    UE_LOG(LogTemp,Display,TEXT("Folk house frame=%d day=%d person=%d house=%d shown=%d tint=%d generations=%d members=%d living=%d dead=%d not_shown=%d nodes=%d descent=%d standing=%lld rank=%d of %d warm=%d cold=%d resents=%d resented_by=%d heirs=%d tree_ms=%.3f draw_ms=%.3f parts_read_ground_marks_house_legend=%.3f/%.3f/%.3f/%.3f/%.3f on_screen=%d under_panel=%d"),
                         Frame,World->Folk->Day,World->FolkPerson,Tr.House,World->FolkHouseShown,World->FolkTint,Tr.Generations,Tr.Members,Tr.Living,Tr.Dead,Tr.Hidden,Tr.Nodes.Num(),Tr.Descent.Num(),
-                        Tr.Standing,Tr.Rank,Tr.Houses,Tr.Warm,Tr.Cold,Tr.Resents.Num(),Tr.ResentedBy.Num(),Tr.Heirs.Num(),Tr.Ms,World->FolkDrawMs,OnScreen,Under);
+                        Tr.Standing,Tr.Rank,Tr.Houses,Tr.Warm,Tr.Cold,Tr.Resents.Num(),Tr.ResentedBy.Num(),Tr.Heirs.Num(),Tr.Ms,World->FolkDrawMs,Near->DrawParts[0],Near->DrawParts[1],Near->DrawParts[2],Near->DrawParts[3],Near->DrawParts[4],OnScreen,Under);
                 }
             }else if(Watch==TEXT("bloodscar")||Watch.StartsWith(TEXT("bloodwater"))||Watch.StartsWith(TEXT("bloodland"))){
                 if(!TrailShot(*World)){Test->AddError(TEXT("Trail setup or replay failed"));return true;}

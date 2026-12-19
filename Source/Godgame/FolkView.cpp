@@ -230,6 +230,10 @@ void AGenesis::TickVillage(float Dt)
         FolkPointer=Ground?Mouse:FVector2D(-1,-1);
         // The tree panel and the leading houses list take their own clicks; the ground takes the rest.
         if(FolkClose&&Key(EKeys::LeftMouseButton)&&FolkPanelClick(Mouse)){}
+        if(FolkTreePress.X>=0){
+            if(!Down(EKeys::LeftMouseButton))FolkTreePress=FVector2D(-1,-1);
+            else if(Mouse.X>=0&&FolkMouse.X>=0&&Mouse!=FolkMouse)FolkTreePan(FolkMouse-Mouse);
+        }
         else if(Ground&&Key(EKeys::LeftMouseButton)){FolkPress=Mouse;FolkDragging=false;}
         if(FolkPress.X>=0){
             if(Down(EKeys::LeftMouseButton)&&Mouse.X>=0){
@@ -282,7 +286,10 @@ void AGenesis::TickVillage(float Dt)
     TickVillageDay(Dt);
     TickFolkNear(Dt);
     // The wheel: in the close view between the fitted view and the near view, in the overview as before.
-    const double Steps=int(Key(EKeys::MouseScrollDown))-int(Key(EKeys::MouseScrollUp))+(int(Down(EKeys::E))-int(Down(EKeys::R)))*Dt*5.2;
+    // Over the house's tree panel the wheel zooms the tree instead.
+    int Wheel=int(Key(EKeys::MouseScrollDown))-int(Key(EKeys::MouseScrollUp));
+    if(Wheel&&FolkClose&&FolkTreeWheel(FolkMouse,-Wheel))Wheel=0;
+    const double Steps=Wheel+(int(Down(EKeys::E))-int(Down(EKeys::R)))*Dt*5.2;
     if(Steps){
         const bool Fitted=FolkClose&&FolkFitHeight>0&&FolkNearHeight>0;
         Requested=FMath::Clamp(Requested*FMath::Pow(double(WheelFactor),Steps),Fitted?FolkNearHeight:FMath::Min(Biosphere::FolkView.MinHeightM,Biosphere::FolkNearLaw.MinHeightM),

@@ -353,7 +353,11 @@ struct FFolkNear
     // The selected person's house as a tree, its ground lines and its card.
     static void Trees(const FFolkMap& M,int Village,int Slot,FFolkTree& Out);
     // Where each node of the tree stands in a panel (design units), and the node radius there.
-    static void PlaceTree(const FFolkTree& Tree,FBox2D Panel,TArray<FVector2D>& At,float& Radius);
+    static void PlaceTree(const FFolkTree& Tree,FBox2D Panel,TArray<FVector2D>& At,float& Radius,float Zoom=1,double Centre=.5,float* OutGap=nullptr,float* OutLeft=nullptr);
+    double DrawParts[5]{};               // CPU ms of the last drawing: reading (tree, mind), circles and lines, marks tags card, house panel, legend
+    float TreeGap=0,TreeLeft=0;            // the drawn tree's gap between neighbours and its left end, design units
+    float TreeZoom=1;double TreeCentre=.5; // the tree panel's zoom (1 fits it) and the share of its width at the panel's middle
+    int32 TreeZoomHouse=0;                 // the house that zoom belongs to
     // The node under a point of the panel, -1 for none.
     static int PickTree(TConstArrayView<FVector2D> At,float Radius,FVector2D P);
     // The words pointing at a node shows: for the dead, born, died and what they died of, from their ledger row.
