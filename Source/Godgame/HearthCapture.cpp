@@ -436,7 +436,7 @@ class FTake final : public IAutomationLatentCommand
     }
 public:
     static constexpr int32 FramesPerSecond=30;
-    static constexpr int32 MaxTakeSeconds=45;
+    static constexpr int32 MaxTakeSeconds=120; // capture.py --seconds allows the same; the tour is 90
     FTake(AFirstLight* In,FAutomationTestBase* Owner,FString Path,int32 Count,bool Showcase,bool Moving)
         :Island(In),Test(Owner),Folder(MoveTemp(Path)),Frames(Count),Miracles(Showcase),Orbit(Moving){}
     FTake(AGenesis* In,FAutomationTestBase* Owner,FString Path,int32 Count,double Start)
