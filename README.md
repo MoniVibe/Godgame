@@ -102,7 +102,7 @@ Before and after, 10,000 folk in 40 villages on Haven for 5 local years. Tags we
 Run the cohort lab (headless; about ten minutes for all seven salts):
 
 ```powershell
-& 'C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe' 'C:\Users\shonh\Documents\Codex\2026-12-15\do-you-see-godgame-its-a\outputs\Godgame\Godgame.uproject' /Game/Hearth/Genesis -game -unattended -nullrhi -nosound -nop4 '-abslog=C:\Users\shonh\Documents\Codex\2026-12-15\do-you-see-godgame-its-a\outputs\Godgame\Saved\Automation\folklives-lab.log' '-ExecCmds=Automation RunTests Godgame.Genesis.FolkLives' '-TestExit=Automation Test Queue Empty' -FolkLab -FolkLabSalts=0,1,2,3,4,5,6 -FolkLabYears=5
+& 'C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe' 'C:\dev\Godgame\Godgame\Godgame.uproject' /Game/Hearth/Genesis -game -unattended -nullrhi -nosound -nop4 '-abslog=C:\dev\Godgame\Godgame\Saved\Automation\folklives-lab.log' '-ExecCmds=Automation RunTests Godgame.Genesis.FolkLives' '-TestExit=Automation Test Queue Empty' -FolkLab -FolkLabSalts=0,1,2,3,4,5,6 -FolkLabYears=5
 ```
 
 Without `-FolkLab` the test reports that it was skipped and passes (it is in `Tools/Verify.ps1`). Every line it writes starts with `Folk lab`: per salt and aggregate deaths by cause, every starvation death sorted by case (famine, orphan, food in reach not gathered, foraged but short, household empty while the village held food, scarce) with the responsible adult's last receipt, choice share and lean per option, and the five highest and lowest villages by mean `good` and `bold`. It also checks that the lab's hooks change nothing (identical bytes with and without them).
