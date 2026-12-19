@@ -27,17 +27,17 @@ struct FFolkNearLaw
     double NightSunSin=-.05;        // sine of the sun's height below which it is night at the village
     double WalkMps=8;               // on-screen walking rate in metres per real second (a local day lasts RotationSeconds)
     // Markers are larger than a body so a person can be found at the close height.
-    double AdultMarkerM=2.2,ChildMarkerShare=.6; // marker radius, child's share of it
+    double AdultMarkerM=3,ChildMarkerShare=.6; // marker radius, child's share of it
     double MarkerHeightM=.6,MarkerLiftM=.3;      // marker thickness, gap over the sampled ground
     double PinHeightM=16,PinRadiusM=.4,PinHeadM=2.6; // pin over the selected person: height, pole radius, head radius
     // Camera and drawing.
-    double CloseHeightM=380,MinHeightM=120,LabelAboveM=1500; // close view, lowest zoom, the village label only above this
+    double CloseHeightM=300,MinHeightM=120,LabelAboveM=1500; // close view, lowest zoom, the village label only above this
     double LampLux=6;               // a light from the camera for the markers only; the planet's own art is unlit
     int GroundGrid=33;              // ground height samples per side across the layout
     // Colours are information: one plain colour, or one real value per circle.
-    FColor Plain{235,228,210},Pin{255,255,255};
-    FColor House[Tints]{{230,25,75},{60,180,75},{255,225,25},{0,130,200},{245,130,48},{145,30,180},{70,240,240},{240,50,230},{210,245,60},{150,150,150}};
-    FColor Doing[DoingKinds]{{160,160,160},{60,180,75},{245,130,48},{255,225,25},{0,130,200},{240,50,230},{70,240,240},{230,25,75}};
+    FColor Plain{35,35,45},Pin{255,255,255};
+    FColor House[Tints]{{230,25,75},{60,180,75},{255,225,25},{0,130,200},{245,130,48},{145,30,180},{70,240,240},{240,50,230},{210,245,60},{35,35,45}};
+    FColor Doing[DoingKinds]{{35,35,45},{60,180,75},{245,130,48},{255,225,25},{0,130,200},{240,50,230},{70,240,240},{230,25,75}};
     FColor Hunger[HungerBands]{{60,180,75},{255,225,25},{245,130,48},{230,25,75}};
 };
 inline constexpr FFolkNearLaw FolkNearLaw{};

@@ -120,8 +120,9 @@ void FFolkNear::Tick(const FFolkMap& M,int InVillage,bool InNight,EFolkTint InTi
     Moved.Reset();Rebuilt=false;++Serial;
     if(!M.Villages.IsValidIndex(InVillage)){const uint32 Keep=Serial;Reset();Serial=Keep;return;}
     const auto& V=M.Villages[InVillage];
-    // A new visit (or a map that is not the one seen) starts with everyone already at their spots.
-    const bool Start=Map!=&M||Village!=InVillage||M.Day<Day||Layout.Key!=V.Key;
+    // A new visit (or a map that is not the one seen) starts with everyone already at their spots. So does a jump
+    // of more than one day (the map catching up after time was skipped): those days were not watched.
+    const bool Start=Map!=&M||Village!=InVillage||M.Day<Day||M.Day>Day+1||Layout.Key!=V.Key;
     if(Start){
         const uint32 Keep=Serial;
         FGround Kept=MoveTemp(Ground);
@@ -414,8 +415,8 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI)
     const auto& Near=*FolkNear;
     const auto& V=Folk->Villages[FolkVisit];
     const auto& L=FolkNearLaw;
-    // The selected person, ringed on screen where their circle stands.
-    if(Near.Marks.IsValidIndex(FolkPerson)&&Near.Marks[FolkPerson].Id&&V.Folk[FolkPerson].Alive()&&Near.Marks[FolkPerson].Id==V.Folk[FolkPerson].Life.Id&&Near.Ground.Heights.Num()){
+    // The selected person, ringed on screen where their circle stands (close up only; the overview shows the village label).
+    if(Altitude<=L.LabelAboveM&&Near.Marks.IsValidIndex(FolkPerson)&&Near.Marks[FolkPerson].Id&&V.Folk[FolkPerson].Alive()&&Near.Marks[FolkPerson].Id==V.Folk[FolkPerson].Life.Id&&Near.Ground.Heights.Num()){
         const auto& K=Near.Marks[FolkPerson];
         const auto Cam=Camera->GetActorQuat();
         const double Wpx=UI.W*UI.U,Hpx=UI.H*UI.U;
@@ -464,6 +465,7 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI)
     for(const auto& R:Rows){
         float Cx=X+Pad;
         for(const int I:R){
+            UI.Rect(Cx-1,At-Swatch*.5f-1,Swatch+2,Swatch+2,Ivory); // rim, so the dark plain colour reads on the card
             UI.Rect(Cx,At-Swatch*.5f,Swatch,Swatch,FLinearColor::FromSRGBColor(Items[I].Colour));
             UI.Text(Items[I].Label,Cx+Swatch+6,At,Size,Ivory);
             Cx+=Swatch+6+UI.Measure(Items[I].Label,Size)+14;
