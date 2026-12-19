@@ -109,6 +109,34 @@ FString FolkHouse(const FFolkRules& R,const FSettlement& V,int32 Founder)
     const auto* T=TableOf(R,Kind);
     return T?FolkHouseName(*T,Founder):FString::Printf(TEXT("#%d"),Founder);
 }
+const TCHAR* FolkDoing(int Act)
+{
+    static const TCHAR* Words[]={TEXT("idling"),TEXT("foraging"),TEXT("gathering"),TEXT("studying"),TEXT("making things"),TEXT("building"),
+        TEXT("teaching"),TEXT("learning"),TEXT("resting"),TEXT("courting"),TEXT("tending a child"),TEXT("exploring"),TEXT("sharing food"),
+        TEXT("keeping food"),TEXT("asking for food"),TEXT("giving food"),TEXT("refusing"),TEXT("taking in a child"),TEXT("leaving a child"),
+        TEXT("taking food"),TEXT("visiting")};
+    static_assert(UE_ARRAY_COUNT(Words)==int(EFolkAct::Visit)+1);
+    return Act>=0&&Act<int(UE_ARRAY_COUNT(Words))?Words[Act]:TEXT("working");
+}
+FString FolkRemembers(const FFolkRules& R,const FSettlement& V,const FFolkMemory& M,const TCHAR* Who)
+{
+    if(!R.Mind.Memories.IsValidIndex(M.Row))return TEXT("?");
+    const auto& Row=R.Mind.Memories[M.Row];
+    FString Text=Row.Text;
+    if(Text.Contains(TEXT("{who}")))Text=Text.Replace(TEXT("{who}"),Who?Who:*FolkName(R,V,M.About));
+    if(Text.Contains(TEXT("{what}"))){
+        FString What=TEXT("?");
+        switch(Row.On){
+        case ETieEvent::Injured: if(R.Act.IsValidIndex(M.About))What=FolkDoing(int(R.Act[M.About]));break;
+        case ETieEvent::FellIll: case ETieEvent::Recovered: if(R.Body.Illnesses.IsValidIndex(M.About))What=R.Body.Illnesses[M.About].Label.ToLower();break;
+        case ETieEvent::Discovered: if(M.About>=0&&M.About<Matter::StudyCount)What=FString(Matter::Studies[M.About]->Property).ToLower();break;
+        default: break;
+        }
+        Text=Text.Replace(TEXT("{what}"),*What);
+    }
+    if(M.Count)Text+=M.Count>=FFolkMemory::MaxCount?FString::Printf(TEXT(", %d times or more"),M.Count+1):FString::Printf(TEXT(", %d times"),M.Count+1);
+    return Text;
+}
 FString FolkName(const FFolkRules& R,const FSettlement& V,int32 Id,bool WithId)
 {
     uint8 Kind=0,Sex=0;int32 House=0;

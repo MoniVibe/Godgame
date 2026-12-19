@@ -13,7 +13,7 @@ namespace Biosphere
 // Memories are a sparse capped list per village, formed by the same event dispatch that moves ties. Every number
 // and every row is data; the code knows sources, meters and events, never a need, mood or memory by name.
 // Capacities of the tables (rows), not authored numbers.
-struct FMindCaps { static constexpr int Needs=16,Meters=4,Eases=12,Bands=8,Memories=48,Tilts=4,Cap=16; };
+struct FMindCaps { static constexpr int Needs=16,Meters=4,Eases=12,Bands=8,Memories=48,Tilts=4,Cap=16,Full=255*256; }; // Full: a meter at 255 ticks, stored x 256
 // Where a need row reads its level (thousandths): the household food need, tiredness, cold or shelter, the strongest
 // product need (craft), the village's unfed share, the asker's food need (read by the one asked), a child's state
 // (care), a constant, or a stored meter.
@@ -76,18 +76,31 @@ struct FMemoryRow
     bool ByRegard=false;
     TArray<FMemoryTilt> Tilts;
 };
-// One memory: 12 bytes. Day is the local day modulo 65536 (a memory never outlives its holder).
+// One memory: 12 bytes. Day is the local day modulo 65536 (a memory never outlives its holder). Row, feeling and the
+// repeat count share 16 bits: row 0..63 (FMindCaps::Memories), feeling -63..63 mood points when fresh, and Count the
+// times it repeated after the first, saturating at 7 (SoulSketcher's repetition-gated drift reads it next step; in
+// this step only the journal and the tests do).
 struct FFolkMemory
 {
+    static constexpr int MaxFeeling=63,MaxCount=7;
     int32 Who=0,About=0;         // holder id; a person id, the event's detail, a god or 0
     uint16 Day=0;
-    uint8 Row=0;
-    int8 Feeling=0;              // signed mood points when fresh
-    friend FArchive& operator<<(FArchive& Ar,FFolkMemory& M){return Ar<<M.Who<<M.About<<M.Day<<M.Row<<M.Feeling;}
+    uint16 Row:6;
+    int16 Feeling:7;
+    uint16 Count:3;
+    FFolkMemory():Row(0),Feeling(0),Count(0){}
+    FFolkMemory(int32 InWho,int32 InAbout,uint16 InDay,int InRow,int InFeeling,int InCount=0):Who(InWho),About(InAbout),Day(InDay),
+        Row(uint16(InRow)),Feeling(int16(FMath::Clamp(InFeeling,-MaxFeeling,MaxFeeling))),Count(uint16(FMath::Clamp(InCount,0,MaxCount))){}
+    friend FArchive& operator<<(FArchive& Ar,FFolkMemory& M)
+    {
+        uint16 Packed=uint16(M.Row|(uint16(M.Feeling)&0x7f)<<6|uint16(M.Count)<<13);
+        Ar<<M.Who<<M.About<<M.Day<<Packed;
+        if(Ar.IsLoading()){M.Row=Packed&63;M.Feeling=int16(int16(Packed<<3)>>9);M.Count=Packed>>13;}
+        return Ar;
+    }
 };
 static_assert(sizeof(FFolkMemory)==12);
-// Need levels read once per decision.
-struct FNeedCache { int16 Level[FMindCaps::Needs]; FNeedCache(){for(auto& L:Level)L=-1;} };
+static_assert(FMindCaps::Memories<=64);
 struct FFolkMind
 {
     TArray<FNeedRow> Needs;
@@ -98,6 +111,10 @@ struct FFolkMind
     TArray<FMoodTilt> MoodTilts;
     TArray<FMoodRule> MoodRules;
     int MoodTiltOf[256];
+    uint8 TiltOn[256]{};          // per option: 1 a mood tilt, 2 a memory row tilts it by name (read first, so options nothing tilts cost nothing)
+    bool SameTilt=false;          // a memory row tilts the task it happened in (any option)
+    TArray<uint8> MoodRows;       // need rows with a mood weight
+    uint8 WhileUsed=0;            // bit per EMindWhile that any meter rise or ease reads (the rest are not worked out each day)
     float RuleLow[int(EBodyRule::Count)],RuleHigh[int(EBodyRule::Count)];
     uint32 MoodRuleBits=0;
     TArray<FMemoryRow> Memories;

@@ -48,7 +48,8 @@ int32 HouseOf(const FSettlement& V,int32 Id)
     const auto* D=V.Buried(Id);
     return D?D->House:0;
 }
-FString Who(const FSettlement& V,int32 Id){return FString::Printf(TEXT("#%d (house #%d)"),Id,HouseOf(V,Id));}
+// A person in the chronicle: the derived name with the id ("Mira Velkwick #6602"); names are words only (FolkNames.h).
+FString Who(const FFolkMap& M,const FSettlement& V,int32 Id){return FolkName(M.Catalogue(),V,Id);}
 // Two living adults of different houses who are not kin: their regard is the village base alone.
 bool Strangers(const FFolkMap& M,const FSettlement& V,int& A,int& B)
 {
@@ -210,13 +211,13 @@ void Flush(FVillageBook& C,const FFolkMap& M,const FSettlement& V)
     auto Most=[](const TMap<int32,int>& Count){int32 Best=0;int N=0;for(const auto& P:Count)if(P.Value>N||(P.Value==N&&P.Key<Best)){Best=P.Key;N=P.Value;}return TPair<int32,int>(Best,N);};
     const auto G=Most(C.Gave),T=Most(C.Taught);
     C.Line(FString::Printf(TEXT("  Gifts asked for and given: %d%s. Lessons: %d%s."),C.Gifts,
-        G.Value?*FString::Printf(TEXT(" (most by %s, %d times)"),*Who(V,G.Key),G.Value):TEXT(""),C.Lessons,
-        T.Value?*FString::Printf(TEXT(" (most sought teacher %s, %d)"),*Who(V,T.Key),T.Value):TEXT("")));
+        G.Value?*FString::Printf(TEXT(" (most by %s, %d times)"),*Who(M,V,G.Key),G.Value):TEXT(""),C.Lessons,
+        T.Value?*FString::Printf(TEXT(" (most sought teacher %s, %d)"),*Who(M,V,T.Key),T.Value):TEXT("")));
     TArray<int16> Top;
     for(int I=0;I<V.Folk.Num();I++)if(V.Folk[I].Alive()&&V.Folk[I].Standing>0)Top.Add(int16(I));
     Top.Sort([&](int16 A,int16 B){return V.Folk[A].Standing!=V.Folk[B].Standing?V.Folk[A].Standing>V.Folk[B].Standing:A<B;});
     FString S;
-    for(int K=0;K<FMath::Min(3,Top.Num());K++)S+=FString::Printf(TEXT("%s%s %d"),K?TEXT(", "):TEXT(""),*Who(V,V.Folk[Top[K]].Life.Id),V.Folk[Top[K]].Standing);
+    for(int K=0;K<FMath::Min(3,Top.Num());K++)S+=FString::Printf(TEXT("%s%s %d"),K?TEXT(", "):TEXT(""),*Who(M,V,V.Folk[Top[K]].Life.Id),V.Folk[Top[K]].Standing);
     C.Line(FString::Printf(TEXT("  Most regarded: %s. %s. Living: %d."),S.IsEmpty()?TEXT("nobody yet"):*S,*Belief(M,V),V.Living));
     C.Gifts=C.Lessons=0;C.Gave.Reset();C.Taught.Reset();
 }
@@ -231,23 +232,23 @@ void Tell(FVillageBook& C,const FFolkMap& M,const FSettlement& V,const FFolkEven
     const auto& X=M.Catalogue().Ties;
     auto Target=[&](int32 T){
         switch(TieKind(T)){
-        case ETieTarget::House: return FString::Printf(TEXT("house #%d"),TieId(T));
+        case ETieTarget::House: return FString::Printf(TEXT("house %s"),*FolkHouse(M.Catalogue(),V,TieId(T)));
         case ETieTarget::Village: return FString(TEXT("the village"));
         case ETieTarget::God: return FString::Printf(TEXT("god %d"),TieId(T));
-        default: return Who(V,T);
+        default: return Who(M,V,T);
         }
     };
     switch(E.Kind){
     case EFolkEvent::Birth:{
         const int S=SlotOf(V,E.Who);
         const int32 Father=S>=0?V.Folk[S].Father:0;
-        C.Line(FString::Printf(TEXT("  Day %d: %s was born to %s%s."),E.Day,*Who(V,E.Who),*Who(V,E.Whom),Father?*FString::Printf(TEXT(" and %s"),*Who(V,Father)):TEXT("")));
+        C.Line(FString::Printf(TEXT("  Day %d: %s was born to %s%s."),E.Day,*Who(M,V,E.Who),*Who(M,V,E.Whom),Father?*FString::Printf(TEXT(" and %s"),*Who(M,V,Father)):TEXT("")));
         break;
     }
     case EFolkEvent::Death:{
         const int S=SlotOf(V,E.Who);
         const double Years=S>=0?double(M.Day-V.Folk[S].Life.Born)/M.DaysPerYear:0.;
-        C.Line(FString::Printf(TEXT("  Day %d: %s died of %s at %.0f."),E.Day,*Who(V,E.Who),E.Detail<int(EDeath::Count)?CauseNames[E.Detail]:TEXT("?"),Years));
+        C.Line(FString::Printf(TEXT("  Day %d: %s died of %s at %.0f."),E.Day,*Who(M,V,E.Who),E.Detail<int(EDeath::Count)?CauseNames[E.Detail]:TEXT("?"),Years));
         break;
     }
     case EFolkEvent::Given: C.Gifts++;C.Gave.FindOrAdd(E.Who)++;break;
@@ -255,26 +256,26 @@ void Tell(FVillageBook& C,const FFolkMap& M,const FSettlement& V,const FFolkEven
     case EFolkEvent::Refused:{
         const int S=SlotOf(V,E.Who),A=SlotOf(V,E.Whom);
         const int R=S>=0?M.Regard(V,V.Folk[S],E.Whom,A):0;
-        C.Line(FString::Printf(TEXT("  Day %d: %s refused %s food (regard %d)."),E.Day,*Who(V,E.Who),*Who(V,E.Whom),R));
+        C.Line(FString::Printf(TEXT("  Day %d: %s refused %s food (regard %d)."),E.Day,*Who(M,V,E.Who),*Who(M,V,E.Whom),R));
         break;
     }
     case EFolkEvent::Taken:{
         const int S=SlotOf(V,E.Who),A=SlotOf(V,E.Whom);
         const int R=S>=0?M.Regard(V,V.Folk[S],E.Whom,A):0;
-        C.Line(FString::Printf(TEXT("  Day %d: %s took %.1f food from %s's pantry (regard %d)."),E.Day,*Who(V,E.Who),E.Amount,*Who(V,E.Whom),R));
+        C.Line(FString::Printf(TEXT("  Day %d: %s took %.1f food from %s's pantry (regard %d)."),E.Day,*Who(M,V,E.Who),E.Amount,*Who(M,V,E.Whom),R));
         break;
     }
-    case EFolkEvent::TakenIn: C.Line(FString::Printf(TEXT("  Day %d: %s took in the orphan %s."),E.Day,*Who(V,E.Who),*Who(V,E.Whom)));break;
-    case EFolkEvent::Paired: C.Line(FString::Printf(TEXT("  Day %d: %s and %s became partners."),E.Day,*Who(V,E.Who),*Who(V,E.Whom)));break;
+    case EFolkEvent::TakenIn: C.Line(FString::Printf(TEXT("  Day %d: %s took in the orphan %s."),E.Day,*Who(M,V,E.Who),*Who(M,V,E.Whom)));break;
+    case EFolkEvent::Paired: C.Line(FString::Printf(TEXT("  Day %d: %s and %s became partners."),E.Day,*Who(M,V,E.Who),*Who(M,V,E.Whom)));break;
     case EFolkEvent::Bond: case EFolkEvent::Grudge:
-        C.Line(FString::Printf(TEXT("  Day %d: %s %s %s (%d)."),E.Day,*Who(V,E.Who),E.Kind==EFolkEvent::Bond?TEXT("grew close to"):TEXT("began to resent"),*Target(E.Whom),FMath::RoundToInt(E.Amount)));
+        C.Line(FString::Printf(TEXT("  Day %d: %s %s %s (%d)."),E.Day,*Who(M,V,E.Who),E.Kind==EFolkEvent::Bond?TEXT("grew close to"):TEXT("began to resent"),*Target(E.Whom),FMath::RoundToInt(E.Amount)));
         break;
     case EFolkEvent::Inherited:{
         FString What=FString::Printf(TEXT("%.1f food"),E.Amount);
         if(E.Detail&15)What+=FString::Printf(TEXT(", %d tool%s"),E.Detail&15,(E.Detail&15)==1?TEXT(""):TEXT("s"));
         if(E.Detail>>4)What+=FString::Printf(TEXT(", %d basket%s"),E.Detail>>4,(E.Detail>>4)==1?TEXT(""):TEXT("s"));
-        if(E.Who)C.Line(FString::Printf(TEXT("  Day %d: %s inherited from %s: %s."),E.Day,*Who(V,E.Who),*Who(V,E.Whom),*What));
-        else C.Line(FString::Printf(TEXT("  Day %d: the granary took what %s left: %.1f food."),E.Day,*Who(V,E.Whom),E.Amount));
+        if(E.Who)C.Line(FString::Printf(TEXT("  Day %d: %s inherited from %s: %s."),E.Day,*Who(M,V,E.Who),*Who(M,V,E.Whom),*What));
+        else C.Line(FString::Printf(TEXT("  Day %d: the granary took what %s left: %.1f food."),E.Day,*Who(M,V,E.Whom),E.Amount));
         break;
     }
     case EFolkEvent::Act: C.Line(FString::Printf(TEXT("  Day %d: god %d acted: %s."),E.Day,E.Whom,M.Catalogue().Acts.IsValidIndex(E.Detail)?*M.Catalogue().Acts[E.Detail].Label:TEXT("?")));break;
@@ -425,8 +426,8 @@ void RunLab(FFolkMap& M,int Goal,FTiesRun& R,FVillageBook* Chronicle,bool Watch=
         for(const auto& P:Pairs){
             if(R.FirstWrongs.Num()>=TiesLab.Sample)break;
             const FWrong* W=First.Find(P);
-            R.FirstWrongs.Add(W?FString::Printf(TEXT("village %d houses #%d and #%d: first wrong day %d, %s %s %s"),I,P.Key,P.Value,W->Day,*Who(V,W->Doer),
-                W->Kind==EFolkEvent::Taken?TEXT("took food from"):TEXT("refused food to"),*Who(V,W->Done)):
+            R.FirstWrongs.Add(W?FString::Printf(TEXT("village %d houses #%d and #%d: first wrong day %d, %s %s %s"),I,P.Key,P.Value,W->Day,*Who(M,V,W->Doer),
+                W->Kind==EFolkEvent::Taken?TEXT("took food from"):TEXT("refused food to"),*Who(M,V,W->Done)):
                 FString::Printf(TEXT("village %d houses #%d and #%d: no wrong between them seen (grudges spread from members' other quarrels)"),I,P.Key,P.Value));
         }
     }
@@ -864,7 +865,7 @@ bool FFolkTiesCheck::RunTest(const FString& Params)
         RunLab(M,Years*M.DaysPerYear,R,Books.IsEmpty()?nullptr:&Books[0]);
         for(const auto& C:Books){
             const FString Path=FPaths::ProjectSavedDir()/TEXT("Automation")/FString::Printf(TEXT("chronicle-salt%d-village%d.txt"),R.Salt,C.Village);
-            const FString Head=FString::Printf(TEXT("Chronicle of village %d, salt %d, %d years (data %s). People are #id with their house.\n"),C.Village,R.Salt,Years,*Data.Folder);
+            const FString Head=FString::Printf(TEXT("Chronicle of village %d, salt %d, %d years (data %s). People are named, with their id.\n"),C.Village,R.Salt,Years,*Data.Folder);
             FFileHelper::SaveStringToFile(Head+C.Text,*Path);
             UE_LOG(LogTemp,Display,TEXT("Folk ties chronicle village=%d salt=%d lines=%d path=%s"),C.Village,R.Salt,C.Text.Len()?C.Text.Len()-C.Text.Replace(TEXT("\n"),TEXT("")).Len():0,*FPaths::ConvertRelativePathToFull(Path));
         }

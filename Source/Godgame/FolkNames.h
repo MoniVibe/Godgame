@@ -33,4 +33,8 @@ FString FolkHouseName(const FFolkNameTable& Table,int32 Founder);
 // living or dead person of the village (WithId adds the id), "#6602" when the village does not know them.
 FString FolkName(const FFolkRules& R,const FSettlement& V,int32 Id,bool WithId=true);
 FString FolkHouse(const FFolkRules& R,const FSettlement& V,int32 Founder); // "Velkwick"
+// A memory in plain words, from its row's text: "{who}" is the one it is about, "{what}" its detail (the task they were
+// doing, the illness, what they found out). Words only; no rule reads them.
+FString FolkRemembers(const FFolkRules& R,const FSettlement& V,const struct FFolkMemory& M,const TCHAR* Who=nullptr); // Who: words for {who} (default: the name)
+const TCHAR* FolkDoing(int Act); // an act as the words of doing it ("foraging"), EFolkAct order
 }

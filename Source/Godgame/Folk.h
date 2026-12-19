@@ -153,7 +153,8 @@ struct FFolk
     int16 Partner=-1,Target=-1,Mother=-1,Sire=-1,Child=-1,Kept=-1; // village slots, checked against ids; Kept is the keeper's
     int16 Margin=0; // receipt of the last SoulSketcher decision: margin in thousandths
     int16 Standing=0; // what others' stored ties toward this person add up to, as of the village's last refresh (saved, so a restore continues exactly)
-    int16 Mood=0;     // mood points as derived when the person last took stock (a decision); saved, read by mood rule factors and answers
+    int16 Mood=0;     // MoodOf as the person last took stock (a decision); the derived sum is the only truth; saved, read by mood rows
+    int32 FeltUntil=0; // derived, not saved: no memory of theirs is felt or tilts a choice from this local day on (an upper bound; rebuilt on restore)
     uint16 Meter[FMindCaps::Meters]{}; // need meters (folk-needs.json meter rows), ticks 0..255 x 256
     uint8 Trait[FFolkCaps::Traits]{};      // expressed trait bytes, derived from Genes at birth and read every day; not saved
     uint8 Skill[Matter::TradeCount]{};
@@ -212,8 +213,8 @@ struct FSettlement
     TArray<FFolkMemory> Memories; // memories of the living, sorted by holder id, oldest first within a holder; capped per person
     int32 StandingDay=0;     // local day standing was last refreshed
     uint8 TiesMoved=0;       // a tie moved since then
-    TArray<int16> Leaders;   // the most regarded living slots, by standing; derived from Standing, not saved
-    int MeanStanding=0;      // the living's mean standing at the last refresh; derived with Leaders, not saved
+    TArray<int16> Leaders;   // the most regarded living slots, by standing, as of the last refresh; saved (deriving them on restore read another living set)
+    int MeanStanding=0;      // the living's mean standing at the last refresh; saved with Leaders
     const FFolkDeath* Buried(int32 Id) const;
     TArrayView<const FFolkMark> MarksOf(int32 Id) const;
     TArrayView<const FFolkTie> TiesOf(int32 Id) const;
@@ -281,7 +282,12 @@ struct FFolkMap
     int Lived(const FFolkMemory& M) const{return Day-uint16(uint16(Day)-M.Day);} // the local day it formed
     double MoodShare(const FFolk& F,bool High) const;           // how far the cached mood is toward full low or full high, 0..1
     int Tilt(const FSettlement& V,const FFolk& F,int Option) const; // worth mood and felt memories add to an option now
+    struct FFolkTilts { static constexpr int Most=16; int N=0; double Low=0,High=0; uint8 Option[Most]; double Amount[Most]; }; // mood shares and memory tilts, taken once per decision
+    int Feel(const FSettlement& V,const FFolk& F,FFolkTilts* Out) const; // MoodOf, gathering memory tilts in the same pass
+    void TakeStock(const FSettlement& V,FFolk& F,FFolkTilts& Out) const; // at each decision: F.Mood = MoodOf now, and the tilts
+    int Tilt(const FFolk& F,int Option,const FFolkTilts& Mem) const;
     void Remember(FSettlement& V,int Slot,int Row,int32 About,int Feeling);
+    void Meters(FSettlement& V,int Slot,bool& Event); // daily (Live): meters rise and household eases land; a crossed wake wakes a decision
     // Ties. Regard is the derived kinship base plus the stored event part, faded to today. Target is packed (TieTarget);
     // Hint is the target person's slot if known (-1 looks it up from the store or the ledger).
     int BaseRegard(const FSettlement& V,const FFolk& Holder,int32 Target,int Hint=-1) const;
@@ -379,7 +385,6 @@ private:
     double Daily(const FFolk& F) const; // food units a day for the person and the dependants they fed
     int Urgency(const FSettlement& V,const FFolk& F,int Option) const;
     int Urgency(const FSettlement& V,const FFolk& F,int Option,int& Subject) const; // -1 when not possible now
-    void Meters(FSettlement& V,int Slot,bool& Event); // daily: meters rise and household eases land; a crossed wake wakes a decision
     void Ease(FFolk& F,int Row,int Ease);
     void Grieve(FSettlement& V,int Slot);              // the dying's close kin: bereaved and orphaned
     bool Hangs(ETieEvent E) const{return Rules->Hangs>>int(E)&1;}

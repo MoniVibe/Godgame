@@ -200,6 +200,10 @@ bool FFolkMind::ParseNeeds(const FString& Text,TFunctionRef<int(const FString&)>
         Ids+=FString::Printf(TEXT("n:%s:%d|"),*N.Id,int(N.Source));
         Needs.Add(MoveTemp(N));
     }
+    MoodRows.Reset();
+    for(int I=0;I<Needs.Num();I++)if(Needs[I].Mood>0)MoodRows.Add(uint8(I));
+    WhileUsed=0;
+    for(const auto& N:Needs){WhileUsed|=N.RisesWhile;for(const auto& E:N.Eases)if(E.While>=0)WhileUsed|=uint8(1<<E.While);}
     int Craft=0;
     for(auto& N:Needs)if(N.Source==ENeedSource::Craft){
         if((N.Explore=Need(Explore[Craft++]))<0)return Fail(N.Id,TEXT("explore"),TEXT("unknown need ")+Explore[Craft-1]);
@@ -294,7 +298,7 @@ bool FFolkMind::ParseMind(const FString& Text,TFunctionRef<int(const FString&)> 
             R.Need=ETieNeed(K);
             if(!Num(*Row,R.Id,TEXT("low"),0,1,R.Low))return false;
         }else if(Row->HasField(TEXT("act"))||Row->HasField(TEXT("need")))return Fail(R.Id,TEXT("act"),TEXT("only an act row names a god act or a need"));
-        if(!Num(*Row,R.Id,TEXT("feeling"),-127,127,R.Feeling))return false;
+        if(!Num(*Row,R.Id,TEXT("feeling"),-FFolkMemory::MaxFeeling,FFolkMemory::MaxFeeling,R.Feeling))return false;
         if(!Num(*Row,R.Id,TEXT("lasts"),1,10000,V))return false;
         R.Lasts=int(V);
         if(!Num(*Row,R.Id,TEXT("keep"),0,1000,V))return false;
@@ -307,7 +311,7 @@ bool FFolkMind::ParseMind(const FString& Text,TFunctionRef<int(const FString&)> 
         if(R.ByRegard&&R.About!=EMemoryAbout::Other)return Fail(R.Id,TEXT("byRegard"),TEXT("needs about other"));
         // The feeling must fit a memory's byte at its largest: no clamp hides an overflow.
         const double Most=FMath::Abs(R.Feeling)*(R.Axis>=0?1.+FMath::Abs(R.Scale):1.)*(R.ByRegard?1000./RegardUnit:1.);
-        if(Most>127)return Fail(R.Id,TEXT("feeling"),FString::Printf(TEXT("can reach %.0f, beyond a memory's -127..127"),Most));
+        if(Most>FFolkMemory::MaxFeeling)return Fail(R.Id,TEXT("feeling"),FString::Printf(TEXT("can reach %.0f, beyond a memory's -%d..%d"),Most,FFolkMemory::MaxFeeling,FFolkMemory::MaxFeeling));
         const TArray<TSharedPtr<FJsonValue>>* Tilts=nullptr;
         if(Row->TryGetArrayField(TEXT("tilts"),Tilts)){
             if(Tilts->Num()>FMindCaps::Tilts)return Fail(R.Id,TEXT("tilts"),FString::Printf(TEXT("at most %d"),FMindCaps::Tilts));
@@ -339,6 +343,9 @@ bool FFolkMind::ParseMind(const FString& Text,TFunctionRef<int(const FString&)> 
     Active=Meters>0||!MoodTilts.IsEmpty()||!MoodRules.IsEmpty()||!Memories.IsEmpty();
     Tilted=!MoodTilts.IsEmpty();
     for(const auto& R:Memories)Tilted|=!R.Tilts.IsEmpty();
+    FMemory::Memzero(TiltOn);SameTilt=false;
+    for(const auto& T:MoodTilts)TiltOn[T.Option]|=1;
+    for(const auto& R:Memories)for(const auto& T:R.Tilts){if(T.Same)SameTilt=true;else TiltOn[T.Option]|=2;}
     Bereaving=false;
     for(const ETieEvent E:{ETieEvent::Bereaved,ETieEvent::Orphaned})Bereaving|=!MemoryOn[int(E)].IsEmpty()||!EaseOn[int(E)].IsEmpty();
     return true;
