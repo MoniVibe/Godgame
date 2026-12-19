@@ -1329,7 +1329,7 @@ public:
                 const int Open=Frames*3/30,First=Frames*8/30,Second=Frames*13/30,Point=Frames*18/30,Regard=Frames*23/30;
                 if(Frame==-WarmupFrames){
                     World->LiveRanges=true;World->Refresh();
-                    World->FolkClose=true;World->FolkPanels=false;World->ClockPaused=false;World->FolkRate=0;World->FolkHouse=false;
+                    World->FolkClose=true;World->FolkPanels=false;World->ClockPaused=false;World->FolkRate=0;World->FolkHouseShown=false;
                     if(!World->VisitVillage(0)){Test->AddError(TEXT("No folk villages on this world"));return true;}
                     {
                         auto& Map=*World->Folk;
@@ -1376,7 +1376,7 @@ public:
                     if(Pick<0){Test->AddError(TEXT("No adult with a living child"));return true;}
                     World->FolkPerson=Pick;World->FolkJournal=true;
                 }
-                if(Frame==Open){World->FolkHouse=true;World->EnterFolkClose(false);}
+                if(Frame==Open){World->FolkHouseShown=true;World->EnterFolkClose(false);}
                 // A click on a living member of the tree as last drawn: first the selected person's eldest living kin in the
                 // tree above them (else a living child), then a living member in another generation.
                 if((Frame==First||Frame==Second)&&Near&&Near->TreeAt.Num()==Near->Tree.Nodes.Num()){
@@ -1417,7 +1417,7 @@ public:
                     const auto& Tr=Near->Tree;
                     int OnScreen=0,Under=0,Crowded=0;World->MeasureFolkNear(OnScreen,Under,Crowded);
                     UE_LOG(LogTemp,Display,TEXT("Folk house frame=%d day=%d person=%d house=%d shown=%d tint=%d generations=%d members=%d living=%d dead=%d not_shown=%d nodes=%d descent=%d standing=%lld rank=%d of %d warm=%d cold=%d resents=%d resented_by=%d heirs=%d tree_ms=%.3f draw_ms=%.3f on_screen=%d under_panel=%d"),
-                        Frame,World->Folk->Day,World->FolkPerson,Tr.House,World->FolkHouse,World->FolkTint,Tr.Generations,Tr.Members,Tr.Living,Tr.Dead,Tr.Hidden,Tr.Nodes.Num(),Tr.Descent.Num(),
+                        Frame,World->Folk->Day,World->FolkPerson,Tr.House,World->FolkHouseShown,World->FolkTint,Tr.Generations,Tr.Members,Tr.Living,Tr.Dead,Tr.Hidden,Tr.Nodes.Num(),Tr.Descent.Num(),
                         Tr.Standing,Tr.Rank,Tr.Houses,Tr.Warm,Tr.Cold,Tr.Resents.Num(),Tr.ResentedBy.Num(),Tr.Heirs.Num(),Tr.Ms,World->FolkDrawMs,OnScreen,Under);
                 }
             }else if(Watch==TEXT("bloodscar")||Watch.StartsWith(TEXT("bloodwater"))||Watch.StartsWith(TEXT("bloodland"))){

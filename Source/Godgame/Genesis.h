@@ -361,7 +361,7 @@ public:
     bool FolkPanels=false;                    // full panels in the close view (folded to slim strips otherwise)
     uint8 FolkTint=2;                         // Biosphere::EFolkTint; the close view opens on what people are doing
     uint8 FolkLines=2;                        // Biosphere::EFolkLines: what the selected person's lines show (L cycles)
-    bool FolkHouse=false;                     // the selected person's house shows: its tree panel, ground lines and card (B)
+    bool FolkHouseShown=false;                     // the selected person's house shows: its tree panel, ground lines and card (B)
     uint8 FolkRate=0;                         // index into FolkNearLaw.DayRates: how fast local days pass in a village (- and =)
     FVector2D FolkAim{0,0};                   // close view aim, metres east and north of the village centre
     double FolkNearMs=0;                      // CPU time of the last close-view step

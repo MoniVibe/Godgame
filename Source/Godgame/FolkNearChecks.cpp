@@ -937,9 +937,9 @@ bool FFolkNearCheck::RunTest(const FString& Params)
         {
             const auto Kept=P.Folk;
             P.Folk=MakeShared<FFolkMap>(Aged);
-            const bool House0=P.FolkHouse;
-            ON_SCOPE_EXIT{P.Folk=Kept;P.FolkVisit=-1;P.FolkNear.Reset();P.FolkHouse=House0;P.FolkPerson=-1;};
-            P.FolkNear=MakeShared<FFolkNear>();P.FolkHouse=true;
+            const bool House0=P.FolkHouseShown;
+            ON_SCOPE_EXIT{P.Folk=Kept;P.FolkVisit=-1;P.FolkNear.Reset();P.FolkHouseShown=House0;P.FolkPerson=-1;};
+            P.FolkNear=MakeShared<FFolkNear>();P.FolkHouseShown=true;
             int Clicks=0,ClickWrong=0,Dead=0,DeadWrong=0,Empty=0,EmptyWrong=0,Rows=0,RowWrong=0,Overlaps=0;
             const FBox2D Box(FVector2D(24+FolkNearLaw.TreeCardU+14,810-FolkNearLaw.DockU-8-FolkNearLaw.TreeU+FolkNearLaw.TreeHeadU),FVector2D(1440-24-14,810-FolkNearLaw.DockU-8-14));
             constexpr float Unit=720.f/810.f; // pixels per design unit at 1280 x 720
@@ -1036,11 +1036,11 @@ bool FFolkNearCheck::RunTest(const FString& Params)
         {
             auto& Live2=*P.Folk;
             FFolkMap Control=Live2;
-            const bool House0=P.FolkHouse;const uint8 Tint0=P.FolkTint;
-            ON_SCOPE_EXIT{P.FolkHouse=House0;P.FolkTint=Tint0;P.FolkVisit=-1;P.FolkNear.Reset();P.FolkFollow=false;};
+            const bool House0=P.FolkHouseShown;const uint8 Tint0=P.FolkTint;
+            ON_SCOPE_EXIT{P.FolkHouseShown=House0;P.FolkTint=Tint0;P.FolkVisit=-1;P.FolkNear.Reset();P.FolkFollow=false;};
             int Frames=0,Painted=0,Nodes=0;
             if(TestTrue(TEXT("Visit the first village with the house shown"),Visit(0))){
-                P.FolkHouse=true;P.FolkTint=uint8(EFolkTint::HouseRegard);
+                P.FolkHouseShown=true;P.FolkTint=uint8(EFolkTint::HouseRegard);
                 const int Goal=Live2.Day+3;
                 for(int K=1;Live2.Day<Goal&&K<=3*20+40;K++){
                     P.SetDay(Live2.Epoch+(Goal-3+K/20.)*Live2.LocalDay);

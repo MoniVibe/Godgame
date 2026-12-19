@@ -1260,7 +1260,7 @@ void AGenesis::TickFolkNear(float Dt)
     const bool Someone=V.Folk.IsValidIndex(FolkPerson)&&V.Folk[FolkPerson].Alive();
     if(FolkTint==uint8(EFolkTint::Regard)&&!Someone)FolkTint=uint8(EFolkTint::Standing);
     // Colour by regard toward the shown house is offered only while a house is shown.
-    if(FolkTint==uint8(EFolkTint::HouseRegard)&&!(Someone&&FolkHouse))FolkTint=uint8(EFolkTint::House);
+    if(FolkTint==uint8(EFolkTint::HouseRegard)&&!(Someone&&FolkHouseShown))FolkTint=uint8(EFolkTint::House);
     const double T0=FPlatformTime::Seconds();
     auto& Near=*FolkNear;
     Near.Tick(*Folk,FolkVisit,Night,EFolkTint(FMath::Min<int>(FolkTint,int(EFolkTint::Count)-1)),Dt);
@@ -1360,7 +1360,7 @@ float AGenesis::FolkOpenBottom() const
     // The open area's lower edge in design units: above the dock, and above the house's tree panel while it shows.
     using namespace Biosphere;
     const auto& L=FolkNearLaw;
-    return float(Illumination::Theme.DesignHeight)-L.DockU-(FolkHouse?L.TreeU+8.f:0.f)-L.FitGapU;
+    return float(Illumination::Theme.DesignHeight)-L.DockU-(FolkHouseShown?L.TreeU+8.f:0.f)-L.FitGapU;
 }
 FVector2D AGenesis::FolkFollowAim() const
 {
@@ -1548,7 +1548,7 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
         FFolkNear::Webs(M,FolkVisit,FolkPerson,Bonds);
     // The shown house, read again when the person, the day, a god act, the tie list or standing changes.
     auto& Tree=Near.Tree;
-    const bool Housed=Chosen&&FolkHouse;
+    const bool Housed=Chosen&&FolkHouseShown;
     if(Housed&&(Tree.Map!=&M||Tree.Village!=FolkVisit||Tree.Slot!=FolkPerson||Tree.Day!=M.Day||Tree.Id!=V.Folk[FolkPerson].Life.Id||
         Tree.TieCount!=V.Ties.Num()||Tree.Applied!=M.Applied||Tree.StandingDay!=V.StandingDay))
         FFolkNear::Trees(M,FolkVisit,FolkPerson,Tree);
@@ -1799,7 +1799,7 @@ bool AGenesis::FolkPanelClick(FVector2D Px)
     auto& Near=*FolkNear;
     const auto& V=Folk->Villages[FolkVisit];
     const FVector2D P=Px/FMath::Max(.01f,Near.TreeUnit);
-    if(FolkHouse&&Near.TreeBox.bIsValid&&Near.TreeBox.ExpandBy(Near.TreeRadius+2).IsInsideOrOn(P)){
+    if(FolkHouseShown&&Near.TreeBox.bIsValid&&Near.TreeBox.ExpandBy(Near.TreeRadius+2).IsInsideOrOn(P)){
         const int K=FFolkNear::PickTree(Near.TreeAt,Near.TreeRadius,P);
         if(Near.Tree.Nodes.IsValidIndex(K)){
             const int16 S=Near.Tree.Nodes[K].Slot;
