@@ -2259,7 +2259,7 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
                 if(On)UI.Rect(SX+4,RY,SW-8,RowH-2,Aqua.CopyWithNewOpacity(.18f));
                 const FLinearColor Hue=FLinearColor::FromSRGBColor(L.House[C.Hue]);
                 UI.Rect(SX+Pad,RY+5,10,10,Hue);
-                const FString Hub=FolkLabel(M,V,V.Folk[C.Hub].Life.Id,false);
+                const FString Hub=FString::Printf(TEXT("%s"),*FolkLabel(M,V,V.Folk[C.Hub].Life.Id,false)); // words for the panel
                 const float HubX=SX+Pad+16+UI.Measure(TEXT("around "),L.StoryHeadU);
                 UI.Text(TEXT("around"),SX+Pad+16,RY+11,L.StoryHeadU,Ivory);
                 UI.Text(Hub,HubX,RY+11,L.StoryHeadU,Aqua);

@@ -1529,6 +1529,229 @@ bool FFolkNearCheck::RunTest(const FString& Params)
             TestTrue(TEXT("Card needs: shown rows are exactly those with a mood weight or a meter; hidden count right"),NeedRows>0&&ShownRows>0&&!ShownWrong&&!HiddenWrong);
         }
     }
+    // r. Circles, the groups that ties already make. Two villages aged CircleYears local years and the live map's first eight,
+    // each stepped CircleDays days. The test recomputes the circles by its own walk (every pair of the living, both regards,
+    // label propagation written here), checks the panel's numbers, identity and events by membership, and reports what the
+    // circles look like.
+    {
+        constexpr int CircleYears=20,CircleDays=40;
+        const auto Kept=P.Folk;
+        ON_SCOPE_EXIT{P.Folk=Kept;P.FolkVisit=-1;P.FolkNear.Reset();};
+        FFolkMap AgedMap;AgedMap.Found(P,2,Members);AgedMap.Advance(CircleYears*P.Folk->DaysPerYear);
+        const auto& Lw=FolkNearLaw;
+        int64 Checked=0,CircleWrong=0,OfWrong=0,EdgeWrong=0,EdgeMissing=0,Twice=0,SumWrong=0,Again=0,OrderWrong=0;
+        int64 PanelWrong=0,HubWrong=0,LeanWrong=0,HungryWrong=0,LinkWrong=0,Panels=0,Linked=0;
+        int64 Keeps=0,KeepWrong=0,EventsSeen=0,EventWrong=0,EventMissing=0;int EventKinds[int(ECircleEvent::Count)]{};
+        bool BytesSame=true;
+        // e. What circles look like.
+        struct FSet{FString Name;int Villages=0,Living=0,Circles=0,Alone=0,OneHouse=0,Blobs=0,Largest=0;TArray<int> Sizes;TArray<int> Lives;int Lasted=0;
+            int Leans=0,Beyond=0;double RealGap=0,RandomGap=0;};
+        FSet Sets[2];Sets[0].Name=TEXT("aged");Sets[1].Name=TEXT("live");
+        // The independent recomputation: every pair of the living, label propagation by this walk, parts, the filter.
+        auto Expect=[&](const FFolkMap& Map,int Vi,TConstArrayView<int32> Household,TArray<TArray<int32>>& Out,TArray<TPair<int32,int32>>& Edges){
+            const auto& S=Map.Villages[Vi];
+            const int Close=Map.Catalogue().Ties.Close;
+            TArray<int> Live;for(int A=0;A<S.Folk.Num();A++)if(S.Folk[A].Alive())Live.Add(A);
+            Live.Sort([&](int A,int B){return S.Folk[A].Life.Id<S.Folk[B].Life.Id;});
+            TMap<int,TArray<TPair<int,int>>> Nb;
+            for(int I=0;I<Live.Num();I++)for(int J=I+1;J<Live.Num();J++){
+                const auto& A=S.Folk[Live[I]];const auto& B=S.Folk[Live[J]];
+                const int Ab=Map.Regard(S,A,TieTarget(ETieTarget::Person,B.Life.Id),Live[J]),Ba=Map.Regard(S,B,TieTarget(ETieTarget::Person,A.Life.Id),Live[I]);
+                if(Ab<Close||Ba<Close)continue;
+                Nb.FindOrAdd(Live[I]).Add({Live[J],FMath::Min(Ab,Ba)});Nb.FindOrAdd(Live[J]).Add({Live[I],FMath::Min(Ab,Ba)});
+                Edges.Add({FMath::Min(A.Life.Id,B.Life.Id),FMath::Max(A.Life.Id,B.Life.Id)});
+            }
+            TMap<int,int32> Lab;for(const int A:Live)Lab.Add(A,S.Folk[A].Life.Id);
+            for(int Round=0;Round<Lw.CircleRounds;Round++){
+                bool Changed=false;
+                for(const int A:Live){
+                    const auto* List=Nb.Find(A);if(!List)continue;
+                    TMap<int32,int64> W;for(const auto& E:*List)W.FindOrAdd(Lab[E.Key])+=E.Value;
+                    int32 Best=Lab[A];int64 Top=-1;
+                    TArray<int32> Keys;W.GetKeys(Keys);Keys.Sort();
+                    for(const int32 K:Keys)if(W[K]>Top){Top=W[K];Best=K;}
+                    if(Best!=Lab[A]){Lab[A]=Best;Changed=true;}
+                }
+                if(!Changed)break;
+            }
+            TSet<int> Done;
+            for(const int A:Live){
+                if(Done.Contains(A))continue;
+                TArray<int> Part,Stack{A};Done.Add(A);
+                while(Stack.Num()){const int Q=Stack.Pop();Part.Add(Q);if(const auto* List=Nb.Find(Q))for(const auto& E:*List)if(!Done.Contains(E.Key)&&Lab[E.Key]==Lab[A]){Done.Add(E.Key);Stack.Add(E.Key);}}
+                TSet<int32> Homes;for(const int Q:Part)Homes.Add(Household.IsValidIndex(Q)&&Household[Q]?Household[Q]:-1-Q);
+                if(Part.Num()<Lw.CircleMinPeople||Homes.Num()<Lw.CircleMinHouseholds)continue;
+                TArray<int32> Ids;for(const int Q:Part)Ids.Add(S.Folk[Q].Life.Id);Ids.Sort();Out.Add(Ids);
+            }
+            Out.Sort([](const TArray<int32>& A,const TArray<int32>& B){return A[0]<B[0];});
+        };
+        auto Lists=[](const FFolkCircles& C){TArray<TArray<int32>> L;for(const auto& X:C.List)L.Add(X.Ids);L.Sort([](const TArray<int32>& A,const TArray<int32>& B){return A[0]<B[0];});return L;};
+        FRandomStream Draw(20261219); // the test's own stream, for the chance comparison only
+        for(int Set=0;Set<2;Set++){
+            FFolkMap W=Set==0?AgedMap:FFolkMap(*Kept);
+            const int Count=FMath::Min(Set==0?2:8,W.Villages.Num());
+            TArray<FFolkCircles> Mine;Mine.SetNum(Count);
+            TMap<int32,TPair<int,int>> Life[8]; // circle id -> first and last day seen
+            for(int Day=0;Day<CircleDays;Day++){
+                if(Day)W.Advance(W.Day+1);
+                P.Folk=MakeShared<FFolkMap>(W);
+                const auto& Map=*P.Folk;
+                const bool Deep=Day%10==0; // the brute-force recomputation on these days
+                // Read-only: the saved bytes before and after every village's circles are built.
+                TArray<uint8> Before;if(Deep)Before=Bytes(*P.Folk);
+                TArray<TArray<int32>> Homes;Homes.SetNum(Count);
+                for(int Vi=0;Vi<Count;Vi++){
+                    if(!Visit(Vi))continue;
+                    Homes[Vi]=P.FolkNear->Household;
+                    const FFolkCircles Prev=Mine[Vi];
+                    FFolkNear::Circle(Map,Vi,Homes[Vi],Mine[Vi]);
+                    const auto& C=Mine[Vi];
+                    const auto& S=Map.Villages[Vi];
+                    const int Close=Map.Catalogue().Ties.Close,Resent=Map.Catalogue().Ties.Resent;
+                    // b. Every edge has both regards at or above close; nobody in two; sizes and loners sum to the living.
+                    for(const auto& E:C.Edges){
+                        EdgeWrong+=Map.Regard(S,S.Folk[E.A],TieTarget(ETieTarget::Person,S.Folk[E.B].Life.Id),E.B)<Close||Map.Regard(S,S.Folk[E.B],TieTarget(ETieTarget::Person,S.Folk[E.A].Life.Id),E.A)<Close;
+                    }
+                    TSet<int32> Seen;int Sum=C.Alone;
+                    for(int I=0;I<C.List.Num();I++){Sum+=C.List[I].Members.Num();for(const int16 Q:C.List[I].Members){Twice+=Seen.Contains(S.Folk[Q].Life.Id);Seen.Add(S.Folk[Q].Life.Id);OfWrong+=C.Of[Q]!=I;}}
+                    SumWrong+=Sum!=S.Living;
+                    for(const auto& X:C.List){auto& L2=Life[Vi].FindOrAdd(X.Id,{Day,Day});L2.Value=Day;}
+                    // c. Identity and events by membership against the previous day's circles.
+                    if(Day){
+                        auto Shared=[&](const TArray<int32>& A,const TArray<int32>& B){int K=0;for(const int32 Id:A)K+=B.Contains(Id);return K;};
+                        auto Enough=[&](int K,int Of){return K>=FMath::Max(Lw.CircleEventPeople,FMath::CeilToInt(Lw.CircleEventShare*Of));};
+                        // An old circle whose best new circle keeps more than half of it, and is that new circle's best old, keeps its id.
+                        for(const auto& O:Prev.List){
+                            int Best=-1,Most=0;for(int I=0;I<C.List.Num();I++){const int K=Shared(O.Ids,C.List[I].Ids);if(K>Most){Most=K;Best=I;}}
+                            if(Best<0||Most*2<=O.Ids.Num())continue;
+                            int BackMost=0,Back=-1;for(const auto& O2:Prev.List){const int K=Shared(O2.Ids,C.List[Best].Ids);if(K*2>O2.Ids.Num()&&(K>BackMost||(K==BackMost&&O2.Id<Prev.List[Back].Id))){BackMost=K;Back=&O2-Prev.List.GetData();}}
+                            if(Back<0||Prev.List[Back].Id!=O.Id)continue;
+                            ++Keeps;KeepWrong+=C.List[Best].Id!=O.Id;
+                        }
+                        // Every carried id keeps more than half of its old members.
+                        for(const auto& N:C.List){const int O=Prev.Find(N.Id);if(O>=0)KeepWrong+=Shared(Prev.List[O].Ids,N.Ids)*2<=Prev.List[O].Ids.Num();}
+                        // Events recomputed: splits, merges, new, ended.
+                        TArray<TPair<int,int32>> Want;
+                        for(const auto& O:Prev.List){
+                            int Parts=0,Any=0;for(const auto& N:C.List)if(Enough(Shared(O.Ids,N.Ids),O.Ids.Num())){++Parts;++Any;}
+                            if(Parts>=2)Want.Add({int(ECircleEvent::Split),O.Id});
+                            if(!Any&&C.Find(O.Id)<0)Want.Add({int(ECircleEvent::Ended),O.Id});
+                        }
+                        for(const auto& N:C.List){
+                            int Parts=0;bool Seeded=false;
+                            for(const auto& O:Prev.List){const int K=Shared(O.Ids,N.Ids);Parts+=Enough(K,O.Ids.Num());Seeded|=Enough(K,N.Ids.Num());}
+                            if(Parts>=2)Want.Add({int(ECircleEvent::Merged),N.Id});
+                            if(Prev.Find(N.Id)<0&&!Seeded)Want.Add({int(ECircleEvent::New),N.Id});
+                        }
+                        TArray<TPair<int,int32>> Got;for(const auto& E:C.Events)if(E.Day==Map.Day)Got.Add({int(E.Kind),E.Circle});
+                        EventsSeen+=Got.Num();
+                        for(const auto& G:Got){EventWrong+=!Want.Contains(G);++EventKinds[G.Key];}
+                        for(const auto& Wt:Want)EventMissing+=!Got.Contains(Wt);
+                    }
+                    if(!Deep)continue;
+                    // a. The circles equal the recomputation; a second build gives the same.
+                    TArray<TArray<int32>> Want;TArray<TPair<int32,int32>> WantEdges;Expect(Map,Vi,Homes[Vi],Want,WantEdges);
+                    ++Checked;
+                    CircleWrong+=Lists(C)!=Want;
+                    {
+                        TArray<TPair<int32,int32>> Got;for(const auto& E:C.Edges)Got.Add({FMath::Min(S.Folk[E.A].Life.Id,S.Folk[E.B].Life.Id),FMath::Max(S.Folk[E.A].Life.Id,S.Folk[E.B].Life.Id)});
+                        Got.Sort([](const TPair<int32,int32>& A,const TPair<int32,int32>& B){return A.Key!=B.Key?A.Key<B.Key:A.Value<B.Value;});
+                        WantEdges.Sort([](const TPair<int32,int32>& A,const TPair<int32,int32>& B){return A.Key!=B.Key?A.Key<B.Key:A.Value<B.Value;});
+                        EdgeMissing+=Got!=WantEdges;
+                    }
+                    {FFolkCircles Fresh;FFolkNear::Circle(Map,Vi,Homes[Vi],Fresh);Again+=Lists(Fresh)!=Lists(C);}
+                    // d. The panel's numbers.
+                    double Mean[SoulAxes]{};int Lv=0;
+                    for(const auto& F:S.Folk)if(F.Alive()){++Lv;for(int A=0;A<SoulAxes;A++)Mean[A]+=F.Soul.Q[A];}
+                    for(double& A:Mean)A/=FMath::Max(1,Lv);
+                    TMap<int32,int16> SlotOf;for(int A=0;A<S.Folk.Num();A++)if(S.Folk[A].Alive())SlotOf.Add(S.Folk[A].Life.Id,int16(A));
+                    for(const auto& X:C.List){
+                        ++Panels;
+                        TSet<int32> Houses;double Mood=0,Soul[SoulAxes]{};
+                        for(const int32 Id:X.Ids){const auto& F=S.Folk[SlotOf[Id]];Houses.Add(F.House);Mood+=Map.MoodOf(S,F);for(int A=0;A<SoulAxes;A++)Soul[A]+=F.Soul.Q[A];}
+                        PanelWrong+=X.Members.Num()!=X.Ids.Num()||X.Houses!=Houses.Num()||!FMath::IsNearlyEqual(X.Mood,Mood/X.Ids.Num(),1e-9);
+                        // Hub: the most close regard from the others in the circle (edges inside), of equals the lowest id.
+                        int32 Hub=0;int64 HubIn=-1;
+                        for(const int32 Id:X.Ids){
+                            int64 In=0;
+                            for(const int32 O:X.Ids)if(O!=Id){
+                                const int16 A=SlotOf[O],B=SlotOf[Id];
+                                const int Ab=Map.Regard(S,S.Folk[A],TieTarget(ETieTarget::Person,Id),B),Ba=Map.Regard(S,S.Folk[B],TieTarget(ETieTarget::Person,O),A);
+                                if(Ab>=Close&&Ba>=Close)In+=Ab;
+                            }
+                            if(In>HubIn){HubIn=In;Hub=Id;}
+                        }
+                        HubWrong+=S.Folk[X.Hub].Life.Id!=Hub;
+                        // Leanings: the two axes of largest absolute difference from the village mean.
+                        TArray<int> Axes;for(int A=0;A<SoulAxes;A++)Axes.Add(A);
+                        Axes.Sort([&](int A,int B){const double Da=FMath::Abs(Soul[A]/X.Ids.Num()-Mean[A]),Db=FMath::Abs(Soul[B]/X.Ids.Num()-Mean[B]);return Da!=Db?Da>Db:A<B;});
+                        LeanWrong+=X.Lean[0]!=Axes[0]||X.Lean[1]!=Axes[1]||!FMath::IsNearlyEqual(X.LeanBy[0],Soul[Axes[0]]/X.Ids.Num()-Mean[Axes[0]],1e-6);
+                        // Hungriest household: the household with the most unfed days inside the circle (of equals the lowest key).
+                        TMap<int32,int> Unfed;for(const int32 Id:X.Ids){const int16 Q=SlotOf[Id];Unfed.FindOrAdd(Homes[Vi].IsValidIndex(Q)&&Homes[Vi][Q]?Homes[Vi][Q]:-1-Q)+=S.Folk[Q].Life.Lean;}
+                        int Top=0;for(const auto& U:Unfed)Top=FMath::Max(Top,U.Value);
+                        HungryWrong+=X.Unfed!=Top||(Top>0)!=(X.Hungry>=0);
+                    }
+                    // Warm and cold across pairs of circles, from every directed pair of the living.
+                    {
+                        TMap<uint32,TPair<int,int>> Want2;
+                        for(int A=0;A<S.Folk.Num();A++)for(int B=0;B<S.Folk.Num();B++){
+                            if(A==B||!S.Folk[A].Alive()||!S.Folk[B].Alive()||C.Of[A]<0||C.Of[B]<0||C.Of[A]==C.Of[B])continue;
+                            const int R=Map.Regard(S,S.Folk[A],TieTarget(ETieTarget::Person,S.Folk[B].Life.Id),B);
+                            const uint32 K=uint32(FMath::Min(C.Of[A],C.Of[B]))<<16|uint32(FMath::Max(C.Of[A],C.Of[B]));
+                            if(R>=Close)Want2.FindOrAdd(K).Key++;else if(R<=Resent)Want2.FindOrAdd(K).Value++;
+                        }
+                        LinkWrong+=Want2.Num()!=C.Links.Num();
+                        for(const auto& Lk:C.Links){const auto* Wn=Want2.Find(uint32(Lk.A)<<16|uint32(Lk.B));LinkWrong+=!Wn||Wn->Key!=Lk.Warm||Wn->Value!=Lk.Cold;++Linked;}
+                    }
+                    // e. On the first day: sizes, loners, one-house circles, leanings against random circles of the same size.
+                    if(Day==0){
+                        auto& St=Sets[Set];
+                        ++St.Villages;St.Living+=S.Living;St.Circles+=C.List.Num();St.Alone+=C.Alone;St.Blobs+=C.Blob;
+                        TArray<int> Living;for(int A=0;A<S.Folk.Num();A++)if(S.Folk[A].Alive())Living.Add(A);
+                        for(const auto& X:C.List){
+                            St.Sizes.Add(X.Members.Num());St.OneHouse+=X.Houses==1;St.Largest=FMath::Max(St.Largest,X.Members.Num());
+                            auto Gap=[&](TConstArrayView<int16> Who){double Best=0;for(int A=0;A<SoulAxes;A++){double Sm=0;for(const int16 Q:Who)Sm+=S.Folk[Q].Soul.Q[A];Best=FMath::Max(Best,FMath::Abs(Sm/Who.Num()-Mean[A]));}return Best;};
+                            const double Real=Gap(X.Members);
+                            int Above=0;double RandSum=0;
+                            for(int T=0;T<200;T++){
+                                TArray<int16> Pick;TArray<int> Pool=Living;
+                                for(int K=0;K<X.Members.Num();K++){const int J=Draw.RandRange(K,Pool.Num()-1);Swap(Pool[K],Pool[J]);Pick.Add(int16(Pool[K]));}
+                                const double G=Gap(Pick);RandSum+=G;Above+=G>=Real;
+                            }
+                            ++St.Leans;St.Beyond+=Above<10; // beyond chance at 5%
+                            St.RealGap+=Real;St.RandomGap+=RandSum/200;
+                        }
+                    }
+                    // Order of visits: the same circles built in reverse village order with fresh state.
+                    if(Day==0&&Vi==Count-1){
+                        for(int Vj=Count-1;Vj>=0;Vj--){FFolkCircles Fresh;FFolkNear::Circle(Map,Vj,Homes[Vj],Fresh);OrderWrong+=Lists(Fresh)!=Lists(Mine[Vj]);}
+                    }
+                }
+                if(Deep)BytesSame&=Before==Bytes(*P.Folk);
+            }
+            for(int Vi=0;Vi<Count;Vi++)for(const auto& L2:Life[Vi]){
+                // Lifetimes of the circles that ended before the last day (first seen after day 0 or not: days seen).
+                if(L2.Value.Value<CircleDays-1)Sets[Set].Lives.Add(L2.Value.Value-L2.Value.Key+1);else ++Sets[Set].Lasted;
+            }
+        }
+        for(const auto& St:Sets){
+            TArray<int> Sz=St.Sizes;Sz.Sort();TArray<int> Lv=St.Lives;Lv.Sort();
+            UE_LOG(LogTemp,Display,TEXT("Folk near circles_shape set=%s villages=%d living=%d circles=%d sizes_min=%d median=%d max=%d alone=%d (%.1f%%) one_house=%d several_houses=%d blobs=%d ended_within_%d_days=%d lifetime_median_days=%d lasted_all=%d leaning_real=%.1f random_same_size=%.1f beyond_chance_5pct=%d of %d"),
+                *St.Name,St.Villages,St.Living,St.Circles,Sz.Num()?Sz[0]:0,Sz.Num()?Sz[Sz.Num()/2]:0,St.Largest,St.Alone,100.*St.Alone/FMath::Max(1,St.Living),St.OneHouse,St.Circles-St.OneHouse,St.Blobs,
+                CircleDays,Lv.Num(),Lv.Num()?Lv[Lv.Num()/2]:0,St.Lasted,St.RealGap/FMath::Max(1,St.Leans),St.RandomGap/FMath::Max(1,St.Leans),St.Beyond,St.Leans);
+        }
+        UE_LOG(LogTemp,Display,TEXT("Folk near circles checked=%lld wrong=%lld edges_wrong=%lld edges_missing=%lld in_two=%lld of_wrong=%lld sum_wrong=%lld second_build_differs=%lld visit_order_differs=%lld identical_bytes=%d"),
+            Checked,CircleWrong,EdgeWrong,EdgeMissing,Twice,OfWrong,SumWrong,Again,OrderWrong,BytesSame);
+        UE_LOG(LogTemp,Display,TEXT("Folk near circles_identity kept=%lld keep_wrong=%lld events=%lld (split %d, merged %d, new %d, ended %d) wrong=%lld missing=%lld"),
+            Keeps,KeepWrong,EventsSeen,EventKinds[0],EventKinds[1],EventKinds[2],EventKinds[3],EventWrong,EventMissing);
+        UE_LOG(LogTemp,Display,TEXT("Folk near circles_panel circles=%lld wrong=%lld hub_wrong=%lld lean_wrong=%lld hungry_wrong=%lld circle_pairs=%lld link_wrong=%lld"),
+            Panels,PanelWrong,HubWrong,LeanWrong,HungryWrong,Linked,LinkWrong);
+        TestTrue(TEXT("Circles equal the recomputation from every pair's regard, on a second build and in any village order"),Checked>=40&&!CircleWrong&&!EdgeMissing&&!Again&&!OrderWrong);
+        TestTrue(TEXT("Every edge is close both ways; nobody is in two circles; circles and loners sum to the living"),!EdgeWrong&&!Twice&&!OfWrong&&!SumWrong);
+        TestTrue(TEXT("A circle keeping most of its members keeps its id; every reported split, merge, new and ended circle is true by membership"),Keeps>0&&!KeepWrong&&!EventWrong&&!EventMissing);
+        TestTrue(TEXT("Circle panel numbers equal recomputation"),Panels>0&&!PanelWrong&&!HubWrong&&!LeanWrong&&!HungryWrong&&!LinkWrong);
+        TestTrue(TEXT("Building circles leaves the saved bytes identical"),BytesSame);
+    }
     P.FolkVisit=-1;P.FolkNear.Reset();P.FolkScreen=FIntPoint(0,0);
     // f. CPU cost: positions per frame, the replan when a night falls and when a day turns, and the picture (discs,
     // house rings, family lines, the hover pick) through the fitted camera, for a village of 250 and one of 2,000.
@@ -1747,6 +1970,31 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                         for(int F=0;F<100;F++){FFolkNear::Headlines(Map,0,0,N.Headline);FFolkNear::Logs(Map,0,Mindful,N.Log);}
                         BestCheck=FMath::Min(BestCheck,(FPlatformTime::Seconds()-T1)*1000./100);
                     }
+                    // Circles: built at a day turn (best of three), and a frame coloured by circle with the ties inside and halos.
+                    double BestCircle=1e9,BestCircleFrame=1e9;int CircleEdges=0;
+                    for(int Run=0;Run<3;Run++){
+                        N.Circles=FFolkCircles();
+                        const double T2=FPlatformTime::Seconds();
+                        FFolkNear::Circle(Map,0,N.Household,N.Circles);
+                        BestCircle=FMath::Min(BestCircle,(FPlatformTime::Seconds()-T2)*1000.);
+                    }
+                    {
+                        const EFolkTint WasTint=N.Tint;N.Tint=EFolkTint::Circle;
+                        for(int Run=0;Run<3;Run++){
+                            const double T3=FPlatformTime::Seconds();
+                            for(int F=0;F<30;F++){
+                                N.Screen(E,N.Discs);
+                                Illumination::FBrush Brush(1.f,N.Discs.Num()*FMath::Max(6,L.DiscSides)*4+8192);
+                                FFolkNearPainted Out;
+                                PaintFolkNear(Brush,1.f,FVector2D(1280,720),N,nullptr,-1,EFolkLines::Family,nullptr,&Out);
+                                CircleEdges=Out.CircleEdges;
+                            }
+                            BestCircleFrame=FMath::Min(BestCircleFrame,(FPlatformTime::Seconds()-T3)*1000./30);
+                        }
+                        N.Tint=WasTint;
+                    }
+                    UE_LOG(LogTemp,Display,TEXT("Folk near draw_cost_circles living=%d circles=%d edges=%d candidates=%d rounds=%d circle_build_ms=%.4f frame_coloured_by_circle_with_ties_and_halos_ms=%.4f edges_painted=%d"),
+                        N.Living,N.Circles.List.Num(),N.Circles.Edges.Num(),N.Circles.Candidates,N.Circles.Rounds,BestCircle,BestCircleFrame,CircleEdges);
                     UE_LOG(LogTemp,Display,TEXT("Folk near draw_cost_stories living=%d stories=%d story_build_ms=%.4f headline_and_log_check_per_frame_ms=%.5f"),N.Living,N.Stories.List.Num(),BestStory,BestCheck);
                 }
                 UE_LOG(LogTemp,Display,TEXT("Folk near draw_cost_mind living=%d card_read_ms=%.4f remembered=%d mood_colour_rebuild_ms=%.4f frame_with_mood_colour_memory_lines_and_marks_at_cap_ms=%.4f memory_lines=%d marks=%d"),
