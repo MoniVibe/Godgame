@@ -11,7 +11,7 @@
       { "option": "court", "low": -40, "high": 30 },
       { "option": "explore", "low": 0, "high": 30 },
       { "option": "share-food", "low": 0, "high": 40 },
-      { "option": "give-food", "low": 0, "high": 40 }
+      { "option": "give-food", "low": 0, "high": 20 }
     ],
     "rules": [
       { "rule": "foraging", "low": 0.92, "high": 1.05 },
