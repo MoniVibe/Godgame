@@ -123,8 +123,11 @@ inline constexpr FFolkNearLaw FolkNearLaw{};
 enum class EFolkTint:uint8 { None,House,Doing,Hunger,Standing,Regard,HouseRegard,Count };
 // What the lines from the selected person show.
 enum class EFolkLines:uint8 { Family,Regard,Both,Count };
-// The label of a person on screen. Ids now; names replace them here when the simulation stores them.
-FString FolkLabel(const FFolk& F);
+// The label of a person on screen, through the simulation's name function (FolkNames.h): "Mira Velkwick #6602", or the bare
+// name without the id where there is no room. A house by its name ("Velkwick"). Words only: nothing that places, picks or
+// decides reads them.
+FString FolkLabel(const FFolkMap& M,const FSettlement& V,int32 Id,bool WithId=true);
+FString FolkHouseLabel(const FFolkMap& M,const FSettlement& V,int32 Founder);
 // A line from the selected person. Each kind reads one stored link (FFolkNear::Stored states which).
 enum class EFolkLink:uint8 { Partner,Mother,Father,Child,Keeper,Kept,With,Asked,Count };
 static_assert(int(EFolkLink::Count)==FFolkNearLaw::LinkKinds,"one colour per kind of link");
@@ -323,6 +326,7 @@ struct FFolkNear
     static int Named(const FFolkEvent& E,int32 Ids[2]);
     // The few plain words a mark shows.
     static FString Words(const FFolkMap& M,const FSettlement& V,const FFolkEvent& E);
+    static FString Happened(const FFolkMap& M,const FSettlement& V,const FFolkEvent& E); // the words without the names
     // One step: plans goals when the village, its day, night or the colour key changes, then walks.
     void Tick(const FFolkMap& M,int Village,bool Night,EFolkTint Tint,double Seconds);
     void Reset(){*this=FFolkNear();}

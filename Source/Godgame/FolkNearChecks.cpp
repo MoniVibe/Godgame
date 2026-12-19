@@ -1,5 +1,6 @@
 #include "Folk.h"
 #include "FolkNear.h"
+#include "FolkNames.h"
 #include "Genesis.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -960,8 +961,9 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                         ++Dead;
                         const auto& R=V.Dead[Q.Row];
                         const FString Words=FFolkNear::TreeWords(*P.Folk,V,N.Tree,FFolkNear::PickTree(N.TreeAt,N.TreeRadius,N.TreeAt[I]));
-                        const FString Want=FString::Printf(TEXT("#%d    born day %d (year %d),  died day %d (year %d),  aged %d:  "),R.Id,R.Born,R.Born/Year,R.Died,R.Died/Year,(R.Died-R.Born)/Year);
-                        DeadWrong+=!Took||P.FolkPerson!=-1||R.Id!=Q.Id||!Words.StartsWith(Want);
+                        // The ledger row: the simulation's name for them first, then their days.
+                        const FString Want=FString::Printf(TEXT("    born day %d (year %d),  died day %d (year %d),  aged %d"),R.Born,R.Born/Year,R.Died,R.Died/Year,(R.Died-R.Born)/Year);
+                        DeadWrong+=!Took||P.FolkPerson!=-1||R.Id!=Q.Id||!Words.StartsWith(FolkName(P.Folk->Catalogue(),V,R.Id))||!Words.EndsWith(Want);
                     }
                 }
                 // Clear ground in the panel: the corners, far from every node.

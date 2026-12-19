@@ -7,10 +7,14 @@
 #include "HAL/PlatformTime.h"
 #include "Algo/Unique.h"
 #include "Algo/StableSort.h"
+#include "FolkNames.h"
 
 namespace
 {
 using namespace Biosphere;
+// Death causes in a word, EDeath order. A second copy of the feed's words (FolkView.cpp DeathNames, out of reach in its file).
+const TCHAR* CauseWords[]={TEXT("starved"),TEXT("cold"),TEXT("old age"),TEXT("mishap"),TEXT("taken"),TEXT("injury"),TEXT("worn out"),TEXT("sickness")};
+static_assert(UE_ARRAY_COUNT(CauseWords)==int(EDeath::Count));
 // Integer hash: stable on every build, no random stream.
 uint32 Stir(uint32 A,uint32 B)
 {
@@ -23,8 +27,6 @@ FVector2D Polar(double R,double A){return FVector2D(R*FMath::Cos(A),R*FMath::Sin
 FVector2D Ring(uint32 Key,int32 Id,uint32 Salt,double R){return Polar(R,2.*UE_DOUBLE_PI*Unit(Stir(Stir(Key,uint32(Id)),Salt)));}
 enum ESalt:uint32 { HomeSalt=1,SpotSalt=2,SeatSalt=3,BesideSalt=4,ForageSalt=5,CourtSalt=6 };
 // A death's cause in the words the village panel uses (FolkView.cpp keeps the same list for its feed).
-const TCHAR* CauseWords[]={TEXT("starved"),TEXT("cold"),TEXT("old age"),TEXT("mishap"),TEXT("taken"),TEXT("injury"),TEXT("worn out"),TEXT("sickness")};
-static_assert(UE_ARRAY_COUNT(CauseWords)==int(EDeath::Count));
 // A place a group is put down round, with the radius of its leader: the spiral search for it resumes where the last
 // search for the same place and radius ended, since a spot taken once stays taken while a plan is laid.
 // Solves the 2x2 system [Je Jn] x = V.
@@ -519,7 +521,8 @@ void FFolkNear::Family(const FFolkMap& M,int Village,int Slot,FFolkFamily& Out)
     Out.Parents=Out.Count(EFolkLink::Mother)+Out.Count(EFolkLink::Father);
     for(const auto& D:V.Dead)Out.LineDead+=D.House==F.House;
 }
-FString FolkLabel(const FFolk& F){return FString::Printf(TEXT("#%d"),F.Life.Id);}
+FString FolkLabel(const FFolkMap& M,const FSettlement& V,int32 Id,bool WithId){return FolkName(M.Catalogue(),V,Id,WithId);}
+FString FolkHouseLabel(const FFolkMap& M,const FSettlement& V,int32 Founder){return FolkHouse(M.Catalogue(),V,Founder);}
 void FFolkNear::Webs(const FFolkMap& M,int InVillage,int Slot,FFolkWeb& Out)
 {
     // One pass over the village's tie list: the ties the person holds toward living people (and their god), and the ties
@@ -628,6 +631,14 @@ int FFolkNear::Named(const FFolkEvent& E,int32 Ids[2])
 }
 FString FFolkNear::Words(const FFolkMap& M,const FSettlement& V,const FFolkEvent& E)
 {
+    // The person it names first, by name (the simulation's name function), then what happened in a few words.
+    FString Who;
+    {int32 Ids[2];const int N=Named(E,Ids);for(int I=0;I<N;I++)Who+=(I?TEXT(",  "):TEXT(""))+FolkLabel(M,V,Ids[I],false);}
+    const FString What=Happened(M,V,E);
+    return Who.IsEmpty()?What:Who+TEXT(":  ")+What;
+}
+FString FFolkNear::Happened(const FFolkMap& M,const FSettlement& V,const FFolkEvent& E)
+{
     const auto& R=M.Catalogue();
     auto Study=[](int S){return S<Matter::StudyCount?Matter::Studies[S]->Property:TEXT("?");};
     auto Illness=[&](int I){return R.Body.Illnesses.IsValidIndex(I)?R.Body.Illnesses[I].Label.ToLower():FString(TEXT("?"));};
@@ -638,9 +649,9 @@ FString FFolkNear::Words(const FFolkMap& M,const FSettlement& V,const FFolkEvent
         const auto* Parts=R.Body.Plans.IsValidIndex(Plan)?&R.Body.Plans[Plan].Parts:nullptr;
         return Parts&&Parts->IsValidIndex(P)?(*Parts)[P].Label.ToLower():FString(TEXT("?"));
     };
-    auto Group=[](int32 Target){
+    auto Group=[&](int32 Target){
         switch(TieKind(Target)){
-        case ETieTarget::House: return FString::Printf(TEXT(" to house #%d"),TieId(Target));
+        case ETieTarget::House: return TEXT(" to house ")+FolkHouseLabel(M,V,TieId(Target));
         case ETieTarget::Village: return FString(TEXT(" to the village"));
         case ETieTarget::God: return FString::Printf(TEXT(" to god %d"),TieId(Target));
         default: return FString();
@@ -961,16 +972,14 @@ FString FFolkNear::TreeWords(const FFolkMap& M,const FSettlement& V,const FFolkT
     const int Year=FMath::Max(1,M.DaysPerYear);
     if(N.Row>=0&&V.Dead.IsValidIndex(N.Row)){
         const auto& D=V.Dead[N.Row];
-        FString Line=FString::Printf(TEXT("#%d    born day %d (year %d),  died day %d (year %d),  aged %d:  %s"),D.Id,D.Born,D.Born/Year,D.Died,D.Died/Year,
-            (D.Died-D.Born)/Year,D.Cause<UE_ARRAY_COUNT(CauseWords)?CauseWords[D.Cause]:TEXT("?"));
-        const auto& R=M.Catalogue();
-        if(D.Failed!=255&&R.Body.Capacities.IsValidIndex(D.Failed))Line+=FString::Printf(TEXT(", %s failed"),*R.Body.Capacities[D.Failed].Label.ToLower());
-        return Line;
+        // The ledger row: name, how they died (the death event's words), then their days.
+        FFolkEvent E;E.Day=D.Died;E.Who=D.Id;E.Kind=EFolkEvent::Death;E.Detail=D.Cause;
+        return FString::Printf(TEXT("%s:  %s    born day %d (year %d),  died day %d (year %d),  aged %d"),*FolkLabel(M,V,D.Id),*Happened(M,V,E),D.Born,D.Born/Year,D.Died,D.Died/Year,(D.Died-D.Born)/Year);
     }
     if(!V.Folk.IsValidIndex(N.Slot)||!V.Folk[N.Slot].Alive())return FString();
     const auto& F=V.Folk[N.Slot];
-    return FString::Printf(TEXT("%s    %d years    %s"),*FolkLabel(F),M.Age(F)/Year,
-        N.Outside?*FString::Printf(TEXT("partner, of house #%d"),F.House):F.Life.Id==Tree.Founder?TEXT("founder, living    /    click to select"):TEXT("living    /    click to select"));
+    return FString::Printf(TEXT("%s    %d years    %s"),*FolkLabel(M,V,F.Life.Id),M.Age(F)/Year,
+        N.Outside?*FString::Printf(TEXT("partner, of house %s"),*FolkHouseLabel(M,V,F.House)):F.Life.Id==Tree.Founder?TEXT("founder, living    /    click to select"):TEXT("living    /    click to select"));
 }
 FBox2D FFolkNear::Clear(TConstArrayView<FBox2D> Placed,FBox2D Box,float Step,int Tries)
 {
@@ -1571,7 +1580,7 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
     if(Close&&Chosen)if(const auto* D=DiscOf(FolkPerson)){
         TagAt=D->C/UI.U;
         TagR=L.SelectRingU(float(D->WidthPx()/UI.U));
-        Tag=FolkLabel(V.Folk[FolkPerson])+(FolkFollow?TEXT("  following"):TEXT(""));
+        Tag=FolkLabel(M,V,V.Folk[FolkPerson].Life.Id)+(FolkFollow?TEXT("  following"):TEXT(""));
         Placed.Add(FBox2D(TagAt-FVector2D(TagR+2),TagAt+FVector2D(TagR+2)));
         Placed.Add(FBox2D(FVector2D(TagAt.X+TagR+6,TagAt.Y-12),FVector2D(TagAt.X+TagR+22+UI.Measure(Tag,15),TagAt.Y+12)));
     }
@@ -1601,22 +1610,22 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
         const float PX=Theme.Margin,PW=UI.W-2*Theme.Margin,PH=L.TreeU,PY=UI.H-L.DockU-8-PH,Pad=14;
         UI.Card(PX,PY,PW,PH,Gold);FolkCovers.Add(FBox2D(FVector2D(PX,PY)*UI.U,FVector2D(PX+PW,PY+PH)*UI.U));
         // The card.
-        auto Ids=[](const TArray<TPair<int32,int>>& List){
+        auto Ids=[&](const TArray<TPair<int32,int>>& List){
             if(List.IsEmpty())return FString(TEXT("none"));
             FString S;
-            for(int K=0;K<FMath::Min(4,List.Num());K++)S+=FString::Printf(TEXT("%s#%d (%d)"),K?TEXT(",  "):TEXT(""),List[K].Key,List[K].Value);
+            for(int K=0;K<FMath::Min(4,List.Num());K++)S+=FString::Printf(TEXT("%s%s (%d)"),K?TEXT(",  "):TEXT(""),*FolkHouseLabel(M,V,List[K].Key),List[K].Value);
             if(List.Num()>4)S+=FString::Printf(TEXT(",  %d more"),List.Num()-4);
             return S;
         };
-        FString Founder=Tree.FounderSlot>=0?FString::Printf(TEXT("#%d, living"),Tree.Founder)
-            :Tree.FounderRow>=0?FString::Printf(TEXT("#%d, died year %d"),Tree.Founder,V.Dead[Tree.FounderRow].Died/FMath::Max(1,M.DaysPerYear))
+        FString Founder=Tree.FounderSlot>=0?FString::Printf(TEXT("%s, living"),*FolkLabel(M,V,Tree.Founder))
+            :Tree.FounderRow>=0?FString::Printf(TEXT("%s, died year %d"),*FolkLabel(M,V,Tree.Founder),V.Dead[Tree.FounderRow].Died/FMath::Max(1,M.DaysPerYear))
             :FString::Printf(TEXT("#%d, not in this village's ledger"),Tree.Founder);
         FString Heir;
         if(!Tree.HeirRows)Heir=TEXT("the granary (no heir rows)");
         else if(Tree.Heirs.IsEmpty())Heir=TEXT("the granary");
         else{
-            Heir=FolkLabel(V.Folk[Tree.Heirs[0]]);
-            for(int K=1;K<FMath::Min(3,Tree.Heirs.Num());K++)Heir+=(K==1?TEXT(",  then "):TEXT(", "))+FolkLabel(V.Folk[Tree.Heirs[K]]);
+            Heir=FolkLabel(M,V,V.Folk[Tree.Heirs[0]].Life.Id);
+            for(int K=1;K<FMath::Min(3,Tree.Heirs.Num());K++)Heir+=(K==1?TEXT(",  then "):TEXT(", "))+FolkLabel(M,V,V.Folk[Tree.Heirs[K]].Life.Id,false);
         }
         const FString Lines[]={
             FString::Printf(TEXT("founder %s"),*Founder),
@@ -1625,8 +1634,8 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
             FString::Printf(TEXT("toward the house:  %d warm,  %d cold"),Tree.Warm,Tree.Cold),
             FString::Printf(TEXT("resents  %s"),*Ids(Tree.Resents)),
             FString::Printf(TEXT("resented by  %s"),*Ids(Tree.ResentedBy)),
-            FString::Printf(TEXT("heir of %s:  %s"),*FolkLabel(V.Folk[FolkPerson]),*Heir)};
-        UI.Text(FString::Printf(TEXT("House #%d"),Tree.House),PX+Pad,PY+Pad+10,Theme.Head-6,Ivory,0,L.TreeCardU-Pad*2);
+            FString::Printf(TEXT("heir of %s:  %s"),*FolkLabel(M,V,V.Folk[FolkPerson].Life.Id,false),*Heir)};
+        UI.Text(FString::Printf(TEXT("House %s"),*FolkHouseLabel(M,V,Tree.House)),PX+Pad,PY+Pad+10,Theme.Head-6,Ivory,0,L.TreeCardU-Pad*2);
         for(int K=0;K<int(UE_ARRAY_COUNT(Lines));K++)UI.Text(Lines[K],PX+Pad,PY+Pad+40+K*24,14,Ivory,0,L.TreeCardU-Pad*2);
         UI.Line(PX+L.TreeCardU,PY+Pad,PX+L.TreeCardU,PY+PH-Pad,Slate.CopyWithNewOpacity(.3f));
         // The tree.
@@ -1652,7 +1661,7 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
     // The hovered person: label, age and what they are doing, beside the pointer.
     if(Close&&V.Folk.IsValidIndex(FolkHover)&&V.Folk[FolkHover].Alive()){
         const auto& F=V.Folk[FolkHover];
-        const FString Hovered=FString::Printf(TEXT("%s    %d years    %s"),*FolkLabel(F),M.Age(F)/FMath::Max(1,M.DaysPerYear),*DoingWord(M,F));
+        const FString Hovered=FString::Printf(TEXT("%s    %d years    %s"),*FolkLabel(M,V,F.Life.Id),M.Age(F)/FMath::Max(1,M.DaysPerYear),*DoingWord(M,F));
         const float Wd=UI.Measure(Hovered,L.TagU)+20,Hd=26;
         const float X=FMath::Clamp(float(FolkPointer.X/UI.U)+16,0.f,UI.W-Wd),Y=FMath::Clamp(float(FolkPointer.Y/UI.U)+18,0.f,UI.H-L.DockU-Hd);
         UI.Rect(X,Y,Wd,Hd,Ink);UI.Line(X,Y+Hd,X+Wd,Y+Hd,Aqua,1.5f);
@@ -1674,7 +1683,7 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
         switch(Near.Tint){
         case EFolkTint::House:
             // The leading houses by standing, in rank order: rank, house, standing, living; a click selects its most regarded.
-            for(int G=0;G<Near.Houses.Num();G++)Items.Add({L.House[G],FString::Printf(TEXT("%d.  #%d   standing %lld,  %d living"),G+1,Near.Houses[G].House,
+            for(int G=0;G<Near.Houses.Num();G++)Items.Add({L.House[G],FString::Printf(TEXT("%d.  %s   standing %lld,  %d living"),G+1,*FolkHouseLabel(M,V,Near.Houses[G].House),
                 Near.Houses[G].Standing,Near.Houses[G].Living),ESwatch::Disc,Near.Houses[G].House});
             Items.Add({L.House[FFolkNearLaw::Tints-1],TEXT("other houses"),ESwatch::Disc});
             break;
@@ -1691,7 +1700,7 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
             for(int K=0;K<FFolkNearLaw::ScaleStops;K++)Items.Add({L.RegardScale[K],Range(K,-Max,Max),K==0?ESwatch::Bar:K==FFolkNearLaw::ScaleStops-1?ESwatch::Dot:ESwatch::Disc});
             if(Near.Tint==EFolkTint::HouseRegard){
                 int Holders=0;for(int S=0;S<Near.Holds.Num();S++)Holders+=Near.Holds[S]&&Near.Marks[S].Id;
-                Items.Add({L.Plain,FString::Printf(TEXT("no tie toward house #%d:  %d"),Near.ShadedFor,Near.Living-Holders),ESwatch::Disc});
+                Items.Add({L.Plain,FString::Printf(TEXT("no tie toward house %s:  %d"),*FolkHouseLabel(M,V,Near.ShadedFor),Near.Living-Holders),ESwatch::Disc});
             }
             break;
         }
@@ -1735,8 +1744,8 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
         static_assert(UE_ARRAY_COUNT(ShowNames)==int(EFolkLines::Count));
         UI.Text(FString::Printf(TEXT("%d circles, one per living person    /    colour: %s    /    lines: %s    /    days x%d"),Near.Living,TintNames[int(Near.Tint)],
             ShowNames[int(Show)],L.DayRates[FMath::Min<int>(FolkRate,FFolkNearLaw::Rates-1)]),X+Pad,Y+Pad+Row*.5f,Size+1,Ivory,0,Width-Pad*2);
-        const FString Second=Chosen?FString::Printf(TEXT("%s:  %d children living,  %d parents living    /    house #%d:  %d living,  %d of its line dead"),
-                *FolkLabel(V.Folk[FolkPerson]),Near.Kin.Children,Near.Kin.Parents,Near.Kin.House,Near.Kin.Members.Num(),Near.Kin.LineDead)
+        const FString Second=Chosen?FString::Printf(TEXT("%s:  %d children living,  %d parents living    /    house %s:  %d living,  %d of its line dead"),
+                *FolkLabel(M,V,V.Folk[FolkPerson].Life.Id),Near.Kin.Children,Near.Kin.Parents,*FolkHouseLabel(M,V,Near.Kin.House),Near.Kin.Members.Num(),Near.Kin.LineDead)
             :FString::Printf(TEXT("%s    /    marker %.0f m wide, larger than a body    /    C next colour"),Near.Night?TEXT("night, everyone at home"):TEXT("day"),L.AdultMarkerM*2);
         UI.Text(Second,X+Pad,Y+Pad+Row*1.5f,Size,Chosen?Ivory:Slate,0,Width-Pad*2);
         if(Chosen){
