@@ -868,6 +868,19 @@ void FFolkNear::Trees(const FFolkMap& M,int InVillage,int Slot,FFolkTree& Out)
         else if(Q.Parent>=0)Kids[Q.Parent].Add(K);
         else Roots.Add(K);
     }
+    // A root with no children of its own drawn under it that is the other parent of someone drawn (a founding couple both
+    // of the house) stands beside that someone's tree parent, in the same generation, instead of alone at the edge.
+    for(int R=Roots.Num()-1;R>=0;R--){
+        const int32 K=Roots[R];
+        if(!Kids[K].IsEmpty()||PartnerOf[K]>=0)continue;
+        const int32 Id=Out.Nodes[K].Id;
+        for(int C=0;C<Own;C++){
+            const auto& Q=Out.Nodes[C];
+            if((Q.Mother!=Id&&Q.Father!=Id)||Q.Parent<0||Q.Parent==K)continue;
+            if(PartnerOf[Q.Parent]<0&&Out.Nodes[Q.Parent].Gen==Out.Nodes[K].Gen){PartnerOf[Q.Parent]=K;Roots.RemoveAt(R);}
+            break;
+        }
+    }
     TArray<double> Wide,From;Wide.Init(0,N);From.Init(0,N);
     TArray<int32> Order;for(int K=0;K<Own;K++)Order.Add(K);
     Algo::StableSortBy(Order,[&](int32 K){return Out.Nodes[K].Gen;}); // parents before their children
@@ -878,7 +891,9 @@ void FFolkNear::Trees(const FFolkMap& M,int InVillage,int Slot,FFolkTree& Out)
     }
     double Left=0;
     for(const int32 R:Roots){From[R]=Left;Left+=Wide[R];}
+    TArray<uint8> Beside;Beside.Init(0,N);for(int K=0;K<N;K++)if(PartnerOf[K]>=0)Beside[PartnerOf[K]]=1;
     for(const int32 K:Order){
+        if(Beside[K])continue; // placed by the one they stand beside
         const double Mid=From[K]+.5*Wide[K];
         const int32 P=PartnerOf[K];
         Out.Nodes[K].X=P>=0?Mid-.5:Mid;
@@ -1014,7 +1029,7 @@ int PaintFolkTree(Illumination::FBrush& Brush,const FFolkNear& Near,const FFolkT
         if(J.Partner){Brush.Stroke(A,B,Rim,W+2.f);Brush.Stroke(A,B,Pair,W);continue;}
         const float Mid=float(A.Y+.55*(B.Y-A.Y));
         const FVector2D P1(A.X,Mid),P2(B.X,Mid);
-        Brush.Stroke(A,P1,Line,W);Brush.Stroke(P1,P2,Line,W);Brush.Stroke(P2,B,Line,W);
+        Brush.Stroke(A+FVector2D(0,Radius),P1,Line,W);Brush.Stroke(P1,P2,Line,W);Brush.Stroke(P2,B-FVector2D(0,Radius),Line,W); // from rim to rim, clear of hollow nodes
     }
     int Painted=0;
     for(int K=0;K<Tree.Nodes.Num()&&K<At.Num();K++){
@@ -1327,7 +1342,14 @@ FVector2D AGenesis::FolkOpenCentre() const
     using namespace Biosphere;
     const auto& L=FolkNearLaw;
     const double W=FolkScreen.X>0?FolkScreen.X:1280,H=FolkScreen.Y>0?FolkScreen.Y:720,D=Illumination::Theme.DesignHeight;
-    return FVector2D(.5*W,H*.5*((Illumination::Theme.Margin+L.BandU+L.FitGapU)+FolkOpenBottom())/D);
+    return FVector2D(.5*W,H*.5*(FolkOpenTop()+FolkOpenBottom())/D);
+}
+float AGenesis::FolkOpenTop() const
+{
+    // The open area's upper edge in design units: below the top band, or below the legend as last drawn where it is taller.
+    using namespace Biosphere;
+    const auto& L=FolkNearLaw;
+    return FMath::Max(Illumination::Theme.Margin+L.BandU,FolkLegendBottomU)+L.FitGapU;
 }
 float AGenesis::FolkOpenBottom() const
 {
@@ -1418,7 +1440,7 @@ Biosphere::FFolkNearFit AGenesis::FitFolkNear() const
     const double Aspect=FolkScreen.X>0&&FolkScreen.Y>0?double(FolkScreen.X)/FolkScreen.Y:16./9.;
     const double DesignH=Illumination::Theme.DesignHeight,DesignW=DesignH*Aspect;
     const double X0=Illumination::Theme.Margin/DesignW,X1=1.-X0;
-    const double Y0=(Illumination::Theme.Margin+L.BandU+L.FitGapU)/DesignH,Y1=FolkOpenBottom()/DesignH;
+    const double Y0=FolkOpenTop()/DesignH,Y1=FolkOpenBottom()/DesignH;
     const double AimE=.5*(Lo.X+Hi.X);
     auto Frame=[&](double H,double AimN,FVector2D& Min,FVector2D& Max){
         const auto E=FolkEye(H,FVector2D(AimE,AimN));
@@ -1702,7 +1724,7 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
         Lay(Items,ItemRows);Lay(Links,LinkRows);
         const int Head=Chosen?3:2;
         const float Height=Pad*2+Row*Head+(ItemRows.Num()+LinkRows.Num())*Row;
-        UI.Card(X,Y,Width,Height,Aqua);FolkCovers.Add(FBox2D(FVector2D(X,Y)*UI.U,FVector2D(X+Width,Y+Height)*UI.U));
+        UI.Card(X,Y,Width,Height,Aqua);FolkCovers.Add(FBox2D(FVector2D(X,Y)*UI.U,FVector2D(X+Width,Y+Height)*UI.U));FolkLegendBottomU=Y+Height;
         static const TCHAR* ShowNames[]={TEXT("family"),TEXT("regard"),TEXT("both")};
         static_assert(UE_ARRAY_COUNT(ShowNames)==int(EFolkLines::Count));
         UI.Text(FString::Printf(TEXT("%d circles, one per living person    /    colour: %s    /    lines: %s    /    days x%d"),Near.Living,TintNames[int(Near.Tint)],

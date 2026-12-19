@@ -1359,18 +1359,19 @@ public:
                 World->AdvanceFolk(World->SystemDays);
                 auto& Near=World->FolkNear;
                 if(Frame==-2){
-                    // Of the adults with a living child, the one whose house has the most generations, then the most members.
+                    // Of the adults with a living child, one whose house is at least DeepGenerations deep, with the most ties toward it.
                     const auto& Map=*World->Folk;
                     const auto& V=Map.Villages[World->FolkVisit];
-                    int Pick=INDEX_NONE,Gens=-1,Size=-1;
-                    TSet<int32> Tried;
+                    constexpr int DeepGenerations=5; // generations that count as deep for the pick
+                    int Pick=INDEX_NONE,Gens=-1,Size=-1,Most=-1;
                     for(int I=0;I<V.Folk.Num();I++){
                         const auto& F=V.Folk[I];
                         if(!F.Alive()||!Map.Adult(F))continue;
                         bool Child=false;for(int B=0;B<V.Folk.Num()&&!Child;B++)Child=FFolkNear::Stored(Map,V,EFolkLink::Child,I,B);
                         if(!Child)continue;
                         FFolkTree Tr;FFolkNear::Trees(Map,World->FolkVisit,I,Tr);
-                        if(Tr.Generations>Gens||(Tr.Generations==Gens&&Tr.Members>Size)){Gens=Tr.Generations;Size=Tr.Members;Pick=I;}
+                        const int Deep=FMath::Min(Tr.Generations,DeepGenerations),Held=Tr.Warm+Tr.Cold; // deep enough, then most regarded, then largest
+                        if(Deep>Gens||(Deep==Gens&&(Held>Size||(Held==Size&&Tr.Members>Most)))){Gens=Deep;Size=Held;Most=Tr.Members;Pick=I;}
                     }
                     if(Pick<0){Test->AddError(TEXT("No adult with a living child"));return true;}
                     World->FolkPerson=Pick;World->FolkJournal=true;
