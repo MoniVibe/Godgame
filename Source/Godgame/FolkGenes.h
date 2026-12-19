@@ -15,7 +15,9 @@ struct FFolkCaps { static constexpr int Genes=16,Traits=16,Kinds=16,KinBar=2,Lin
 // The rule a trait scales, named by the trait row's "scales". Yield, rations, ageing (pace),
 // fertility, learning (speed) and finding multiply; tiredness and risk divide (a high trait
 // tires less, risks less); making divides the days a product takes and multiplies the skill it gives.
-enum class EFolkScale:uint8 { Yield,Tiredness,Rations,Risk,Ageing,Fertility,Learning,Making,Finding,Count };
+// Esteem multiplies the esteem a person's deeds earn from others (presence); memory multiplies how long a memory's
+// feeling lasts for its holder.
+enum class EFolkScale:uint8 { Yield,Tiredness,Rations,Risk,Ageing,Fertility,Learning,Making,Finding,Esteem,Memory,Count };
 enum class EGeneDominance:uint8 { Blend,High,Low };
 enum class EFolkLine:uint8 { Father,Mother };
 struct FFolkTrait
@@ -32,6 +34,11 @@ struct FFolkGene
     EGeneDominance Dominance=EGeneDominance::Blend;
     int ChanceQ=0,Step=0; // mutation: chance per copy per birth in 1/65536, largest step in byte units
     int Weight[FFolkCaps::Traits]{}; // signed thousandths onto each trait
+    // Where its copies are rolled. Shared: the village's one gene stream, in row order (the first rows' order, kept so
+    // their history stays the same). Keyed (the default): a stream of its own keyed by its id, so adding a gene row
+    // moves no other gene's roll.
+    bool Shared=false;
+    uint32 Key=0; // FolkMix of the id's CRC
 };
 struct FFolkKind
 {

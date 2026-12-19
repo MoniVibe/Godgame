@@ -35,13 +35,30 @@ enum class ETieNeed:uint8 { None,Food,Eased };
 enum class ETieHeir:uint8 { Partner,Child,House,Granary };
 // One stored tie: 16 bytes. Target packs its kind in the top 4 bits (TieTarget). Slot is the target person's
 // village slot when the tie was made (a living person never changes slot; checked against the id before use).
+// Esteem is the part of a positive regard won by deeds the holder benefited from (prestige as freely conferred
+// deference, Henrich and Gil-White 2001), as against affection. It is kept as a share of the stored part
+// (Share/255), so it fades with the regard; a fall in regard below the esteem takes the esteem down with it.
 struct FFolkTie
 {
-    int32 Who=0,Target=0,Day=0; // holder id, packed target, local day it last moved
+    int32 Who=0,Target=0;       // holder id, packed target
+    int32 Day:24;               // local day it last moved (up to 8.3 million local days)
+    uint32 Share:8;             // esteem as a share of a positive stored part, 0..255
     int16 Strength=0;           // event part of the regard on top of the base, signed thousandths of full regard
     int16 Slot=-1;              // target person's slot, -1 for a group or a god
-    friend FArchive& operator<<(FArchive& Ar,FFolkTie& T){return Ar<<T.Who<<T.Target<<T.Day<<T.Strength<<T.Slot;}
+    FFolkTie():Day(0),Share(0){}
+    FFolkTie(int32 InWho,int32 InTarget,int32 InDay,int16 InStrength,int16 InSlot,uint8 InShare=0)
+        :Who(InWho),Target(InTarget),Day(InDay),Share(InShare),Strength(InStrength),Slot(InSlot){}
+    friend FArchive& operator<<(FArchive& Ar,FFolkTie& T)
+    {
+        int32 D=T.Day;uint8 S=uint8(T.Share);
+        Ar<<T.Who<<T.Target<<D<<S<<T.Strength<<T.Slot;
+        if(Ar.IsLoading()){if(D<0||D>=(1<<23))Ar.SetError();T.Day=D;T.Share=S;}
+        return Ar;
+    }
 };
+static_assert(sizeof(FFolkTie)==16);
+// The esteem in a stored part S with share Q (0 for a grudge).
+inline int TieEsteem(int S,int Q){return S>0?(S*Q+127)/255:0;}
 inline int32 TieTarget(ETieTarget Kind,int32 Id){return int32(uint32(Kind)<<28|(uint32(Id)&0x0fffffffu));}
 inline ETieTarget TieKind(int32 Target){return ETieTarget(uint32(Target)>>28);}
 inline int32 TieId(int32 Target){return int32(uint32(Target)&0x0fffffffu);}
@@ -56,6 +73,7 @@ struct FTieEventRow
     ETieRole Holder=ETieRole::Done;
     ETieToward Toward=ETieToward::Other;
     double Amount=0,Scale=0,House=0,Village=0,Low=1;
+    double Esteem=0;    // share of a positive move toward the other person that is esteem (0 affection .. 1 all esteem)
     int Axis=-1,Act=-1; // soul axis, folk-acts.json row (act rows only)
     ETieNeed Need=ETieNeed::None;
 };
@@ -93,6 +111,8 @@ struct FFolkTies
     TArray<ETieHeir> Heirs; // inheritance order; empty means today's rule: food to the granary
     bool HeirAdult[FTieCaps::Heirs]{};
     double RegardShare=0;  // share of the regard others held for the dead that passes to a person heir
+    double HeirEsteem=0;   // share of the esteem in that passed regard the heir keeps as esteem
+    bool StandingEsteem=true; // standing counts others' esteem (standing.counts esteem) or their whole stored regard (regard, the old sum)
     double Upbringing=0;   // share of the parents' group and god ties a child starts with
     double TakeDays=0,TakeLeaveDays=0,TakeFromDays=0; // seize: the taker's days taken, the victim's own days left, the least the victim holds
     int Close=0,Resent=0,Believe=0; // words the view, the feed and the lab put on a regard; no rule reads them

@@ -185,6 +185,10 @@ static bool LoadRules(FFolkRules& R,const FString& Folder,FString& Error)
                 R.NameTable[K]=uint8(T);
             }
     }
+    // The stat sheet reads traits and capacities by id; like names it is words for the view, kept out of the catalogue.
+    if(!ReadSeed(Folder,TEXT("folk-stats.json"),Text,Error)||!R.Sheet.Parse(Text,
+        [&R](const FString& Name){return R.Heredity.Traits.IndexOfByPredicate([&](const FFolkTrait& T){return T.Id==Name;});},
+        [&R](const FString& Name){return R.Body.Capacity(Name);},Error))return false;
     // Names are not rules: their syllables stay out of the catalogue, so renaming a people never refuses a save.
     R.Catalog=FCrc::StrCrc32(*Ids);
     return true;
@@ -935,7 +939,7 @@ void FFolkMap::Word(FSettlement& V,const FFolk& H,int32 Target,int Before,int Af
     if(Before>X.Resent&&After<=X.Resent){Tally().Grudges++;Note(V,EFolkEvent::Grudge,H.Life.Id,int(TieKind(Target)),Target,float(After));}
     else if(Before<X.Close&&After>=X.Close){Tally().Bonds++;Note(V,EFolkEvent::Bond,H.Life.Id,int(TieKind(Target)),Target,float(After));}
 }
-void FFolkMap::Tie(FSettlement& V,int Holder,int32 Target,double Delta,int Hint)
+void FFolkMap::Tie(FSettlement& V,int Holder,int32 Target,double Delta,int Hint,double Esteem)
 {
     const auto& X=Catalogue().Ties;
     if(X.Cap<=0||!V.Folk.IsValidIndex(Holder)||!V.Folk[Holder].Alive()||!FMath::IsFinite(Delta))return;
@@ -949,12 +953,16 @@ void FFolkMap::Tie(FSettlement& V,int Holder,int32 Target,double Delta,int Hint)
     const int Before=Found>=0?Stored(H,V.Ties[Found]):0;
     const int After=FMath::Clamp(FMath::RoundToInt(Before+Delta),-X.Max,X.Max);
     if(Found<0&&!After)return;
+    // Esteem: what was held plus what this move adds, never more than the positive stored part; kept as its share.
+    const int Held=Found>=0?TieEsteem(Before,V.Ties[Found].Share):0;
+    const double Now=FMath::Clamp(Held+(FMath::IsFinite(Esteem)?Esteem:0.),0.,double(FMath::Max(0,After)));
+    const uint8 Share=After>0?uint8(FMath::Clamp(FMath::RoundToInt(Now*255./After),0,255)):0;
     Tally().TieMoves++;V.TiesMoved=1;
     if(Found>=0){
         if(!After){V.Ties.RemoveAt(Found,1,EAllowShrinking::No);if(Last-First==1)H.Flags&=~FFolk::TieFlag;}
-        else{auto& T=V.Ties[Found];T.Strength=int16(After);T.Day=Day;if(Person&&Hint>=0)T.Slot=int16(Hint);}
+        else{auto& T=V.Ties[Found];T.Strength=int16(After);T.Day=Day;T.Share=Share;if(Person&&Hint>=0)T.Slot=int16(Hint);}
     }else{
-        const FFolkTie New{H.Life.Id,Target,Day,int16(After),int16(Person?Hint:-1)};
+        const FFolkTie New(H.Life.Id,Target,Day,int16(After),int16(Person?Hint:-1),Share);
         if(Last-First>=X.Cap){
             // Full: the weakest leaves, and only for something stronger. The new tie takes its place and is
             // moved within the holder's few ties to keep the order (no shift of the village list).
@@ -1048,7 +1056,10 @@ void FFolkMap::Happen(FSettlement& V,ETieEvent Event,int Doer,int Done,int32 God
                 const double K=X.InsideScale*H.Soul.Q[X.InsideAxis]/1000.;
                 P*=FMath::Max(0.,O.House==H.House?1.+K:1.-K);
             }
-            Tie(V,Holder,O.Life.Id,P,Other);
+            // The esteem in it: the row's share, times the presence of the one whose deed earned it.
+            double Earned=0;
+            if(P>0&&Row.Esteem>0){const double K=Scale(O,EFolkScale::Esteem);Earned=P*Row.Esteem*K;Ran(O,EFolkScale::Esteem,K);}
+            Tie(V,Holder,O.Life.Id,P,Other,Earned);
             if(Row.House>0)Tie(V,Holder,House,P*Row.House);
             if(Row.Village>0)Tie(V,Holder,TieTarget(ETieTarget::Village,0),A*Row.Village);
         }
@@ -1128,6 +1139,7 @@ void FFolkMap::RefreshStanding(FSettlement& V)
     TArray<int32,TInlineAllocator<512>> Sum;
     Sum.SetNumZeroed(V.Folk.Num());
     bool Faded=false;
+    const bool Esteeming=Catalogue().Ties.StandingEsteem; // standing is others' esteem, or (the old sum) their stored regard
     for(int I=0;I<V.Folk.Num();I++){
         const auto& H=V.Folk[I];
         if(!H.Alive()||!(H.Flags&FFolk::TieFlag))continue;
@@ -1136,7 +1148,7 @@ void FFolkMap::RefreshStanding(FSettlement& V)
             auto& T=V.Ties[K];
             const int S=Stored(H,T);
             if(!S){T.Strength=0;Faded=true;continue;} // faded to the base: it leaves the store
-            if(TieKind(T.Target)==ETieTarget::Person&&Linked(V,T.Slot,T.Target))Sum[T.Slot]+=S;
+            if(TieKind(T.Target)==ETieTarget::Person&&Linked(V,T.Slot,T.Target))Sum[T.Slot]+=Esteeming?TieEsteem(S,T.Share):S;
         }
     }
     if(Faded){
@@ -1239,8 +1251,10 @@ void FFolkMap::Inherit(FSettlement& V,int Slot)
     for(int I=0;I<V.Folk.Num();I++){
         const auto& H=V.Folk[I];
         if(I==Slot||I==Heir||!H.Alive()||!(H.Flags&FFolk::TieFlag))continue;
-        const int S=StoredToward(V,H,Dead);
-        if(S)Tie(V,I,V.Folk[Heir].Life.Id,S*X.RegardShare,Heir);
+        int S=0,E=0;
+        for(const auto& T:V.TiesOf(H.Life.Id))if(T.Target==Dead){S=Stored(H,T);E=TieEsteem(S,T.Share);break;}
+        // The esteem in the passed regard: the heir is respected for a share of what the dead was respected for.
+        if(S)Tie(V,I,V.Folk[Heir].Life.Id,S*X.RegardShare,Heir,E*X.RegardShare*X.HeirEsteem);
     }
 }
 void FFolkMap::Raised(FSettlement& V,int Slot)
@@ -1371,13 +1385,37 @@ int FFolkMap::Need(const FSettlement& V,const FFolk& F,int Row) const
     default: return 1000; // craft and asker are read where their option runs (gathering, answering)
     }
 }
+double FFolkMap::MemoryFactor(const FFolk& Holder) const
+{
+    return Catalogue().Heredity.Rules[int(EFolkScale::Memory)]?Scale(Holder,EFolkScale::Memory):1.;
+}
+int FFolkMap::Lasts(const FFolk& Holder,int Row) const
+{
+    return LastsAt(MemoryFactor(Holder),Catalogue().Mind.Memories[Row].Lasts);
+}
+int FFolkMap::Felt(const FFolk& Holder,const FFolkMemory& M) const
+{
+    const auto& Rows=Catalogue().Mind.Memories;
+    if(!Rows.IsValidIndex(M.Row)||!M.Feeling)return 0;
+    const int L=Lasts(Holder,M.Row),Age=Day-Lived(M);
+    if(Age>=L)return 0;
+    return M.Feeling*(L-Age)/L; // fades linearly to nothing at lasts (rounded toward zero)
+}
 int FFolkMap::Felt(const FFolkMemory& M) const
 {
     const auto& Rows=Catalogue().Mind.Memories;
     if(!Rows.IsValidIndex(M.Row)||!M.Feeling)return 0;
-    const int Lasts=Rows[M.Row].Lasts,Age=Day-Lived(M);
-    if(Age>=Lasts)return 0;
-    return M.Feeling*(Lasts-Age)/Lasts; // fades linearly to nothing at lasts (rounded toward zero)
+    double K=1;
+    if(Catalogue().Heredity.Rules[int(EFolkScale::Memory)]){
+        // The holder's memory trait: the village holding this memory (by address), then the holder by id.
+        const FSettlement* In=Here.V;
+        if(!In||!(In->Memories.Num()&&&M>=In->Memories.GetData()&&&M<In->Memories.GetData()+In->Memories.Num()))
+            for(const auto& V:Villages)if(V.Memories.Num()&&&M>=V.Memories.GetData()&&&M<V.Memories.GetData()+V.Memories.Num()){In=&V;break;}
+        if(In)for(const auto& F:In->Folk)if(F.Alive()&&F.Life.Id==M.Who){K=MemoryFactor(F);break;}
+    }
+    const int L=LastsAt(K,Rows[M.Row].Lasts),Age=Day-Lived(M);
+    if(Age>=L)return 0;
+    return M.Feeling*(L-Age)/L;
 }
 int FFolkMap::Feel(const FSettlement& V,const FFolk& F,FFolkTilts* Out) const
 {
@@ -1393,13 +1431,14 @@ int FFolkMap::Feel(const FSettlement& V,const FFolk& F,FFolkTilts* Out) const
     }
     if(!(F.Flags&FFolk::MemoryFlag)||Day>=F.FeltUntil)return Mood; // nothing of theirs is felt any more
     const auto* Rows=Mind.Memories.GetData();
+    const double K=MemoryFactor(F); // how long feelings last for this holder
     for(const auto& M:V.MemoriesOf(F.Life.Id)){
         const auto& Row=Rows[M.Row];
-        const int Age=Day-Lived(M);
-        if(Age>=Row.Lasts)continue;
-        if(M.Feeling)Mood+=M.Feeling*(Row.Lasts-Age)/Row.Lasts; // as Felt: fades linearly to nothing at lasts
+        const int Age=Day-Lived(M),L=LastsAt(K,Row.Lasts);
+        if(Age>=L)continue;
+        if(M.Feeling)Mood+=M.Feeling*(L-Age)/L; // as Felt: fades linearly to nothing at lasts
         if(!Out||Row.Tilts.IsEmpty())continue;
-        const double Fresh=double(Row.Lasts-Age)/Row.Lasts; // a tilt fades with the feeling
+        const double Fresh=double(L-Age)/L; // a tilt fades with the feeling
         for(const auto& X:Row.Tilts){
             const int Option=X.Same?M.About:X.Option;
             if(Option<0||Option>=256||Out->N==FFolkTilts::Most)continue;
@@ -1456,7 +1495,9 @@ void FFolkMap::Remember(FSettlement& V,int Slot,int Row,int32 About,int Feeling)
     if(Mind.Cap<=0||!V.Folk.IsValidIndex(Slot)||!V.Folk[Slot].Alive()||!Mind.Memories.IsValidIndex(Row))return;
     auto& F=V.Folk[Slot];
     FFolkMemory New(F.Life.Id,About,uint16(Day),Row,Feeling);
-    F.FeltUntil=FMath::Max(F.FeltUntil,Day+Mind.Memories[Row].Lasts); // felt (and tilting) until it fades
+    const int L=Lasts(F,Row);
+    if(Catalogue().Heredity.Rules[int(EFolkScale::Memory)])Ran(F,EFolkScale::Memory,L);
+    F.FeltUntil=FMath::Max(F.FeltUntil,Day+L); // felt (and tilting) until it fades
     int Last=0;
     const int First=V.MemoryRange(F.Life.Id,Last);
     auto ToEnd=[&](int I){for(;I+1<Last;I++)Swap(V.Memories[I],V.Memories[I+1]);}; // newest last within the holder
@@ -1814,7 +1855,7 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
             }
             const int Pick=Answer(V,Other,Rules->Asked,Slot);
             if(Pick<0||Rules->Act[Pick]!=EFolkAct::Give){
-                Tally().Refusals++;Note(V,EFolkEvent::Refused,G.Life.Id,0,F.Life.Id);
+                Tally().Refusals++;Note(V,EFolkEvent::Refused,G.Life.Id,0,F.Life.Id,float(FMath::Max(0.,FMath::Min(G.Food-L.AskKeepDays*Daily(G),L.AskGiftDays*Daily(F)))));
                 Happen(V,ETieEvent::Refused,Other,Slot);
                 return false;
             }
@@ -1860,6 +1901,7 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
         if(Other<0)Other=Search([&](const FFolk& C){return Fits(C)&&Regard(V,F,C.Life.Id,int(&C-V.Folk.GetData()))>=0;},TArrayView<const int16>());
         if(Other<0)return false;
         F.Target=int16(Other);Tally().Visits++;
+        Note(V,EFolkEvent::Visited,F.Life.Id,0,V.Folk[Other].Life.Id);
         break;
     }
     default: break;
@@ -2475,9 +2517,9 @@ bool FFolkMap::Valid() const
     return People==BodyCount();
 }
 void FFolkMap::Write(FArchive& Ar){Ar<<*this;}
-// "FOL8": need meters, mood and memories per person, the sex of the dead (FOL7: ties per village, standing, the god of
-// each act; FOL6: body marks, what failed in the ledger).
-static constexpr uint32 FolkFormat=0x464f4c38;
+// "FOL9": each tie keeps its esteem share and a 24-bit day (FOL8: need meters, mood and memories per person, the sex of
+// the dead; FOL7: ties per village, standing, the god of each act; FOL6: body marks, what failed in the ledger).
+static constexpr uint32 FolkFormat=0x464f4c39;
 bool FFolkMap::Save()
 {
     if(File.IsEmpty()||Protected||!Valid())return false;
@@ -2521,7 +2563,7 @@ bool FFolkMap::Restore()
         TMap<int32,int16> Slots;
         for(int I=0;I<V.Folk.Num();I++)if(V.Folk[I].Alive())Slots.Add(V.Folk[I].Life.Id,int16(I));
         for(const auto& M:V.Memories)if(const int16* S=Slots.Find(M.Who);S&&Loaded.Rules->Mind.Memories.IsValidIndex(M.Row))
-            V.Folk[*S].FeltUntil=FMath::Max(V.Folk[*S].FeltUntil,Loaded.Lived(M)+Loaded.Rules->Mind.Memories[M.Row].Lasts);
+            V.Folk[*S].FeltUntil=FMath::Max(V.Folk[*S].FeltUntil,Loaded.Lived(M)+Loaded.Lasts(V.Folk[*S],M.Row));
     }
     // Leaders and the mean standing are saved as of the last refresh (FSettlement serializer), not derived here.
     if(!Loaded.Valid())return false;

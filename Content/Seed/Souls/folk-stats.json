@@ -1,0 +1,21 @@
+{
+  "schemaKind": "GodgameFolkStatsV1",
+  "schemaVersion": 1,
+  "$comment": "The stat sheet: six derived numbers per person, for the view and the life story only; no rule reads a stat's points. A stat reads traits (folk-genes.json ids, weights) and body capacities (folk-bodies.json ids, weights). Inborn: the weighted mean of its trait multipliers (genes only). Now: inborn times the weighted mean of its capacities today (1 for a body with no marks), so a wound, loss or wear only ever lowers it; the sheet names the mark that costs it most. Points: points at a multiplier of 1.0, perUnit points per 1.0 of multiplier, shown within range. calling: the trade a person is most skilled at, with the rank word of the last rank whose from (skill 0..255) they reached; below the first rank, no calling yet. First-pass numbers.",
+  "stats": [
+    { "id": "might", "label": "Might", "traits": { "strength": 1 }, "capacities": { "handling": 1, "moving": 1 }, "points": 10, "perUnit": 20, "range": [ 1, 20 ] },
+    { "id": "vigour", "label": "Vigour", "traits": { "stamina": 1, "hardiness": 1 }, "capacities": { "breathing": 1, "blood": 1 }, "points": 10, "perUnit": 20, "range": [ 1, 20 ] },
+    { "id": "finesse", "label": "Finesse", "traits": { "deftness": 1 }, "capacities": { "handling": 2, "sight": 1 }, "points": 10, "perUnit": 20, "range": [ 1, 20 ] },
+    { "id": "wits", "label": "Wits", "traits": { "learning": 1, "memory": 1 }, "capacities": { "thought": 1 }, "points": 10, "perUnit": 20, "range": [ 1, 20 ] },
+    { "id": "senses", "label": "Senses", "traits": { "senses": 1 }, "capacities": { "sight": 1, "hearing": 1 }, "points": 10, "perUnit": 20, "range": [ 1, 20 ] },
+    { "id": "presence", "label": "Presence", "traits": { "presence": 1 }, "capacities": { "speech": 1 }, "points": 10, "perUnit": 20, "range": [ 1, 20 ] }
+  ],
+  "calling": {
+    "ranks": [
+      { "from": 30, "word": "novice" },
+      { "from": 80, "word": "able" },
+      { "from": 140, "word": "skilled" },
+      { "from": 200, "word": "master" }
+    ]
+  }
+}

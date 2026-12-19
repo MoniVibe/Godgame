@@ -36,5 +36,44 @@ FString FolkHouse(const FFolkRules& R,const FSettlement& V,int32 Founder); // "V
 // A memory in plain words, from its row's text: "{who}" is the one it is about, "{what}" its detail (the task they were
 // doing, the illness, what they found out). Words only; no rule reads them.
 FString FolkRemembers(const FFolkRules& R,const FSettlement& V,const struct FFolkMemory& M,const TCHAR* Who=nullptr); // Who: words for {who} (default: the name)
+// The same memory from the other end, in the words of the one it is about ("fed Mira Velk #6602"); empty when the row has none.
+FString FolkRememberedBy(const FFolkRules& R,const FSettlement& V,const struct FFolkMemory& M,const TCHAR* Holder=nullptr);
 const TCHAR* FolkDoing(int Act); // an act as the words of doing it ("foraging"), EFolkAct order
+// The word for a mood (folk-mind.json mood words): the band the mood falls in.
+const FString& FolkMoodWord(const FFolkRules& R,int Mood);
+
+// The stat sheet, loaded from folk-stats.json: six derived numbers per person, for the view and the life story only. No
+// rule reads a stat's points (a test scans for it). A stat reads traits (weights; its inborn multiplier is their weighted
+// mean, genes only) and body capacities (weights; now is inborn times their weighted mean today, so a mark only lowers it).
+// Points: Points at a multiplier of 1.0, PerUnit points per 1.0 of multiplier, shown within Low..High.
+struct FStatRow
+{
+    FString Id,Label;
+    TArray<TPair<int,double>> Traits;     // trait row, weight
+    TArray<TPair<int,double>> Capacities; // capacity row, weight
+    double Points=10,PerUnit=10;
+    int Low=1,High=20;
+};
+struct FCallingRank { int From=0; FString Word; }; // a calling's rank word from this skill (0..255) upward
+struct FFolkSheet
+{
+    TArray<FStatRow> Stats;
+    TArray<FCallingRank> Ranks; // rising; below the first a person has no calling yet
+    // Any unknown id, missing field or bad range fails with "<file>: <row>: <field>: <problem>".
+    bool Parse(const FString& Text,TFunctionRef<int(const FString&)> TraitOf,TFunctionRef<int(const FString&)> CapacityOf,FString& Error,
+        const TCHAR* File=TEXT("folk-stats.json"));
+    int Points(const FStatRow& Row,double Multiplier) const{return FMath::Clamp(FMath::RoundToInt(Row.Points+Row.PerUnit*(Multiplier-1.)),Row.Low,Row.High);}
+};
+struct FFolk;
+struct FFolkMap;
+struct FFolkMark;
+// One stat of one person: the multipliers and points inborn and now, and the mark that costs it most (index into the
+// person's marks, -1 none) with the points it costs.
+struct FFolkStat { int Row=-1; double Inborn=1,Now=1; int InbornPoints=0,NowPoints=0,Mark=-1,Costs=0; };
+void FolkSheet(const FFolkMap& M,const FSettlement& V,const FFolk& F,TArray<FFolkStat>& Out);
+FString FolkStatWhy(const FFolkMap& M,const FSettlement& V,const FFolk& F,const FFolkStat& S); // the costly mark in words ("a wound to the left hand"), "" none
+FString FolkMarkWords(const FFolkRules& R,int Plan,const FFolkMark& Mark);
+// The calling: the trade a person is most skilled at, with its rank word ("skilled cook"); "" before the first rank.
+int FolkCallingTrade(const FFolk& F); // the trade (Matter trade index) of the highest skill, -1 none
+FString FolkCalling(const FFolkRules& R,const FFolk& F);
 }

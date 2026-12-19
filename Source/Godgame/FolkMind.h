@@ -36,6 +36,8 @@ struct FNeedEase
 struct FNeedRow
 {
     FString Id;
+    FString Label;               // the need's words in the journal and the view; no rule reads it
+    bool Felt=false;             // a need the person feels (shown as theirs), against a context row an option reads (craft, asker)
     TArray<FString> Also;        // other names options may use for this row
     ENeedSource Source=ENeedSource::Constant;
     int Level=0;                 // constant: thousandths
@@ -65,6 +67,7 @@ struct FMemoryTilt { int Option=-1;bool Same=false;double Amount=0;int Axis=-1;d
 struct FMemoryRow
 {
     FString Id,Text;             // Text: the words the journal and the life story use; no rule reads them
+    FString Other;               // the same memory in the words of the one it is about ({holder}: the one who remembers); empty: none
     ETieEvent On=ETieEvent::Count;
     ETieRole Holder=ETieRole::Done;
     EMemoryAbout About=EMemoryAbout::None;
@@ -108,6 +111,7 @@ struct FFolkMind
     int Meters=0;
     int CraftExplore=-1;        // the craft row's explore row, -1 none
     double MoodBase=0,MoodScale=100;
+    TArray<TPair<int,FString>> MoodWords; // mood words: each from a mood (points) upward, in rising order; the view's and the journal's
     TArray<FMoodTilt> MoodTilts;
     TArray<FMoodRule> MoodRules;
     int MoodTiltOf[256];

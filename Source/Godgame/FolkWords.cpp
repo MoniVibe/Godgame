@@ -22,6 +22,7 @@ FString FolkPartName(const FFolkRules& R,int Plan,int Part)
 }
 
 FString FolkWhole(double V){return FString::FormatAsNumber(FMath::RoundToInt(V));}
+FString FolkFood(double V){return FString::Printf(TEXT("%.1f"),V);}
 
 // A tie's target in words: a person, a house, the village or a god (names: FolkNames.h, words only).
 FString FolkTieName(const FFolkRules& R,const FSettlement& V,int32 Target)
@@ -60,11 +61,12 @@ FString FolkEventWords(const FFolkMap& M,const FSettlement& V,const FFolkEvent& 
     case EFolkEvent::Discovery: return FString::Printf(TEXT("%s discovered %s"),*Who,E.Detail<Matter::StudyCount?Matter::Studies[E.Detail]->Property:TEXT("?"));
     case EFolkEvent::Lesson: return FString::Printf(TEXT("%s learned %s"),*Who,E.Detail<Matter::StudyCount?Matter::Studies[E.Detail]->Property:TEXT("?"));
     case EFolkEvent::Made: return FString::Printf(TEXT("%s made %s"),*Who,R.Products.IsValidIndex(E.Detail)?Matter::Studies[R.Products[E.Detail].Study]->Product:TEXT("?"));
-    case EFolkEvent::Given: return FString::Printf(TEXT("%s gave food to %s"),*Who,*Whom);
-    case EFolkEvent::Refused: return FString::Printf(TEXT("%s refused %s food"),*Who,*Whom);
+    case EFolkEvent::Given: return FString::Printf(TEXT("%s gave %s food to %s"),*Who,*FolkFood(E.Amount),*Whom);
+    case EFolkEvent::Refused: return E.Amount>0?FString::Printf(TEXT("%s refused %s %s food"),*Who,*Whom,*FolkFood(E.Amount)):FString::Printf(TEXT("%s refused %s food"),*Who,*Whom);
     case EFolkEvent::TakenIn: return FString::Printf(TEXT("%s took in orphan %s"),*Who,*Whom);
-    case EFolkEvent::Taken: return FString::Printf(TEXT("%s took food from %s"),*Who,*Whom);
+    case EFolkEvent::Taken: return FString::Printf(TEXT("%s took %s food from %s"),*Who,*FolkFood(E.Amount),*Whom);
     case EFolkEvent::Paired: return FString::Printf(TEXT("%s and %s paired"),*Who,*Whom);
+    case EFolkEvent::Visited: return FString::Printf(TEXT("%s went to keep %s company"),*Who,*Whom);
     case EFolkEvent::Bond: case EFolkEvent::Grudge:
         return FString::Printf(TEXT("%s %s %s"),*Who,E.Kind==EFolkEvent::Bond?TEXT("grew close to"):TEXT("began to resent"),*FolkTieName(R,V,E.Whom));
     case EFolkEvent::Inherited:{

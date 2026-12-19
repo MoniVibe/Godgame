@@ -155,4 +155,173 @@ FString FolkName(const FFolkRules& R,const FSettlement& V,int32 Id,bool WithId)
     const FString Name=FolkGivenName(*T,Id,Sex)+TEXT(" ")+FolkHouse(R,V,House);
     return WithId?FString::Printf(TEXT("%s #%d"),*Name,Id):Name;
 }
+FString FolkRememberedBy(const FFolkRules& R,const FSettlement& V,const FFolkMemory& M,const TCHAR* Holder)
+{
+    if(!R.Mind.Memories.IsValidIndex(M.Row)||R.Mind.Memories[M.Row].Other.IsEmpty())return FString();
+    FString Text=R.Mind.Memories[M.Row].Other.Replace(TEXT("{holder}"),Holder?Holder:*FolkName(R,V,M.Who));
+    if(M.Count)Text+=M.Count>=FFolkMemory::MaxCount?FString::Printf(TEXT(", %d times or more"),M.Count+1):FString::Printf(TEXT(", %d times"),M.Count+1);
+    return Text;
 }
+const FString& FolkMoodWord(const FFolkRules& R,int Mood)
+{
+    static const FString None(TEXT("?"));
+    const auto& W=R.Mind.MoodWords;
+    if(W.IsEmpty())return None;
+    int K=0;
+    while(K+1<W.Num()&&Mood>=W[K+1].Key)++K;
+    return W[K].Value;
+}
+// ---- The stat sheet. ----
+bool FFolkSheet::Parse(const FString& Text,TFunctionRef<int(const FString&)> TraitOf,TFunctionRef<int(const FString&)> CapacityOf,FString& Error,const TCHAR* File)
+{
+    Stats.Reset();Ranks.Reset();
+    auto Fail=[&](const FString& Row,const FString& Field,const FString& Problem){Error=FString::Printf(TEXT("%s: %s: %s: %s"),File,*Row,*Field,*Problem);return false;};
+    TSharedPtr<FJsonObject> Root;
+    if(!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Root)||!Root)return Fail(TEXT("file"),TEXT("file"),TEXT("not JSON"));
+    auto Known=[&](const FJsonObject& O,std::initializer_list<const TCHAR*> Fields,const FString& Row){
+        for(const auto& Pair:O.Values){
+            const FString Key(Pair.Key);
+            if(Key.StartsWith(TEXT("$")))continue;
+            bool Ok=false;
+            for(const TCHAR* F:Fields)Ok|=Key==F;
+            if(!Ok)return Fail(Row,Key,TEXT("unknown field"));
+        }
+        return true;
+    };
+    auto Num=[&](const FJsonObject& O,const FString& Row,const TCHAR* Field,double Lo,double Hi,double& Out){
+        if(!O.TryGetNumberField(Field,Out)||!FMath::IsFinite(Out)||Out<Lo||Out>Hi)return Fail(Row,Field,FString::Printf(TEXT("needs a number %g..%g"),Lo,Hi));
+        return true;
+    };
+    const TArray<TSharedPtr<FJsonValue>>* List=nullptr;
+    if(!Root->TryGetArrayField(TEXT("stats"),List)||List->IsEmpty()||List->Num()>16)return Fail(TEXT("file"),TEXT("stats"),TEXT("needs 1 to 16 rows"));
+    for(int I=0;I<List->Num();I++){
+        const auto Row=(*List)[I]->AsObject();
+        FStatRow S;
+        if(!Row||!Row->TryGetStringField(TEXT("id"),S.Id)||S.Id.IsEmpty())return Fail(FString::Printf(TEXT("stat %d"),I),TEXT("id"),TEXT("missing"));
+        if(Stats.ContainsByPredicate([&](const FStatRow& X){return X.Id==S.Id;}))return Fail(S.Id,TEXT("id"),TEXT("duplicate"));
+        if(!Known(*Row,{TEXT("id"),TEXT("label"),TEXT("traits"),TEXT("capacities"),TEXT("points"),TEXT("perUnit"),TEXT("range")},S.Id))return false;
+        if(!Row->TryGetStringField(TEXT("label"),S.Label)||S.Label.IsEmpty())return Fail(S.Id,TEXT("label"),TEXT("missing"));
+        for(const bool Traits:{true,false}){
+            const TCHAR* Field=Traits?TEXT("traits"):TEXT("capacities");
+            const TSharedPtr<FJsonObject>* Weights=nullptr;
+            if(!Row->TryGetObjectField(Field,Weights)||(Traits&&(*Weights)->Values.IsEmpty()))return Fail(S.Id,Field,Traits?TEXT("missing: a stat reads at least one trait"):TEXT("missing (may be empty)"));
+            for(const auto& Pair:(*Weights)->Values){
+                const FString Key(Pair.Key);
+                const int K=Traits?TraitOf(Key):CapacityOf(Key);
+                if(K<0)return Fail(S.Id,FString(Field)+TEXT(".")+Key,Traits?TEXT("unknown trait (folk-genes.json)"):TEXT("unknown capacity (folk-bodies.json)"));
+                double W=0;
+                if(!Pair.Value->TryGetNumber(W)||!FMath::IsFinite(W)||W<=0||W>10)return Fail(S.Id,FString(Field)+TEXT(".")+Key,TEXT("needs a weight above 0, at most 10"));
+                (Traits?S.Traits:S.Capacities).Add({K,W});
+            }
+        }
+        if(!Num(*Row,S.Id,TEXT("points"),0,100,S.Points)||!Num(*Row,S.Id,TEXT("perUnit"),0.1,1000,S.PerUnit))return false;
+        const TArray<TSharedPtr<FJsonValue>>* Range=nullptr;
+        double Lo=0,Hi=0;
+        if(!Row->TryGetArrayField(TEXT("range"),Range)||Range->Num()!=2||!(*Range)[0]->TryGetNumber(Lo)||!(*Range)[1]->TryGetNumber(Hi)||
+           Lo!=FMath::FloorToDouble(Lo)||Hi!=FMath::FloorToDouble(Hi)||Lo<0||Hi>100||Lo>=Hi||S.Points<Lo||S.Points>Hi)
+            return Fail(S.Id,TEXT("range"),TEXT("needs [low, high], whole points 0..100, low < high, holding points"));
+        S.Low=int(Lo);S.High=int(Hi);
+        Stats.Add(MoveTemp(S));
+    }
+    const TSharedPtr<FJsonObject>* Calling=nullptr;
+    if(!Root->TryGetObjectField(TEXT("calling"),Calling))return Fail(TEXT("calling"),TEXT("calling"),TEXT("missing"));
+    if(!Known(**Calling,{TEXT("ranks")},TEXT("calling"))||!(*Calling)->TryGetArrayField(TEXT("ranks"),List)||List->IsEmpty()||List->Num()>8)
+        return Fail(TEXT("calling"),TEXT("ranks"),TEXT("needs 1 to 8 rows { from, word }"));
+    for(int I=0;I<List->Num();I++){
+        const auto Row=(*List)[I]->AsObject();
+        const FString Id=FString::Printf(TEXT("calling rank %d"),I);
+        FCallingRank K;
+        double From=0;
+        if(!Row||!Row->TryGetStringField(TEXT("word"),K.Word)||K.Word.IsEmpty())return Fail(Id,TEXT("word"),TEXT("missing"));
+        if(!Known(*Row,{TEXT("from"),TEXT("word")},Id)||!Num(*Row,Id,TEXT("from"),1,255,From))return false;
+        if(From!=FMath::FloorToDouble(From))return Fail(Id,TEXT("from"),TEXT("needs a whole skill 1..255"));
+        K.From=int(From);
+        if(I&&K.From<=Ranks.Last().From)return Fail(Id,TEXT("from"),TEXT("ranks must start in rising order"));
+        Ranks.Add(MoveTemp(K));
+    }
+    return true;
+}
+namespace
+{
+// The weighted mean of a stat's traits (inborn) and of its capacities today (0..1; 1 for a body with no marks).
+double Inborn(const FFolkMap& M,const FStatRow& S,const FFolk& F)
+{
+    double Sum=0,W=0;
+    for(const auto& T:S.Traits){Sum+=T.Value*M.Trait(F,T.Key);W+=T.Value;}
+    return W>0?Sum/W:1.;
+}
+double Body(const FStatRow& S,const FFolkBody* B)
+{
+    if(S.Capacities.IsEmpty()||!B)return 1.;
+    double Sum=0,W=0;
+    for(const auto& C:S.Capacities){Sum+=C.Value*B->Cap[C.Key]/255.;W+=C.Value;}
+    return W>0?Sum/W:1.;
+}
+}
+void FolkSheet(const FFolkMap& M,const FSettlement& V,const FFolk& F,TArray<FFolkStat>& Out)
+{
+    Out.Reset();
+    const auto& R=M.Catalogue();
+    const auto& Sheet=R.Sheet;
+    const FFolkBody* B=M.BodyOf(F);
+    const auto Marks=V.MarksOf(F.Life.Id);
+    // What each mark costs: the body evaluated without it, once per mark.
+    TArray<FFolkBody,TInlineAllocator<8>> Without;
+    if(B&&!Marks.IsEmpty()){
+        TArray<FFolkMark,TInlineAllocator<16>> Rest;
+        Without.SetNum(Marks.Num());
+        for(int K=0;K<Marks.Num();K++){
+            Rest.Reset();
+            for(int J=0;J<Marks.Num();J++)if(J!=K)Rest.Add(Marks[J]);
+            FolkEvaluate(R.Body,R.Plan[F.Kind],F.Sex,Rest.GetData(),Rest.Num(),Without[K]);
+        }
+    }
+    for(int I=0;I<Sheet.Stats.Num();I++){
+        const auto& S=Sheet.Stats[I];
+        FFolkStat X;X.Row=I;
+        X.Inborn=Inborn(M,S,F);
+        X.Now=X.Inborn*Body(S,B);
+        X.InbornPoints=Sheet.Points(S,X.Inborn);X.NowPoints=Sheet.Points(S,X.Now);
+        double Best=0;
+        for(int K=0;K<Without.Num();K++){
+            const double Gain=X.Inborn*Body(S,&Without[K])-X.Now;
+            if(Gain>Best+1e-12){Best=Gain;X.Mark=K;}
+        }
+        if(X.Mark>=0)X.Costs=Sheet.Points(S,X.Now+Best)-X.NowPoints;
+        Out.Add(X);
+    }
+}
+FString FolkMarkWords(const FFolkRules& R,int Plan,const FFolkMark& K)
+{
+    const FString Part=R.Body.Plans.IsValidIndex(Plan)&&R.Body.Plans[Plan].Parts.IsValidIndex(K.Part)?R.Body.Plans[Plan].Parts[K.Part].Label.ToLower():FString(TEXT("body"));
+    switch(K.Kind){
+    case EMark::Wound: return FString::Printf(TEXT("a wound to the %s"),*Part);
+    case EMark::Scar: return FString::Printf(TEXT("a scar on the %s"),*Part);
+    case EMark::Loss: return FString::Printf(TEXT("the loss of the %s"),*Part);
+    case EMark::Bleed: return TEXT("blood lost");
+    case EMark::Wear: return FString::Printf(TEXT("wear of age in the %s"),*Part);
+    case EMark::Sick: return R.Body.Illnesses.IsValidIndex(K.Row)?R.Body.Illnesses[K.Row].Label.ToLower():FString(TEXT("a sickness"));
+    default: return FString();
+    }
+}
+FString FolkStatWhy(const FFolkMap& M,const FSettlement& V,const FFolk& F,const FFolkStat& S)
+{
+    const auto Marks=V.MarksOf(F.Life.Id);
+    return Marks.IsValidIndex(S.Mark)?FolkMarkWords(M.Catalogue(),M.Plan(F),Marks[S.Mark]):FString();
+}
+int FolkCallingTrade(const FFolk& F)
+{
+    int Best=-1,Most=0;
+    for(int T=0;T<Matter::TradeCount;T++)if(F.Skill[T]>Most){Most=F.Skill[T];Best=T;}
+    return Best;
+}
+FString FolkCalling(const FFolkRules& R,const FFolk& F)
+{
+    const int T=FolkCallingTrade(F);
+    if(T<0||R.Sheet.Ranks.IsEmpty()||F.Skill[T]<R.Sheet.Ranks[0].From)return FString();
+    int K=0;
+    while(K+1<R.Sheet.Ranks.Num()&&F.Skill[T]>=R.Sheet.Ranks[K+1].From)++K;
+    const TCHAR* Trade=TEXT("worker");
+    for(int S=0;S<Matter::StudyCount;S++)if(Matter::StudyTable.Trade[S]==T){Trade=Matter::Studies[S]->Trade;break;}
+    return R.Sheet.Ranks[K].Word+TEXT(" ")+FString(Trade).ToLower();
+}}

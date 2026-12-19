@@ -1193,9 +1193,9 @@ bool FFolkMindCheck::RunTest(const FString& Params)
         TestTrue(TEXT("Restored timeline continues identically"),Same&&After.Valid());
         TArray<uint8> File;
         FFileHelper::LoadFileToArray(File,*Before.File);
-        const bool Tag=File.Num()>4&&File[0]==0x38&&File[1]==0x4c&&File[2]==0x4f&&File[3]==0x46;
-        const FString Old=Dir/TEXT("Folk7.bin");
-        File[0]=0x37; // "FOL7" little-endian: 37 4c 4f 46
+        const bool Tag=File.Num()>4&&File[0]==0x39&&File[1]==0x4c&&File[2]==0x4f&&File[3]==0x46;
+        const FString Old=Dir/TEXT("Folk8.bin");
+        File[0]=0x38; // "FOL8" little-endian: 38 4c 4f 46
         FFileHelper::SaveArrayToFile(File,*Old);
         FFolkMap Stale;Stale.File=Old;
         const bool Refused=!Stale.Restore();
@@ -1204,10 +1204,10 @@ bool FFolkMindCheck::RunTest(const FString& Params)
         TArray<uint8> Now;FFileHelper::LoadFileToArray(Now,*Old);
         int Living=0;for(const auto& V:Before.Villages)Living+=V.Living;
         int MemEnd=0;for(const auto& V:Before.Villages)MemEnd+=V.Memories.Num();
-        UE_LOG(LogTemp,Display,TEXT("Folk mind save tag=FOL8 tag_ok=%d memories=%d holders=%d bytes=%d restored=%d old_file tag=FOL7 refused=%d protected_not_written=%d untouched=%d sizeof_folk=%d budget=256 bytes_per_memory=%d memories_per_person=%.2f bytes_per_person=%.1f cap=%d"),
+        UE_LOG(LogTemp,Display,TEXT("Folk mind save tag=FOL9 tag_ok=%d memories=%d holders=%d bytes=%d restored=%d old_file tag=FOL8 refused=%d protected_not_written=%d untouched=%d sizeof_folk=%d budget=256 bytes_per_memory=%d memories_per_person=%.2f bytes_per_person=%.1f cap=%d"),
             Tag,Memories,Holders,File.Num(),Restored,Refused,Kept,Now==File,int(sizeof(FFolk)),int(sizeof(FFolkMemory)),double(MemEnd)/FMath::Max(1,Living),double(MemEnd)*sizeof(FFolkMemory)/FMath::Max(1,Living),Mind.Cap);
-        TestTrue(TEXT("Saves carry the FOL8 tag"),Tag);
-        TestTrue(TEXT("An old FOL7 file is refused and left untouched"),Refused&&Kept&&Now==File);
+        TestTrue(TEXT("Saves carry the FOL9 tag"),Tag);
+        TestTrue(TEXT("An old FOL8 file is refused and left untouched"),Refused&&Kept&&Now==File);
         TestTrue(TEXT("The person record stays within 256 bytes"),sizeof(FFolk)<=256);
         TestTrue(TEXT("A memory is at most 12 bytes"),sizeof(FFolkMemory)<=12);
     }

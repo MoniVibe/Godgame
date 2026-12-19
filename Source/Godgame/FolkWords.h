@@ -10,4 +10,5 @@ int FolkPlanOf(const FFolkRules& R,const FSettlement& V,int32 Id);      // the b
 FString FolkPartName(const FFolkRules& R,int Plan,int Part);
 FString FolkTieName(const FFolkRules& R,const FSettlement& V,int32 Target);
 FString FolkWhole(double V);
+FString FolkFood(double V); // food units in words: one decimal ("3.0")
 }

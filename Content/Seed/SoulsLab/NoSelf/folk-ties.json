@@ -1,0 +1,60 @@
+{
+  "schemaKind": "GodgameFolkTiesV1",
+  "schemaVersion": 1,
+  "$comment": "Lab-only control (run with -FolkData=SoulsLab/NoSelf): the ties before the self step. Standing counts the whole stored regard others hold toward a person (counts regard, the old sum); no row carries esteem. Ties: what a person's regard toward people, houses, the village and gods is, how events move it and what it changes. Regard is in thousandths of full regard (+-max). The store keeps only what events added on top of the kinship base, capped per person, and it fades toward the base. bases: derived regard by kinship (the strongest matching row). fade: thousandths per local day toward the base, up = affection, down = grudges, each times (1 + scale x the holder's axis / 1000, at least minFade of the rate). inside: positive regard toward one's own house x (1 + scale x axis/1000), toward other houses x (1 - ...). standing: what others hold toward a person, refreshed at most every days local days and only when ties moved; its weight in choices x (1 + scale x axis/1000); unit = standing worth one full regard; leaders = most regarded kept per village for seeking. events: when 'on' happens, the holder (doer or done) moves regard toward the other party, the village or the god by amount x (1 + scale x axis/1000, at least 0); house and village shares of a move toward a person also land on that person's house and on the village. Act rows: amount x (low + (1 - low) x need). weights: worth points at full regard that a tie adds to an option (the target is the asker, the orphan, or the one who offers a lesson or a courtship; a choice with no one in mind reads only the village tie): regard toward the decision's target, parents (the orphan's dead parents, the stronger), standing of the target per unit, the village, the target's house. seek: whom a person tries first for an act, which is how ties choose a teacher, a pupil, a partner and whom to ask (ask, learn, teach, court, visit: the best scores at least least; seize: the lowest scoring at most least), score = regard x regard + standing x standing per unit. ask.floor: nobody asks someone they regard below this. take: seize takes up to days of the taker's rations, leaves the victim leaveDays of their own and needs the victim to hold fromDays. heirs: who inherits food, tools and baskets, in order; the granary last takes food only. regardShare: share of the regard others held for the dead that passes to a person heir. upbringing: share of the parents' group and god ties a newborn starts with. words: what the view, the feed and the lab call a regard; no rule reads them. First-pass numbers.",
+  "store": { "cap": 8, "max": 1000, "minFade": 0.1 },
+  "bases": { "partner": 500, "parent": 400, "child": 500, "sibling": 250, "house": 120, "village": 40 },
+  "fade": [
+    { "target": "person", "up": 2.0, "down": 1.2, "axis": "veng", "upScale": 0.0, "downScale": -0.7 },
+    { "target": "house", "up": 0.4, "down": 0.3, "axis": "veng", "upScale": 0.0, "downScale": -0.7 },
+    { "target": "village", "up": 0.25, "down": 0.25, "axis": "veng", "upScale": 0.0, "downScale": -0.5 },
+    { "target": "god", "up": 2.0, "down": 2.0, "axis": "spirit", "upScale": -0.6, "downScale": 0.0 }
+  ],
+  "inside": { "axis": "xeno", "scale": 0.5 },
+  "standing": { "axis": "auth", "scale": 0.8, "unit": 1000, "days": 8, "leaders": 4, "counts": "regard" },
+  "events": [
+    { "id": "thanks", "on": "given", "holder": "done", "toward": "other", "amount": 160, "axis": "good", "scale": 0.3, "house": 0.3, "village": 0.15 },
+    { "id": "helped", "on": "given", "holder": "doer", "toward": "other", "amount": 50, "axis": "good", "scale": 0.4, "house": 0.0, "village": 0.0 },
+    { "id": "refused", "on": "refused", "holder": "done", "toward": "other", "amount": -140, "axis": "veng", "scale": 0.6, "house": 0.3, "village": 0.0 },
+    { "id": "robbed", "on": "taken", "holder": "done", "toward": "other", "amount": -420, "axis": "veng", "scale": 0.6, "house": 0.4, "village": 0.0 },
+    { "id": "taught", "on": "lesson", "holder": "done", "toward": "other", "amount": 180, "axis": "auth", "scale": 0.4, "house": 0.0, "village": 0.0 },
+    { "id": "pupil", "on": "lesson", "holder": "doer", "toward": "other", "amount": 60, "axis": "good", "scale": 0.3, "house": 0.0, "village": 0.0 },
+    { "id": "sheltered", "on": "takenIn", "holder": "done", "toward": "other", "amount": 500, "house": 0.3, "village": 0.15 },
+    { "id": "foster", "on": "takenIn", "holder": "doer", "toward": "other", "amount": 250, "axis": "good", "scale": 0.3, "house": 0.0, "village": 0.0 },
+    { "id": "paired-doer", "on": "partnered", "holder": "doer", "toward": "other", "amount": 300, "house": 0.2, "village": 0.0 },
+    { "id": "paired-done", "on": "partnered", "holder": "done", "toward": "other", "amount": 300, "house": 0.2, "village": 0.0 },
+    { "id": "child-mother", "on": "born", "holder": "doer", "toward": "other", "amount": 150, "house": 0.0, "village": 0.0 },
+    { "id": "child-father", "on": "born", "holder": "done", "toward": "other", "amount": 150, "house": 0.0, "village": 0.0 },
+    { "id": "shared", "on": "shared", "holder": "doer", "toward": "village", "amount": 60, "axis": "law", "scale": 0.3 },
+    { "id": "fed-by-granary", "on": "granary", "holder": "done", "toward": "village", "amount": 30, "axis": "law", "scale": 0.3 },
+    { "id": "plenty", "on": "act", "act": "plenty", "holder": "done", "toward": "god", "amount": 400, "need": "food", "low": 0.1, "axis": "spirit", "scale": 0.8 },
+    { "id": "mending", "on": "act", "act": "mending", "holder": "done", "toward": "god", "amount": 350, "need": "eased", "low": 0.0, "axis": "spirit", "scale": 0.8 },
+    { "id": "meteor-gift", "on": "act", "act": "meteor-gift", "holder": "done", "toward": "god", "amount": 40, "need": "none", "low": 1.0, "axis": "spirit", "scale": 0.8 },
+    { "id": "hosted", "on": "visited", "holder": "done", "toward": "other", "amount": 70, "axis": "xeno", "scale": -0.4, "house": 0.0, "village": 0.05 },
+    { "id": "visitor", "on": "visited", "holder": "doer", "toward": "other", "amount": 50, "axis": "good", "scale": 0.3, "house": 0.0, "village": 0.0 }
+  ],
+  "weights": [
+    { "option": "give-food", "regard": 150, "standing": 50 },
+    { "option": "refuse-food", "regard": -150, "standing": -50 },
+    { "option": "take-in", "regard": 300, "parents": 300 },
+    { "option": "leave-be", "regard": -300, "parents": -300 },
+    { "option": "share-food", "village": 700 },
+    { "option": "take-food", "village": -400 },
+    { "option": "learn", "regard": 300, "standing": 200 },
+    { "option": "teach", "regard": 250, "standing": 100 },
+    { "option": "court", "regard": 300, "standing": 200 }
+  ],
+  "seek": [
+    { "act": "ask", "regard": 1.0, "standing": 0.3, "least": 100, "leaders": true },
+    { "act": "learn", "regard": 1.0, "standing": 0.6, "least": 80, "leaders": true },
+    { "act": "teach", "regard": 1.0, "standing": 0.0, "least": 120, "leaders": false },
+    { "act": "court", "regard": 1.0, "standing": 0.4, "least": 80, "leaders": true },
+    { "act": "seize", "regard": 1.0, "standing": 0.2, "least": 0, "leaders": false },
+    { "act": "visit", "regard": 1.0, "standing": 0.1, "least": 60, "leaders": false }
+  ],
+  "ask": { "floor": -150 },
+  "take": { "days": 3, "leaveDays": 2, "fromDays": 5 },
+  "heirs": { "order": [ { "who": "partner" }, { "who": "child" }, { "who": "house", "adult": true }, { "who": "granary" } ], "regardShare": 0.5 },
+  "upbringing": 0.5,
+  "words": { "close": 300, "resent": -150, "believe": 100 }
+}

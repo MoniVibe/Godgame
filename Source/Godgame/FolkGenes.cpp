@@ -8,7 +8,7 @@ namespace Biosphere
 {
 namespace
 {
-const TCHAR* ScaleNames[]={TEXT("yield"),TEXT("tiredness"),TEXT("rations"),TEXT("risk"),TEXT("ageing"),TEXT("fertility"),TEXT("learning"),TEXT("making"),TEXT("finding")};
+const TCHAR* ScaleNames[]={TEXT("yield"),TEXT("tiredness"),TEXT("rations"),TEXT("risk"),TEXT("ageing"),TEXT("fertility"),TEXT("learning"),TEXT("making"),TEXT("finding"),TEXT("esteem"),TEXT("memory")};
 static_assert(UE_ARRAY_COUNT(ScaleNames)==int(EFolkScale::Count));
 const TCHAR* DominanceNames[]={TEXT("blend"),TEXT("high"),TEXT("low")};
 const TCHAR* LineNames[]={TEXT("father"),TEXT("mother")};
@@ -93,6 +93,8 @@ bool FFolkHeredity::Parse(const FString& GenesText,const FString& KindsText,FStr
         if(!Row->TryGetNumberField(TEXT("mutation"),Mutation)||!FMath::IsFinite(Mutation)||Mutation<0||Mutation>1)return Fail(GF,G.Id,TEXT("mutation"),TEXT("needs a chance 0..1"));
         if(!Row->TryGetNumberField(TEXT("step"),Step)||Step!=FMath::FloorToDouble(Step)||Step<0||Step>64)return Fail(GF,G.Id,TEXT("step"),TEXT("needs a whole number 0..64"));
         G.ChanceQ=FMath::RoundToInt(Mutation*65536);G.Step=int(Step);
+        if(Row->HasField(TEXT("shared"))&&!Row->TryGetBoolField(TEXT("shared"),G.Shared))return Fail(GF,G.Id,TEXT("shared"),TEXT("needs true or false"));
+        G.Key=FolkMix(FCrc::StrCrc32(*G.Id)^0x9e3779b9u);
         const TSharedPtr<FJsonObject>* Weights=nullptr;
         if(!Row->TryGetObjectField(TEXT("weights"),Weights)||(*Weights)->Values.IsEmpty())return Fail(GF,G.Id,TEXT("weights"),TEXT("missing"));
         for(const auto& Pair:(*Weights)->Values){
@@ -105,7 +107,7 @@ bool FFolkHeredity::Parse(const FString& GenesText,const FString& KindsText,FStr
             Traits[T].Weight+=FMath::Abs(G.Weight[T]);
             Ids+=FString::Printf(TEXT("w:%s:%s:%d|"),*G.Id,*Key,G.Weight[T]);
         }
-        Ids+=FString::Printf(TEXT("g:%s:%d|"),*G.Id,int(G.Dominance));
+        Ids+=FString::Printf(TEXT("g:%s:%d:%d|"),*G.Id,int(G.Dominance),G.Shared);
         Genes.Add(MoveTemp(G));
     }
     for(const auto& T:Traits)if(!T.Weight)return Fail(GF,T.Id,TEXT("genes"),TEXT("no gene feeds this trait"));
@@ -217,8 +219,15 @@ void FFolkHeredity::Seed(FFolk& F,int K,const int8 (&Pool)[FFolkCaps::Genes],FRa
 {
     const auto& Row=Kinds[K];
     F.Kind=uint8(K);
-    for(int G=0;G<FFolkCaps::Genes;G++)for(int C=0;C<2;C++)
-        F.Genes[G][C]=G<Genes.Num()?uint8(FMath::Clamp(Row.Mean[G]+Pool[G]+D.RandRange(-Row.Spread[G],Row.Spread[G]),0,255)):128;
+    // Shared genes draw from the village stream in row order; a keyed gene from its own stream, seeded by where the
+    // village stream stands (never advancing it), so adding a keyed row moves no other roll.
+    const uint32 Here=uint32(D.GetCurrentSeed());
+    for(int G=0;G<FFolkCaps::Genes;G++){
+        if(G>=Genes.Num()){F.Genes[G][0]=F.Genes[G][1]=128;continue;}
+        FRandomStream Own(int32(FolkMix(Here^Genes[G].Key)));
+        FRandomStream& S=Genes[G].Shared?D:Own;
+        for(int C=0;C<2;C++)F.Genes[G][C]=uint8(FMath::Clamp(Row.Mean[G]+Pool[G]+S.RandRange(-Row.Spread[G],Row.Spread[G]),0,255));
+    }
     Express(F);
 }
 void FFolkHeredity::Inherit(const FFolk& Mother,const FFolk& Father,FFolk& Child,FRandomStream& D) const
@@ -226,12 +235,16 @@ void FFolkHeredity::Inherit(const FFolk& Mother,const FFolk& Father,FFolk& Child
     // One 32-bit draw picks a copy of every pair from each parent; each copy then mutates by an integer step.
     static_assert(FFolkCaps::Genes*2<=32);
     const uint32 Pick=FolkMix(D.GetUnsignedInt());
+    const uint32 Here=uint32(D.GetCurrentSeed()); // keyed genes mutate on their own streams from here
     for(int G=0;G<FFolkCaps::Genes;G++){
         const FFolk* Parent[2]={&Mother,&Father};
+        const bool Keyed=G<Genes.Num()&&!Genes[G].Shared;
+        FRandomStream Own(int32(FolkMix(Here^(Keyed?Genes[G].Key:0u))));
+        FRandomStream& S=Keyed?Own:D;
         for(int C=0;C<2;C++){
             int V=Parent[C]->Genes[G][Pick>>(G*2+C)&1];
-            if(G<Genes.Num()&&Genes[G].ChanceQ&&D.RandRange(0,65535)<Genes[G].ChanceQ)
-                V=FMath::Clamp(V+D.RandRange(-Genes[G].Step,Genes[G].Step),0,255);
+            if(G<Genes.Num()&&Genes[G].ChanceQ&&S.RandRange(0,65535)<Genes[G].ChanceQ)
+                V=FMath::Clamp(V+S.RandRange(-Genes[G].Step,Genes[G].Step),0,255);
             Child.Genes[G][C]=uint8(V);
         }
     }

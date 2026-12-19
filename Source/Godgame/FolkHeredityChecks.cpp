@@ -427,8 +427,10 @@ bool FFolkHeredityCheck::RunTest(const FString& Params)
     }
     // f. No dead trait: each trait's genes forced low against forced high moves the rule the trait feeds.
     {
-        const int Sign[int(EFolkScale::Count)]={+1,-1,+1,-1,+1,+1,+1,-1,+1}; // the rule's recorded value rises (+) or falls (-) with the trait
-        const TCHAR* RuleNames[]={TEXT("yield_factor"),TEXT("tiredness_per_work_day"),TEXT("ration"),TEXT("injury_chance"),TEXT("wear_chance"),TEXT("conceive_chance"),TEXT("handling_per_study"),TEXT("days_per_product"),TEXT("find_chance")};
+        const int Sign[int(EFolkScale::Count)]={+1,-1,+1,-1,+1,+1,+1,-1,+1,+1,+1}; // the rule's recorded value rises (+) or falls (-) with the trait
+        const TCHAR* RuleNames[]={TEXT("yield_factor"),TEXT("tiredness_per_work_day"),TEXT("ration"),TEXT("injury_chance"),TEXT("wear_chance"),TEXT("conceive_chance"),TEXT("handling_per_study"),TEXT("days_per_product"),TEXT("find_chance"),
+            TEXT("esteem_factor"),TEXT("memory_lasts_days")};
+        static_assert(UE_ARRAY_COUNT(RuleNames)==int(EFolkScale::Count));
         int Moved=0;
         for(int T=0;T<H.Traits.Num();T++){
             const int Rule=int(H.Traits[T].Rule);

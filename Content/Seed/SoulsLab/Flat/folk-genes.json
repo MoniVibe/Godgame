@@ -14,15 +14,15 @@
     { "id": "senses", "label": "Senses", "high": "Keen", "low": "Dull", "min": 0.6, "max": 1.5, "scales": "finding" }
   ],
   "genes": [
-    { "id": "brawn", "label": "Brawn", "dominance": "blend", "mutation": 0, "step": 8, "weights": { "strength": 1.0, "appetite": 0.5 } },
-    { "id": "wind", "label": "Wind", "dominance": "blend", "mutation": 0, "step": 8, "weights": { "stamina": 1.0, "strength": 0.3 } },
-    { "id": "thrift", "label": "Thrift", "dominance": "blend", "mutation": 0, "step": 8, "weights": { "appetite": -1.0 } },
-    { "id": "frost", "label": "Frost", "dominance": "high", "mutation": 0, "step": 8, "weights": { "hardiness": 1.0, "appetite": 0.3 } },
-    { "id": "vigour", "label": "Vigour", "dominance": "low", "mutation": 0, "step": 8, "weights": { "hardiness": 0.6, "stamina": 0.4 } },
-    { "id": "span", "label": "Span", "dominance": "blend", "mutation": 0, "step": 8, "weights": { "ageing": -1.0, "fertility": -0.4 } },
-    { "id": "brood", "label": "Brood", "dominance": "blend", "mutation": 0, "step": 8, "weights": { "fertility": 1.0, "hardiness": -0.2 } },
-    { "id": "wit", "label": "Wit", "dominance": "blend", "mutation": 0, "step": 8, "weights": { "learning": 1.0, "senses": 0.2 } },
-    { "id": "hand", "label": "Hand", "dominance": "high", "mutation": 0, "step": 8, "weights": { "deftness": 1.0 } },
-    { "id": "eye", "label": "Eye", "dominance": "low", "mutation": 0, "step": 8, "weights": { "senses": 1.0 } }
+    { "id": "brawn", "label": "Brawn", "dominance": "blend", "shared": true, "mutation": 0, "step": 8, "weights": { "strength": 1.0, "appetite": 0.5 } },
+    { "id": "wind", "label": "Wind", "dominance": "blend", "shared": true, "mutation": 0, "step": 8, "weights": { "stamina": 1.0, "strength": 0.3 } },
+    { "id": "thrift", "label": "Thrift", "dominance": "blend", "shared": true, "mutation": 0, "step": 8, "weights": { "appetite": -1.0 } },
+    { "id": "frost", "label": "Frost", "dominance": "high", "shared": true, "mutation": 0, "step": 8, "weights": { "hardiness": 1.0, "appetite": 0.3 } },
+    { "id": "vigour", "label": "Vigour", "dominance": "low", "shared": true, "mutation": 0, "step": 8, "weights": { "hardiness": 0.6, "stamina": 0.4 } },
+    { "id": "span", "label": "Span", "dominance": "blend", "shared": true, "mutation": 0, "step": 8, "weights": { "ageing": -1.0, "fertility": -0.4 } },
+    { "id": "brood", "label": "Brood", "dominance": "blend", "shared": true, "mutation": 0, "step": 8, "weights": { "fertility": 1.0, "hardiness": -0.2 } },
+    { "id": "wit", "label": "Wit", "dominance": "blend", "shared": true, "mutation": 0, "step": 8, "weights": { "learning": 1.0, "senses": 0.2 } },
+    { "id": "hand", "label": "Hand", "dominance": "high", "shared": true, "mutation": 0, "step": 8, "weights": { "deftness": 1.0 } },
+    { "id": "eye", "label": "Eye", "dominance": "low", "shared": true, "mutation": 0, "step": 8, "weights": { "senses": 1.0 } }
   ]
 }

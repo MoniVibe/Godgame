@@ -17,7 +17,7 @@ const TCHAR* AboutNames[]={TEXT("other"),TEXT("detail"),TEXT("god"),TEXT("none")
 const TCHAR* MindKinNames[]={TEXT("partner"),TEXT("child"),TEXT("parent"),TEXT("sibling")};
 static_assert(UE_ARRAY_COUNT(MindKinNames)==int(EMindKin::Count));
 const TCHAR* ActNeedNames[]={TEXT("none"),TEXT("food"),TEXT("eased")};
-const TCHAR* ScaleNames[]={TEXT("yield"),TEXT("tiredness"),TEXT("rations"),TEXT("risk"),TEXT("ageing"),TEXT("fertility"),TEXT("learning"),TEXT("making"),TEXT("finding")};
+const TCHAR* ScaleNames[]={TEXT("yield"),TEXT("tiredness"),TEXT("rations"),TEXT("risk"),TEXT("ageing"),TEXT("fertility"),TEXT("learning"),TEXT("making"),TEXT("finding"),TEXT("esteem"),TEXT("memory")};
 static_assert(UE_ARRAY_COUNT(ScaleNames)==int(EFolkScale::Count));
 const TCHAR* RuleNames[]={TEXT("foraging"),TEXT("gathering"),TEXT("building"),TEXT("making"),TEXT("finding"),TEXT("tiredness"),TEXT("rations"),
     TEXT("learning"),TEXT("studying"),TEXT("teaching"),TEXT("courting"),TEXT("asking"),TEXT("conceiving")};
@@ -81,7 +81,7 @@ bool FFolkMind::ParseNeeds(const FString& Text,TFunctionRef<int(const FString&)>
         if(!Row||!Row->TryGetStringField(TEXT("id"),N.Id)||N.Id.IsEmpty())return Fail(FString::Printf(TEXT("need %d"),I),TEXT("id"),TEXT("missing"));
         if(Need(N.Id)>=0)return Fail(N.Id,TEXT("id"),TEXT("duplicate"));
         FString Unknown;
-        if(!Known(*Row,{TEXT("id"),TEXT("also"),TEXT("source"),TEXT("level"),TEXT("floor"),TEXT("young"),TEXT("explore"),TEXT("rise"),TEXT("axis"),TEXT("scale"),
+        if(!Known(*Row,{TEXT("id"),TEXT("felt"),TEXT("also"),TEXT("source"),TEXT("level"),TEXT("floor"),TEXT("young"),TEXT("explore"),TEXT("rise"),TEXT("axis"),TEXT("scale"),
             TEXT("trait"),TEXT("traitPower"),TEXT("ages"),TEXT("risesWhile"),TEXT("eases"),TEXT("wake"),TEXT("start"),TEXT("born"),TEXT("mood")},Unknown))
             return Fail(N.Id,Unknown,TEXT("unknown field"));
         const TArray<TSharedPtr<FJsonValue>>* Also=nullptr;
@@ -90,6 +90,8 @@ bool FFolkMind::ParseNeeds(const FString& Text,TFunctionRef<int(const FString&)>
             if(Name.IsEmpty()||Need(Name)>=0||Name==N.Id)return Fail(N.Id,TEXT("also"),TEXT("needs names no other row uses"));
             N.Also.Add(Name);
         }
+        if(!Row->TryGetStringField(TEXT("label"),N.Label)||N.Label.IsEmpty())return Fail(N.Id,TEXT("label"),TEXT("missing: the need's words"));
+        if(!Row->TryGetBoolField(TEXT("felt"),N.Felt))return Fail(N.Id,TEXT("felt"),TEXT("needs true (a need the person feels) or false (a context row)"));
         FString Name;
         int K=0;
         if(!Row->TryGetStringField(TEXT("source"),Name)||(K=Named(SourceNames,Name))<0)
@@ -214,7 +216,7 @@ bool FFolkMind::ParseNeeds(const FString& Text,TFunctionRef<int(const FString&)>
 bool FFolkMind::ParseMind(const FString& Text,TFunctionRef<int(const FString&)> OptionOf,TFunctionRef<int(const FString&)> GodActOf,FString& Error,const TCHAR* File)
 {
     const FFail Fail{Error,File};
-    MoodBase=0;MoodScale=100;MoodTilts.Reset();MoodRules.Reset();MoodRuleBits=0;Memories.Reset();Cap=0;RegardUnit=500;
+    MoodBase=0;MoodScale=100;MoodWords.Reset();MoodTilts.Reset();MoodRules.Reset();MoodRuleBits=0;Memories.Reset();Cap=0;RegardUnit=500;
     for(int& T:MoodTiltOf)T=INDEX_NONE;
     for(int R=0;R<int(EBodyRule::Count);R++)RuleLow[R]=RuleHigh[R]=1.f;
     for(auto& L:MemoryOn)L.Reset();
@@ -233,6 +235,20 @@ bool FFolkMind::ParseMind(const FString& Text,TFunctionRef<int(const FString&)> 
     const FJsonObject& M=**Block;
     if(!Num(M,TEXT("mood"),TEXT("base"),-100,100,MoodBase)||!Num(M,TEXT("mood"),TEXT("scale"),1,1000,MoodScale))return false;
     const TArray<TSharedPtr<FJsonValue>>* List=nullptr;
+    // Mood words: bands from a mood upward; the first takes every mood below the second.
+    if(!M.TryGetArrayField(TEXT("words"),List)||List->IsEmpty()||List->Num()>FMindCaps::Bands)
+        return Fail(TEXT("mood"),TEXT("words"),FString::Printf(TEXT("needs 1 to %d bands { from, word }"),FMindCaps::Bands));
+    for(int I=0;I<List->Num();I++){
+        const auto Row=(*List)[I]->AsObject();
+        const FString Id=FString::Printf(TEXT("mood word %d"),I);
+        FString Word;
+        if(!Row||!Row->TryGetStringField(TEXT("word"),Word)||Word.IsEmpty())return Fail(Id,TEXT("word"),TEXT("missing"));
+        if(!Known(*Row,{TEXT("from"),TEXT("word")},Unknown))return Fail(Id,Unknown,TEXT("unknown field"));
+        if(!Num(*Row,Id,TEXT("from"),-1000,1000,V))return false;
+        if(V!=FMath::FloorToDouble(V))return Fail(Id,TEXT("from"),TEXT("needs whole mood points"));
+        if(I&&int(V)<=MoodWords.Last().Key)return Fail(Id,TEXT("from"),TEXT("bands must start in rising order"));
+        MoodWords.Add({int(V),Word});
+    }
     if(!M.TryGetArrayField(TEXT("tilts"),List)||List->Num()>256)return Fail(TEXT("mood"),TEXT("tilts"),TEXT("missing"));
     for(int I=0;I<List->Num();I++){
         const auto Row=(*List)[I]->AsObject();
@@ -273,7 +289,7 @@ bool FFolkMind::ParseMind(const FString& Text,TFunctionRef<int(const FString&)> 
         if(!Row||!Row->TryGetStringField(TEXT("id"),R.Id)||R.Id.IsEmpty())return Fail(FString::Printf(TEXT("memory %d"),I),TEXT("id"),TEXT("missing"));
         if(Memories.ContainsByPredicate([&](const FMemoryRow& X){return X.Id==R.Id;}))return Fail(R.Id,TEXT("id"),TEXT("duplicate"));
         if(!Known(*Row,{TEXT("id"),TEXT("text"),TEXT("on"),TEXT("holder"),TEXT("about"),TEXT("kin"),TEXT("act"),TEXT("need"),TEXT("low"),TEXT("feeling"),TEXT("lasts"),
-            TEXT("keep"),TEXT("axis"),TEXT("scale"),TEXT("byRegard"),TEXT("tilts")},Unknown))return Fail(R.Id,Unknown,TEXT("unknown field"));
+            TEXT("keep"),TEXT("axis"),TEXT("scale"),TEXT("byRegard"),TEXT("tilts"),TEXT("other")},Unknown))return Fail(R.Id,Unknown,TEXT("unknown field"));
         if(!Row->TryGetStringField(TEXT("text"),R.Text)||R.Text.IsEmpty())return Fail(R.Id,TEXT("text"),TEXT("missing: the words the journal uses"));
         int K=0;
         if(!Row->TryGetStringField(TEXT("on"),Name)||(K=FFolkTies::EventOf(Name))<0)return Fail(R.Id,TEXT("on"),TEXT("unknown event ")+Name);
@@ -308,6 +324,10 @@ bool FFolkMind::ParseMind(const FString& Text,TFunctionRef<int(const FString&)> 
             if(!Num(*Row,R.Id,TEXT("scale"),-1,1,R.Scale))return false;
         }
         Row->TryGetBoolField(TEXT("byRegard"),R.ByRegard);
+        if(Row->TryGetStringField(TEXT("other"),R.Other)){
+            if(R.About!=EMemoryAbout::Other)return Fail(R.Id,TEXT("other"),TEXT("only a memory about another person has their words"));
+            if(!R.Other.Contains(TEXT("{holder}")))return Fail(R.Id,TEXT("other"),TEXT("needs {holder}, the one who remembers"));
+        }
         if(R.ByRegard&&R.About!=EMemoryAbout::Other)return Fail(R.Id,TEXT("byRegard"),TEXT("needs about other"));
         // The feeling must fit a memory's byte at its largest: no clamp hides an overflow.
         const double Most=FMath::Abs(R.Feeling)*(R.Axis>=0?1.+FMath::Abs(R.Scale):1.)*(R.ByRegard?1000./RegardUnit:1.);

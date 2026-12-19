@@ -118,6 +118,7 @@ struct FFolkRules
     FFolkTies Ties;
     FFolkMind Mind;   // needs, mood and memories (folk-needs.json, folk-mind.json)
     FFolkNames Names; // folk-names.json; read by the view only
+    FFolkSheet Sheet; // folk-stats.json: the stat sheet and callings; read by the view and the life story only
     uint8 Plan[FFolkCaps::Kinds]{};      // body plan of each kind
     uint8 NameTable[FFolkCaps::Kinds]{}; // name table of each kind
     int Day=-1,Surplus=-1,Asked=-1,Orphan=-1; // situations
@@ -185,13 +186,14 @@ struct FFolkDeath
 // A village's recent history for the panel; a small ring, saved with the village.
 // Taken: Who took food from Whom. Bond, Grudge: Who's regard toward Whom (a packed tie target) crossed the close or
 // resent word (feed and chronicle only; no rule reads them). Inherited: Who (0 the granary) inherited from Whom. Paired: Who and Whom became partners.
-enum class EFolkEvent:uint8 { Birth,Death,Discovery,Lesson,Made,Act,Given,Refused,TakenIn,Injured,Caught,Recovered,Taken,Bond,Grudge,Inherited,Paired };
+// Visited: Who went to keep Whom company (noted when the visit begins, one per visit counted).
+enum class EFolkEvent:uint8 { Birth,Death,Discovery,Lesson,Made,Act,Given,Refused,TakenIn,Injured,Caught,Recovered,Taken,Bond,Grudge,Inherited,Paired,Visited };
 struct FFolkEvent
 {
     int32 Day=0,Who=0,Whom=0; // local day; person id, or the act's log index; the other person, if any (a lesson's teacher)
     EFolkEvent Kind=EFolkEvent::Birth;
     uint8 Detail=0;    // death cause, study, product row, act row, the injured part, illness row or recovered part; tools and baskets inherited (tools + 16 x baskets)
-    float Amount=0;    // food given, taken or inherited; the regard after a bond or grudge
+    float Amount=0;    // food given, taken or inherited, or the gift a refusal withheld; the regard after a bond or grudge
 };
 struct FSettlement
 {
@@ -308,7 +310,11 @@ struct FFolkMap
     int Need(const FSettlement& V,const FFolk& F,int Row) const;
     int Hunger(const FSettlement& V,const FFolk& F) const;
     int MoodOf(const FSettlement& V,const FFolk& F) const;      // derived now: base, unmet needs, felt memories
-    int Felt(const FFolkMemory& M) const;                       // a memory's feeling faded to today
+    int Felt(const FFolkMemory& M) const;                       // a memory's feeling faded to today (finds its holder for the memory trait)
+    int Felt(const FFolk& Holder,const FFolkMemory& M) const;   // the same, with the holder at hand
+    double MemoryFactor(const FFolk& Holder) const;             // the memory trait: how long feelings last for this holder (1 when no trait scales it)
+    int Lasts(const FFolk& Holder,int Row) const;               // local days a memory row's feeling lasts for this holder
+    static int LastsAt(double Factor,int Lasts){return Factor==1.?Lasts:FMath::Max(1,FMath::RoundToInt(Lasts*Factor));}
     int Lived(const FFolkMemory& M) const{return Day-uint16(uint16(Day)-M.Day);} // the local day it formed
     double MoodShare(const FFolk& F,bool High) const;           // how far the cached mood is toward full low or full high, 0..1
     int Tilt(const FSettlement& V,const FFolk& F,int Option) const; // worth mood and felt memories add to an option now
@@ -325,7 +331,9 @@ struct FFolkMap
     int Regard(const FSettlement& V,const FFolk& Holder,int32 Target,int Hint=-1) const;
     int StoredToward(const FSettlement& V,const FFolk& Holder,int32 Target) const;
     // A tie moves: the holder's regard toward Target by Delta (faded first, clamped, capped; the weakest leaves when full).
-    void Tie(FSettlement& V,int Holder,int32 Target,double Delta,int Hint=-1);
+    // Esteem: how much of a positive move is esteem (FolkTies.h), already scaled; 0 for affection.
+    void Tie(FSettlement& V,int Holder,int32 Target,double Delta,int Hint=-1,double Esteem=0);
+    int Esteem(const FFolk& Holder,const FFolkTie& T) const{return TieEsteem(Stored(Holder,T),T.Share);} // the esteem part faded to today
     // Something happened between two people (or a god and a person): every row of the ties file naming it moves.
     // An act names its row in folk-acts.json and God; Eased is how much the act eased the done's body (0 or 1).
     // The same dispatch forms memories and eases need meters (folk-mind.json, folk-needs.json); Detail is the event's detail.

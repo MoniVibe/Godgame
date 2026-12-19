@@ -2,7 +2,7 @@
   "schemaKind": "GodgameFolkMindV1",
   "schemaVersion": 1,
   "$comment": "The NoTies control keeps the mind of its time (as SoulsLab/NoMind): no mood rows and no memory rows, so mood has no effect and nobody remembers anything.",
-  "mood": { "base": 0, "scale": 100, "tilts": [], "rules": [] },
+  "mood": { "base": 0, "scale": 100, "words": [ { "from": -1000, "word": "miserable" }, { "from": -99, "word": "low" }, { "from": -49, "word": "uneasy" }, { "from": 0, "word": "content" }, { "from": 50, "word": "glad" }, { "from": 100, "word": "joyful" } ], "tilts": [], "rules": [] },
   "memory": { "cap": 0, "regardUnit": 500 },
   "memories": []
 }

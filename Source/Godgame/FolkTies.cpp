@@ -112,6 +112,15 @@ bool FFolkTies::Parse(const FString& Text,TFunctionRef<int(const FString&)> Opti
     StandingDays=int(V);
     if(!Num(*B,TEXT("standing"),TEXT("leaders"),0,16,V))return false;
     Leaders=int(V);
+    {
+        // What standing sums: others' esteem (the deeds they owe a person) or their whole stored regard (the old sum).
+        FString Counts;
+        if(B->TryGetStringField(TEXT("counts"),Counts)){
+            if(Counts!=TEXT("esteem")&&Counts!=TEXT("regard"))return Fail(TEXT("standing"),TEXT("counts"),TEXT("needs esteem or regard"));
+            StandingEsteem=Counts==TEXT("esteem");
+        }
+        Ids+=FString::Printf(TEXT("standing.counts:%d|"),StandingEsteem);
+    }
     // Event rows.
     if(!Root->TryGetArrayField(TEXT("events"),List)||List->Num()>FTieCaps::Events)
         return Fail(TEXT("file"),TEXT("events"),FString::Printf(TEXT("needs 0 to %d rows"),FTieCaps::Events));
@@ -144,6 +153,12 @@ bool FFolkTies::Parse(const FString& Text,TFunctionRef<int(const FString&)> Opti
         if(E.Amount==0)return Fail(E.Id,TEXT("amount"),TEXT("needs a nonzero regard"));
         if(E.Axis>=0&&!Num(*Row,E.Id,TEXT("scale"),-1,1,E.Scale))return false;
         if(E.Toward==ETieToward::Other&&(!Num(*Row,E.Id,TEXT("house"),0,1,E.House)||!Num(*Row,E.Id,TEXT("village"),0,1,E.Village)))return false;
+        // Esteem: the share of a move toward the other person won by a deed the holder benefited from.
+        if(Row->HasField(TEXT("esteem"))){
+            if(E.Toward!=ETieToward::Other)return Fail(E.Id,TEXT("esteem"),TEXT("only a move toward the other person carries esteem"));
+            if(!Num(*Row,E.Id,TEXT("esteem"),0,1,E.Esteem))return false;
+            if(E.Amount<0&&E.Esteem>0)return Fail(E.Id,TEXT("esteem"),TEXT("a fall in regard carries no esteem"));
+        }
         Ids+=FString::Printf(TEXT("e:%s:%d:%d:%d:%d:%d|"),*E.Id,int(E.On),int(E.Holder),int(E.Toward),E.Act,int(E.Need));
         On[int(E.On)].Add(uint8(Events.Num()));
         Events.Add(MoveTemp(E));
@@ -215,6 +230,7 @@ bool FFolkTies::Parse(const FString& Text,TFunctionRef<int(const FString&)> Opti
         }
         if(!Heirs.IsEmpty()&&Heirs.Last()!=ETieHeir::Granary)return Fail(TEXT("heirs"),TEXT("order"),TEXT("the last heir must be the granary, so every death names one"));
         if(!Num(*B,TEXT("heirs"),TEXT("regardShare"),0,1,RegardShare))return false;
+        if(B->HasField(TEXT("esteemShare"))&&!Num(*B,TEXT("heirs"),TEXT("esteemShare"),0,1,HeirEsteem))return false;
     }
     if(!Num(*Root,TEXT("file"),TEXT("upbringing"),0,1,Upbringing))return false;
     if(!Block(TEXT("words"),B)||!Num(*B,TEXT("words"),TEXT("close"),0,Max,V))return false;
