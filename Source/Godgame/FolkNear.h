@@ -26,7 +26,7 @@ struct FFolkNearLaw
     double PackStepM=.6;            // spacing of the spiral of candidate spots searched round a place
     double PackGapM=.4;             // gap left between neighbouring discs
     double BesideReachM=18;         // a learner, child or courting partner stands within this of whom they are beside (they touch when there is room)
-    double HomeReachM=22;           // at night everyone stands within this of their home spot
+    double HomeReachM=24;           // at night everyone stands within this of their home spot (about two home spacings; 22 left no margin once ties changed who lives with whom)
     double NightSunSin=-.05;        // sine of the sun's height below which it is night at the village
     double WalkMps=8;               // on-screen walking rate in metres per real second (a local day lasts RotationSeconds)
     // Markers are larger than a body so a person can be found in the close view.
