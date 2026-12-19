@@ -319,13 +319,14 @@ void AGenesis::TickVillageDay(float Dt)
         SetDay(M.Epoch+(M.Day+Phase)*M.LocalDay);
         if(M.Villages.Num())FolkLiving=M.Living();
     }
-    // The rate actually achieved: local days lived over the last RateWindowSeconds of real time.
+    // The rate actually achieved: local days lived over the frames of the last RateWindowSeconds (frame times as the game
+    // ticks them; a film's frames are its own).
     const int Day=Folk?Folk->Day:0;
-    FolkRateLog.Add({Now,FolkRateDay>=0?FMath::Max(0,Day-FolkRateDay):0});FolkRateDay=Day;
-    while(FolkRateLog.Num()&&FolkRateLog[0].Key<Now-L.RateWindowSeconds)FolkRateLog.RemoveAt(0);
-    int Days=0;for(int K=1;K<FolkRateLog.Num();K++)Days+=FolkRateLog[K].Value; // the days lived after the window's first frame
-    const double Span=FolkRateLog.Num()>1?FMath::Max(Now-FolkRateLog[0].Key,1.e-3):L.RateWindowSeconds;
-    FolkRateAchieved=FolkRateLog.Num()>1?Days/Span:0.;
+    FolkRateLog.Add({double(FMath::Max(Dt,0.f)),FolkRateDay>=0?FMath::Max(0,Day-FolkRateDay):0});FolkRateDay=Day;
+    double Span=0;int Days=0,Keep=0;
+    for(int K=FolkRateLog.Num()-1;K>=0&&Span<L.RateWindowSeconds;K--){Span+=FolkRateLog[K].Key;Days+=FolkRateLog[K].Value;++Keep;}
+    if(Keep<FolkRateLog.Num())FolkRateLog.RemoveAt(0,FolkRateLog.Num()-Keep);
+    FolkRateAchieved=Span>0?Days/Span:0.;
 }
 const FFolkPanel& AGenesis::BuildVillagePanel()
 {

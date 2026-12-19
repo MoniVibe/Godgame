@@ -1608,7 +1608,7 @@ public:
                 }
                 static bool Slowed=false;
                 if(Frame==-WarmupFrames)Slowed=false;
-                if(Frame==Fast){World->FolkRate=uint8(FFolkNearLaw::Rates-1);World->FolkCaption=TEXT("Days at x64: today in the village heads the legend; each day's events come up as sentences");}
+                if(Frame==Fast){World->FolkRate=uint8(FFolkNearLaw::SlowRates-1);World->FolkCaption=TEXT("Days at x64: today in the village heads the legend; each day's events come up as sentences");}
                 // Back to x1 once the sun is up again, so the person's log is read in daylight.
                 if(Frame>=Slow&&!Slowed&&World->Folk){
                     const double Sun=World->Poses[World->ActiveWorld].LocalSun|World->Folk->Villages[World->FolkVisit].Direction;

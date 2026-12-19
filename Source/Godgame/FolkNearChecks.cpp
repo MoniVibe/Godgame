@@ -706,7 +706,8 @@ bool FFolkNearCheck::RunTest(const FString& Params)
         TestTrue(TEXT("Every event of every latest day is accounted for exactly once: shown, out of view, naming nobody, dropped and counted, or waiting"),
             Accounted==Noted&&!Invented&&!Lost&&Outcomes[0]>0&&Outcomes[3]>0);
         TestTrue(TEXT("Marks leave in the stated order, only for people in view, at most the cap at once, each for its stated time"),!OrderWrong&&!ShownOffView&&!OverCap&&!Strays);
-    }    // n. Watching time pass. The same three local days at the slowest and the fastest village rate give identical saved bytes,
+    }    // n. Watching time pass. The same three local days at the slowest and the fastest clock rate (the last slow rate; the
+    // budgeted rates past it are proved in u) give identical saved bytes,
     // equal to the map advanced with no view at all. The fast run has everything on every frame: follow, family and regard
     // lines, colour by regard, event marks.
     {
@@ -724,7 +725,7 @@ bool FFolkNearCheck::RunTest(const FString& Params)
         for(int Run=0;Run<2;Run++){
             P.SetDay(Day0);
             *P.Folk=Start;
-            P.FolkRate=uint8(Run?FFolkNearLaw::Rates-1:0);
+            P.FolkRate=uint8(Run?FFolkNearLaw::SlowRates-1:0);
             const bool Watch=Run==1;
             if(Watch&&Visit(0)){P.FolkTint=uint8(EFolkTint::Regard);P.FolkLines=uint8(EFolkLines::Both);P.NextPerson(1);P.FolkFollow=P.FolkPerson>=0;P.Requested=P.FolkNearHeight;}
             for(int F=0;P.Folk->Day<Goal&&F<20000;F++){
@@ -760,7 +761,7 @@ bool FFolkNearCheck::RunTest(const FString& Params)
         FFolkMap Control=Start;Control.Advance(Goal);
         const bool Same=Result[0]==Result[1]&&Result[0]==Bytes(Control);
         UE_LOG(LogTemp,Display,TEXT("Folk near rates days=3 slowest=x%d frames=%d fastest=x%d frames=%d fast_run: lines_painted=%lld memory_lines_painted=%lld memories_read=%lld story_builds=%lld marks_painted=%lld events_heard=%lld identical_bytes=%d bytes=%d"),
-            FolkNearLaw.DayRates[0],Frames[0],FolkNearLaw.DayRates[FFolkNearLaw::Rates-1],Frames[1],Lines,MemoryLines,Recalled,StoryBuilds,Marks,Heard,Same,Result[0].Num());
+            FolkNearLaw.DayRates[0],Frames[0],FolkNearLaw.DayRates[FFolkNearLaw::SlowRates-1],Frames[1],Lines,MemoryLines,Recalled,StoryBuilds,Marks,Heard,Same,Result[0].Num());
         TestTrue(TEXT("Same days at the slowest and fastest rate, with everything on, give identical saved bytes"),Same&&Frames[1]>0&&Frames[1]*8<Frames[0]&&Lines>0&&Heard>0);
     }
     // o. Houses. A village a few weeks old has shallow houses, so two villages are aged HouseYears local years headless and
@@ -2267,7 +2268,7 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                 const double HxT0=FPlatformTime::Seconds();
                 for(;HxMap.Day<HxGoal&&HxFrames<HxMaxFrames;HxFrames++){
                     if(HxFrames==HxStallFrames&&HxMap.Day==HxStart)break; // the clock is not live: nothing lived, the check fails below
-                    P.TickVillageDay(1.f/60);
+                    P.TickVillageDay(1.f/60);P.TickFolkNear(1.f/60); // the view's tick too: days passing quickly must not start the history again
                     HxBound+=P.FolkBudgetBound;
                     HxAchieved=FMath::Max(HxAchieved,P.FolkRateAchieved);
                 }

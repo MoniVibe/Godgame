@@ -143,9 +143,13 @@ void FFolkNear::Tick(const FFolkMap& M,int InVillage,bool InNight,EFolkTint InTi
     // of more than one day (the map catching up after time was skipped): those days were not watched.
     const bool Start=Map!=&M||Village!=InVillage||M.Day<Day||M.Day>Day+1||Layout.Key!=V.Key;
     if(Start){
+        // What is counted per day (history, soul trace) and the villages table keep themselves: each starts again on its own
+        // when the map or the village changes, never because days passed quickly.
         const uint32 Keep=Serial;
         FGround Kept=MoveTemp(Ground);
+        FFolkHistory KeptHistory=MoveTemp(History);FFolkSoulTrace KeptTrace=MoveTemp(Trace);FFolkVillageTable KeptTable=MoveTemp(Table);
         Reset();Serial=Keep;Ground=MoveTemp(Kept);
+        History=MoveTemp(KeptHistory);Trace=MoveTemp(KeptTrace);Table=MoveTemp(KeptTable);
         Map=&M;Village=InVillage;Layout.Found(V);
     }
     // A replan starts when the village, its day, night or the colour key changes. Started fresh, or ticked without time,
@@ -3036,8 +3040,10 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
         static_assert(UE_ARRAY_COUNT(ShowNames)==int(EFolkLines::Count));
         const FString Colour=Near.Tint==EFolkTint::Stat&&M.Catalogue().Sheet.Stats.IsValidIndex(Near.StatPick)?FString::Printf(TEXT("stat: %s (N next)"),*M.Catalogue().Sheet.Stats[Near.StatPick].Label)
             :Near.Tint==EFolkTint::Soul?FString::Printf(TEXT("soul: %s / %s (K next)"),*FolkPoleWord(Near.SoulPick,true),*FolkPoleWord(Near.SoulPick,false)):FString(TintNames[int(Near.Tint)]);
-        UI.Text(FString::Printf(TEXT("%d people    /    colour: %s    /    lines: %s    /    days x%d"),Near.Living,*Colour,
-            ShowNames[int(Show)],L.DayRates[FMath::Min<int>(FolkRate,FFolkNearLaw::Rates-1)]),X+Pad,Y+Pad+Row*.5f,Size+1,Ivory,0,Width-Pad*2);
+        const int RateAt=FMath::Min<int>(FolkRate,FFolkNearLaw::Rates-1);
+        const FString RateWords=RateAt<FFolkNearLaw::SlowRates?FString::Printf(TEXT("days x%d"),L.DayRates[RateAt]):FString::Printf(TEXT("days x%d: %.0f a second"),L.DayRates[RateAt],FolkRateAchieved);
+        UI.Text(FString::Printf(TEXT("%d people    /    colour: %s    /    lines: %s    /    %s"),Near.Living,*Colour,
+            ShowNames[int(Show)],*RateWords),X+Pad,Y+Pad+Row*.5f,Size+1,Ivory,0,Width-Pad*2);
         const FString Second=Chosen?FString::Printf(TEXT("%s:  %d children living,  %d parents living    /    house %s:  %d living,  %d of its line dead"),
                 *FolkLabel(M,V,V.Folk[FolkPerson].Life.Id),Near.Kin.Children,Near.Kin.Parents,*FolkHouseLabel(M,V,Near.Kin.House),Near.Kin.Members.Num(),Near.Kin.LineDead)
             :FString::Printf(TEXT("%s    /    marker %.0f m wide, larger than a body    /    C next colour"),Near.Night?TEXT("night, everyone at home"):TEXT("day"),L.AdultMarkerM*2);

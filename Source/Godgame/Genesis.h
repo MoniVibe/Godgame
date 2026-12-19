@@ -399,7 +399,7 @@ public:
     TArray<TPair<FBox2D,int>> FolkTableHits;  // the table's rows and the planet's dots as last drawn (pixels), and their village
     FBox2D FolkTableBox=FBox2D(ForceInit);    // the table's card as last drawn (pixels): the wheel scrolls it
     int FolkTableFirst=0;                     // the first row shown
-    TArray<TPair<double,int>> FolkRateLog;    // real time and days lived each frame, over the last RateWindowSeconds
+    TArray<TPair<double,int>> FolkRateLog;    // each frame's time and the days lived in it, over the last RateWindowSeconds
     double FolkRateAchieved=0;                // local days per real second actually lived over that window
     bool FolkBudgetBound=false;               // the last frame's days were cut by DayBudgetMs
     double FolkDayCarry=0;                    // the part of a day the fast rates owe the next frame
