@@ -1503,29 +1503,19 @@ void FFolkMap::Meters(FSettlement& V,int Slot,bool& Event)
         const int Before=F.Meter[K];
         int Now=Before;
         if(N.Rise256&&(!N.RisesWhile||(N.RisesWhile&Holds))){
-            // The rise depends on the soul axis, the traits (fixed from birth) and the age band only: it is worked
-            // out again when the band or the axis value moved, and kept otherwise.
-            int Band=0;
+            double Rise=N.Rise256;
+            if(N.Axis>=0)Rise*=FMath::Max(0.,1.+N.AxisScale*F.Soul.Q[N.Axis]/1000.);
+            if(N.Trait>=0){
+                const double T=Scale(F,EFolkScale(N.Trait));
+                Rise*=N.TraitPower==1?T:N.TraitPower==2?T*T:FMath::Pow(T,N.TraitPower);
+            }
             if(N.Bands){
                 if(Old<0)Old=double(BodyAge(F))/DaysPerYear;
-                while(Band<N.Bands&&N.BandFrom[Band]<=Old)Band++;
+                double B=0;
+                for(int I=0;I<N.Bands&&N.BandFrom[I]<=Old;I++)B=N.BandFactor[I];
+                Rise*=B;
             }
-            const int16 Q=N.Axis>=0?F.Soul.Q[N.Axis]:0;
-            int Step;
-            if(F.RiseBand[K]==Band+1&&F.RiseQ[K]==Q)Step=F.Rise[K];
-            else{
-                double Rise=N.Rise256;
-                if(N.Axis>=0)Rise*=FMath::Max(0.,1.+N.AxisScale*Q/1000.);
-                if(N.Trait>=0){
-                    const double T=Scale(F,EFolkScale(N.Trait));
-                    Rise*=N.TraitPower==1?T:N.TraitPower==2?T*T:FMath::Pow(T,N.TraitPower);
-                }
-                if(N.Bands)Rise*=Band?N.BandFactor[Band-1]:0.;
-                Step=FMath::RoundToInt(Rise);
-                const bool Keeps=Step>=0&&Step<=MAX_uint16;
-                F.Rise[K]=uint16(Keeps?Step:0);F.RiseQ[K]=Q;F.RiseBand[K]=uint8(Keeps?Band+1:0);
-            }
-            Now=FMath::Min(MeterFull,Now+Step);
+            Now=FMath::Min(MeterFull,Now+FMath::RoundToInt(Rise));
         }
         for(const auto& E:Mind.EaseWhile[K])if(Holds>>N.Eases[E.Value].While&1)Now=FMath::Max(0,Now-N.Eases[E.Value].Amount);
         F.Meter[K]=uint16(Now);

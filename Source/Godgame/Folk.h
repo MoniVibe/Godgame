@@ -156,11 +156,6 @@ struct FFolk
     int16 Mood=0;     // MoodOf as the person last took stock (a decision); the derived sum is the only truth; saved, read by mood rows
     int32 FeltUntil=0; // derived, not saved: no memory of theirs is felt or tilts a choice from this local day on (an upper bound; rebuilt on restore)
     uint16 Meter[FMindCaps::Meters]{}; // need meters (folk-needs.json meter rows), ticks 0..255 x 256
-    // Derived, not saved: each meter's daily rise as last worked out, kept while what it depends on holds (the row's age
-    // band, RiseBand = band + 1, 0 none yet; the soul axis value RiseQ; traits are fixed from birth).
-    uint16 Rise[FMindCaps::Meters]{};
-    int16 RiseQ[FMindCaps::Meters]{};
-    uint8 RiseBand[FMindCaps::Meters]{};
     uint8 Trait[FFolkCaps::Traits]{};      // expressed trait bytes, derived from Genes at birth and read every day; not saved
     uint8 Skill[Matter::TradeCount]{};
     uint8 Handled[Matter::SubstanceCount]{};

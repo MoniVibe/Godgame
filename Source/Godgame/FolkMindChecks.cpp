@@ -11,6 +11,8 @@
 #include "Serialization/MemoryWriter.h"
 #include "Kismet/GameplayStatics.h"
 #include "Engine/Engine.h"
+#include "Misc/SecureHash.h"
+#include "Misc/Crc.h"
 
 // Mind gate (Godgame.Genesis.FolkMind): needs as rows, mood, memories and names. Its lab section runs behind -FolkLab
 // (mind on against SoulsLab/NoMind, per salt), and one person's whole life behind
@@ -665,6 +667,33 @@ bool FFolkMindCheck::RunTest(const FString& Params)
     FFolkMap Small;
     if(!TestTrue(TEXT("A small map founds"),Small.Found(P,MindLab.Small,MindLab.Members)>0&&Small.Valid()))return false;
     const int Year=Small.DaysPerYear;
+    // Cost lab: a day's cost with the mind and with NoMind (best of three), and the history fingerprint a speed pass
+    // must keep: the saved bytes of salt 3 after two local years at 10,000 folk (length, CRC, SHA-1). A lab check, not an
+    // assertion: any rule or data change moves it. -FolkCost runs it after the gate; -FolkCostOnly runs only it.
+    auto CostLab=[&](){
+        FFolkMap Mind0,Control;
+        Mind0.Found(P,MindLab.Villages,MindLab.Members);
+        Control.Found(P,MindLab.Villages,MindLab.Members,0,&NoMind);
+        double Best=1e9,BestControl=1e9;
+        for(int Run=0;Run<3;Run++){
+            FFolkMap A=Mind0;
+            double T0=FPlatformTime::Seconds();
+            A.Advance(Year);
+            Best=FMath::Min(Best,(FPlatformTime::Seconds()-T0)*1000./Year);
+            FFolkMap B=Control;
+            T0=FPlatformTime::Seconds();
+            B.Advance(Year);
+            BestControl=FMath::Min(BestControl,(FPlatformTime::Seconds()-T0)*1000./Year);
+        }
+        UE_LOG(LogTemp,Display,TEXT("Folk cost best_ms_per_day=%.4f no_mind_best=%.4f"),Best,BestControl);
+        FFolkMap Print;
+        Print.Found(P,MindLab.Villages,MindLab.Members,3);
+        Print.Advance(2*Year);
+        const TArray<uint8> Bytes=MindBytes(Print);
+        const FSHAHash Sha=FSHA1::HashBuffer(Bytes.GetData(),Bytes.Num());
+        UE_LOG(LogTemp,Display,TEXT("Folk cost fingerprint salt=3 days=%d folk=%d bytes=%d crc=%08x sha1=%s"),2*Year,Print.Living(),Bytes.Num(),FCrc::MemCrc32(Bytes.GetData(),Bytes.Num()),*Sha.ToString());
+    };
+    if(FParse::Param(FCommandLine::Get(),TEXT("FolkCostOnly"))){CostLab();return true;}
 
     // b. One loop over every need row: a source row reads its mechanic in range; a meter rises as its row says (axis,
     // trait and age band) and every ease lowers it by its amount; meters stay in range over a year.
@@ -1214,6 +1243,7 @@ bool FFolkMindCheck::RunTest(const FString& Params)
         }
         TestTrue(TEXT("A day at 10,000 folk costs under the day budget (best of three)"),Best<FolkLaw.DayBudgetMs);
     }
+    if(FParse::Param(FCommandLine::Get(),TEXT("FolkCost")))CostLab();
 
     // The lab section (-FolkLab) and one life (-FolkLife).
     FString Life;
