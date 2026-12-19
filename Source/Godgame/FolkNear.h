@@ -67,10 +67,43 @@ struct FFolkNearLaw
     // EFolkLink order: partner, mother, father, child, keeper, kept, with now, asked today. Then the house ring.
     FColor Link[LinkKinds]{{255,70,170},{255,165,30},{70,150,255},{110,255,110},{190,110,255},{255,255,255},{0,235,235},{255,245,140}};
     FColor HouseRing{250,250,250};
+    // Regard lines from and to the selected person. Warm and cold are an orange and a blue (apart for every common
+    // colour blindness); lines the selected person holds are solid, lines others hold toward them dashed.
+    FColor Warm{255,160,40},Cold{80,150,255};
+    float WebU=3.4f,WebMinU=1.f;    // line width at full regard and at none, design units
+    float WebAlphaMin=.45f;         // line opacity at no regard (full regard: 1)
+    float DashU=7,GapU=5;           // dashes of a line someone else holds
+    // Colour by standing: a sequential scale, dark (no standing) to light (the village's most); the leaders also get a
+    // pip above the disc. Colour by regard toward the selected person: a diverging scale, purple (cold) through pale grey
+    // (none) to orange (warm), the ends darkest; close and resent regard also get a dot and a bar in the disc.
+    static constexpr int ScaleStops=5;
+    FColor StandingScale[ScaleStops]{{50,20,90},{60,82,140},{33,145,140},{110,205,90},{250,230,40}};
+    FColor RegardScale[ScaleStops]{{84,39,136},{178,171,210},{235,235,235},{253,184,99},{179,88,6}};
+    float PipU=5.5f;                // leader pip size, design units
+    int RegardNeutral=50;           // regard within this of zero is the scale's neutral middle (thousandths of full regard)
+    // Things happening: a short-lived mark at the people a new event of the ring names.
+    double HappeningSeconds=4.5;    // real seconds a mark shows
+    double HappeningFadeSeconds=1.5;// the last part of that, fading out
+    int HappeningsShown=10;         // at most this many at once; over it the lowest kind in HappeningOrder leaves first
+    float HappeningU=13;            // label text height, design units
+    static constexpr int EventKinds=17;
+    EFolkEvent HappeningOrder[EventKinds]{EFolkEvent::Death,EFolkEvent::Birth,EFolkEvent::Act,EFolkEvent::Taken,EFolkEvent::Paired,
+        EFolkEvent::TakenIn,EFolkEvent::Inherited,EFolkEvent::Injured,EFolkEvent::Caught,EFolkEvent::Recovered,EFolkEvent::Given,
+        EFolkEvent::Refused,EFolkEvent::Discovery,EFolkEvent::Lesson,EFolkEvent::Grudge,EFolkEvent::Bond,EFolkEvent::Made};
+    FColor HappeningInk{255,250,235};
+    // Watching time pass: the village clock's rates, multiples of the planet's own day (a local day lasts RotationSeconds
+    // at 1).
+    static constexpr int Rates=4;
+    int DayRates[Rates]{1,4,16,64};
 };
 inline constexpr FFolkNearLaw FolkNearLaw{};
 // What the circle's colour shows: nothing, house (line of descent), what they are doing, unfed days.
-enum class EFolkTint:uint8 { None,House,Doing,Hunger,Count };
+// Standing: how regarded each is in the village; Regard: how each regards the selected person (offered while one is).
+enum class EFolkTint:uint8 { None,House,Doing,Hunger,Standing,Regard,Count };
+// What the lines from the selected person show.
+enum class EFolkLines:uint8 { Family,Regard,Both,Count };
+// The label of a person on screen. Ids now; names replace them here when the simulation stores them.
+FString FolkLabel(const FFolk& F);
 // A line from the selected person. Each kind reads one stored link (FFolkNear::Stored states which).
 enum class EFolkLink:uint8 { Partner,Mother,Father,Child,Keeper,Kept,With,Asked,Count };
 static_assert(int(EFolkLink::Count)==FFolkNearLaw::LinkKinds,"one colour per kind of link");
@@ -103,6 +136,21 @@ struct FFolkFamily
     TArray<int32> Members;    // living members of their house (line of descent), themselves included
     int Children=0,Parents=0,LineDead=0; // living children, living parents, dead of the house in the village ledger
     int Count(EFolkLink K) const{int N=0;for(const auto& L:Lines)N+=L.Kind==K;return N;}
+};
+// The selected person's regard web, read from the village's tie list: whom they hold a stored tie toward and who holds
+// one toward them, each with the regard the simulation reads (base plus stored, faded to today). Rebuilt when the
+// person, the day or the tie list changes.
+struct FFolkWeb
+{
+    struct FLine{int32 To=-1;int16 Regard=0;bool Theirs=false;}; // Theirs: To holds it toward the selected person
+    const FFolkMap* Map=nullptr;
+    int Village=-1,Slot=-1,Day=-1,TieCount=-1,Applied=-1;
+    int32 Id=0;
+    TArray<FLine> Lines;
+    int Warm=0,Cold=0;          // others regarding them warmly, coldly (through a stored tie)
+    int Standing=0,Rank=0,Count=0; // standing, place in the village (1 = most regarded), living
+    int32 God=0;int Belief=0;   // the god they believe in (regard at least the ties file's Believe), 0 none
+    double Ms=0;                // the rebuild's cost
 };
 // A village's ground plan, from its key and founding size. Positions are metres east and north of the centre.
 struct FFolkNearLayout
@@ -156,6 +204,44 @@ struct FFolkNear
     TArray<TPair<int32,int32>> Houses; // house colour groups in order: founder id, living members here
     TArray<FFolkNearDisc> Discs; // the last drawn frame's discs, far first; a click picks from these
     FFolkFamily Kin;             // the selected person's family as last drawn
+    FFolkWeb Web;                // the selected person's regard web as last drawn
+    // The colour modes' values by slot: standing, or regard toward the selected person (Shaded says for whom and when).
+    TArray<int16> Value;
+    int32 ShadedFor=-1;int ShadedDay=-1;EFolkTint ShadedTint=EFolkTint::None;int ShadedTies=-1;
+    int16 Top=0,Bottom=0;        // the village's highest and lowest standing at the last shading
+    int16 CloseAt=0,ResentAt=0;  // the ties file's close and resent words, for the regard mode's dot and bar
+    TArray<int16> Leading;       // the village's leaders list at the last shading
+    // Things happening. Heard is the copy of the village's event ring as last read; each new event becomes one mark
+    // if every person it names stands on screen, unless the cap drops it.
+    enum class EHeard:uint8 {Shown,Capped,Unseen,Nobody};
+    struct FHappening{FFolkEvent E;int32 Ids[2]{0,0};int16 Slots[2]{-1,-1};FVector2D At[2];int Count=0;double Born=0;FString Text;};
+    struct FHeard{FFolkEvent E;EHeard Outcome=EHeard::Shown;};
+    TArray<FHappening> Happenings;
+    TMap<int32,FVector2D> Gone;  // where those whose circle the last replan removed stood (the dead), by id
+    TArray<FHeard> LastHeard;    // every event heard by the last Listen, with what became of it
+    FFolkEvent Heard[FFolkLaw::Events];
+    int HeardCount=0,HeardDay=-1,HeardVillage=-1;
+    const FFolkMap* HeardMap=nullptr;
+    // Since the visit: marks made; events dropped by the cap; marks the cap took early for a kind that matters more;
+    // events with someone off screen; events naming nobody the view knows; looks at which the ring had turned over.
+    int64 Shown=0,Capped=0,Evicted=0,Unseen=0,Nobody=0,Overrun=0;
+    double Clock=0;              // real seconds this view has ticked
+    FFolkNearEye Eye;bool Eyed=false; // the last camera Screen was given
+    // Reads new events from the village's ring (before the step that may remove the dead) and makes their marks; drops
+    // marks whose time is up. Seen says whether a ground point is on screen.
+    void Listen(const FFolkMap& M,int Village,TFunctionRef<bool(FVector2D)> Seen);
+    // The colour modes' values for this mode, person and day (cheap when nothing changed).
+    void Shade(const FFolkMap& M,EFolkTint Mode,int Selected);
+    // The colour step of a value in the shading mode: the highest step K whose Edge(K) it reaches. Standing: equal steps
+    // from the lowest to the highest standing; regard: resent, cool, neutral, warm, close by the ties file's words.
+    int Band(int Value) const;
+    int Edge(int K) const;
+    // The selected person's regard web.
+    static void Webs(const FFolkMap& M,int Village,int Slot,FFolkWeb& Out);
+    // Who an event names, by id: up to two people. Birth names the child and its mother; Act none (it touches the village).
+    static int Named(const FFolkEvent& E,int32 Ids[2]);
+    // The few plain words a mark shows.
+    static FString Words(const FFolkMap& M,const FSettlement& V,const FFolkEvent& E);
     // One step: plans goals when the village, its day, night or the colour key changes, then walks.
     void Tick(const FFolkMap& M,int Village,bool Night,EFolkTint Tint,double Seconds);
     void Reset(){*this=FFolkNear();}
@@ -195,5 +281,13 @@ namespace Biosphere
 {
 // The close view's picture from Near.Discs: discs, house rings, family lines and the hovered disc's outline, into one
 // brush in design units (Size: the screen in design units). Returns the family lines painted.
-int PaintFolkNear(Illumination::FBrush& Brush,float Unit,FVector2D Size,const FFolkNear& Near,const FFolkFamily* Family,int Hover);
+// What one painting drew: lines from the selected person (family and regard), leader pips, close and resent marks.
+struct FFolkNearPainted {int Lines=0,Family=0,Regard=0,Pips=0,Extremes=0;};
+// Lines says what the selected person's lines show; Web is their regard web (lines and colour modes need it).
+int PaintFolkNear(Illumination::FBrush& Brush,float Unit,FVector2D Size,const FFolkNear& Near,const FFolkFamily* Family,int Hover,
+    EFolkLines Lines=EFolkLines::Family,const FFolkWeb* Web=nullptr,FFolkNearPainted* Out=nullptr);
+// The marks of things happening through this camera: a ring at each person, a line between two, fading out; Labels gets
+// where each mark's words go (design units). Returns the marks painted (a mark with someone behind the camera is not).
+struct FFolkNearLabel {FVector2D At;const FString* Text=nullptr;float Fade=1;};
+int PaintHappenings(Illumination::FBrush& Brush,float Unit,const FFolkNear& Near,const FFolkNearEye& Eye,TArray<FFolkNearLabel>* Labels=nullptr);
 }

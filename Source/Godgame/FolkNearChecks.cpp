@@ -475,6 +475,286 @@ bool FFolkNearCheck::RunTest(const FString& Params)
         TestTrue(TEXT("Fitted view: adults at least the floor wide"),Adults>=1000&&FitDrawn>=L.AdultFloorPx-1e-3);
         TestTrue(TEXT("Near view: adults at least 28 pixels wide"),NearAdults>=100&&Near>=28);
     }
+    // k. Regard lines. For everyone in the first eight villages: the lines are exactly the stored ties between two living people
+    // in either direction (held by the person, or held toward them), each with the regard the simulation reads (base plus
+    // stored, so sign and strength), found here by a second walk over the tie list. The card's warm and cold counts, standing,
+    // rank and god match the records; the regard lines painted are all those with both ends in view.
+    {
+        int64 Persons=0,Held=0,Toward=0,Wrong=0,Missing=0,CardWrong=0,Painted=0,Paintable=0,Believers=0,Warmest=0,Coldest=0;
+        double MostMs=0,SumMs=0;
+        const auto& X=Live.Catalogue().Ties;
+        for(int V=0;V<8;V++){
+            if(!Visit(V))continue;
+            auto& Near=*P.FolkNear;
+            const auto& S=Live.Villages[V];
+            Near.Screen(P.FolkEye(P.FolkFitHeight,P.FolkAim),Near.Discs);
+            TArray<int32> Order;Order.Init(-1,S.Folk.Num());
+            for(int J=0;J<Near.Discs.Num();J++)Order[Near.Discs[J].Slot]=J;
+            TMap<int32,int> SlotOf;
+            for(int B=0;B<S.Folk.Num();B++)if(S.Folk[B].Alive())SlotOf.Add(S.Folk[B].Life.Id,B);
+            for(int A=0;A<S.Folk.Num();A++){
+                const auto& F=S.Folk[A];
+                if(!F.Alive())continue;
+                ++Persons;
+                FFolkWeb W;FFolkNear::Webs(Live,V,A,W);
+                MostMs=FMath::Max(MostMs,W.Ms);SumMs+=W.Ms;
+                // What should be drawn: (slot, direction) -> regard.
+                TMap<int64,int> Want;
+                int Warm=0,Cold=0,God=0,Belief=0;
+                const int32 Me=F.Life.Id,Mine=TieTarget(ETieTarget::Person,Me);
+                for(int T=0;T<S.Ties.Num();T++){
+                    const auto& Tie=S.Ties[T];
+                    if(Tie.Who==Me&&TieKind(Tie.Target)==ETieTarget::God){
+                        const int R=Live.Regard(S,F,Tie.Target);
+                        if(R>=X.Believe&&(!God||R>Belief)){God=TieId(Tie.Target);Belief=R;}
+                    }
+                    const bool Out=Tie.Who==Me&&TieKind(Tie.Target)==ETieTarget::Person,In=Tie.Target==Mine;
+                    if(!Out&&!In)continue;
+                    const int* Other=SlotOf.Find(Out?TieId(Tie.Target):Tie.Who);
+                    if(!Other||*Other==A)continue;
+                    const int R=Out?Live.Regard(S,F,Tie.Target,*Other):Live.Regard(S,S.Folk[*Other],Mine,A);
+                    Want.Add(int64(*Other)*2+In,R);
+                    if(In){Warm+=R>0;Cold+=R<0;}
+                }
+                for(const auto& Line:W.Lines){
+                    (Line.Theirs?Toward:Held)++;
+                    const int* R=Want.Find(int64(Line.To)*2+Line.Theirs);
+                    Wrong+=!R||*R!=Line.Regard||!S.Folk[Line.To].Alive();
+                    Warmest=FMath::Max<int64>(Warmest,Line.Regard);Coldest=FMath::Min<int64>(Coldest,Line.Regard);
+                }
+                Missing+=FMath::Max(0,Want.Num()-W.Lines.Num());
+                int Rank=1;
+                for(const auto& O:S.Folk)Rank+=O.Alive()&&O.Standing>F.Standing;
+                CardWrong+=W.Warm!=Warm||W.Cold!=Cold||W.Standing!=F.Standing||W.Rank!=Rank||W.Count!=S.Living||W.God!=God;
+                Believers+=God!=0;
+                if(A%5==0){
+                    Illumination::FBrush Brush(1.f,1<<14);
+                    FFolkNearPainted Out;
+                    PaintFolkNear(Brush,1.f,FVector2D(1280,720),Near,nullptr,INDEX_NONE,EFolkLines::Regard,&W,&Out);
+                    Painted+=Out.Regard;
+                    for(const auto& Line:W.Lines)Paintable+=Order[A]>=0&&Order[Line.To]>=0;
+                    Wrong+=Out.Family!=0;
+                }
+            }
+        }
+        UE_LOG(LogTemp,Display,TEXT("Folk near regard people=%lld held_lines=%lld toward_lines=%lld wrong=%lld missing=%lld card_wrong=%lld believers=%lld strongest=%lld coldest=%lld painted=%lld/%lld web_ms_worst=%.4f web_ms_mean=%.4f"),
+            Persons,Held,Toward,Wrong,Missing,CardWrong,Believers,Warmest,Coldest,Painted,Paintable,MostMs,SumMs/FMath::Max<int64>(1,Persons));
+        TestTrue(TEXT("Every regard line is a stored tie with the regard the simulation reads, both directions, none missing"),
+            Persons>=1000&&Held>0&&Toward>0&&!Wrong&&!Missing&&Coldest<0&&Warmest>0);
+        // A god's acts move regard toward that god; after a few, the card's god is the one the person's stored god ties put
+        // at or above the ties file's Believe (the highest), checked for everyone in the village.
+        int64 GodPeople=0,GodWrong=0,GodBelievers=0;
+        {
+            FFolkMap G=Live;
+            for(int K=0;K<6;K++)G.Give(0,K%FMath::Max(1,G.Catalogue().Acts.Num()),1+K%2);
+            const auto& S=G.Villages[0];
+            for(int A=0;A<S.Folk.Num();A++){
+                if(!S.Folk[A].Alive())continue;
+                ++GodPeople;
+                FFolkWeb W;FFolkNear::Webs(G,0,A,W);
+                int God=0,Belief=0;
+                for(const auto& Tie:S.Ties)if(Tie.Who==S.Folk[A].Life.Id&&TieKind(Tie.Target)==ETieTarget::God){
+                    const int R=G.Regard(S,S.Folk[A],Tie.Target);
+                    if(R>=X.Believe&&(!God||R>Belief)){God=TieId(Tie.Target);Belief=R;}
+                }
+                GodWrong+=W.God!=God;GodBelievers+=God!=0;
+            }
+        }
+        UE_LOG(LogTemp,Display,TEXT("Folk near believers after six god acts people=%lld believers=%lld wrong=%lld"),GodPeople,GodBelievers,GodWrong);
+        TestTrue(TEXT("The card's warm, cold, standing, rank and god match the records"),!CardWrong&&!GodWrong);
+        TestTrue(TEXT("Every regard line with both ends in view is painted"),Paintable>0&&Painted==Paintable);
+    }
+    // l. Colour modes. Standing: each circle's value is the person's standing and its colour step holds it; the pips are the
+    // village's leaders list, every one in view painted. Regard: each value is the regard the simulation reads toward the
+    // selected person; the close and resent marks are exactly the circles in view at or past the ties file's words.
+    {
+        int64 Values=0,Wrong=0,BandWrong=0,LeaderWrong=0,PipWrong=0,ExtremeWrong=0,Leaders=0,Pips=0,Extremes=0;
+        int Steps[FFolkNearLaw::ScaleStops]{},RegardSteps[FFolkNearLaw::ScaleStops]{};
+        for(int V=0;V<8;V++){
+            if(!Visit(V))continue;
+            auto& Near=*P.FolkNear;
+            const auto& S=Live.Villages[V];
+            Near.Screen(P.FolkEye(P.FolkFitHeight,P.FolkAim),Near.Discs);
+            // The painter's own test of a disc in view.
+            auto InView=[&](const FFolkNearDisc& D){
+                const double Rx=FMath::Abs(D.A.X)+FMath::Abs(D.B.X)+8,Ry=FMath::Abs(D.A.Y)+FMath::Abs(D.B.Y)+8;
+                return D.C.X+Rx>=0&&D.C.X-Rx<=1280&&D.C.Y+Ry>=0&&D.C.Y-Ry<=720;
+            };
+            int Who=-1,Most=-1;
+            for(int A=0;A<S.Folk.Num();A++)if(S.Folk[A].Alive()&&S.Folk[A].Standing>Most){Most=S.Folk[A].Standing;Who=A;}
+            for(int Mode=0;Mode<2;Mode++){
+                const EFolkTint Tint=Mode?EFolkTint::Regard:EFolkTint::Standing;
+                Near.Tick(Live,V,false,Tint,0);
+                Near.Shade(Live,Tint,Who);
+                const int32 Toward=TieTarget(ETieTarget::Person,S.Folk[Who].Life.Id);
+                int ExpectPips=0,ExpectExtremes=0;
+                for(int A=0;A<S.Folk.Num();A++){
+                    if(!S.Folk[A].Alive())continue;
+                    ++Values;
+                    const int Want=Mode?(A==Who?0:Live.Regard(S,S.Folk[A],Toward,Who)):S.Folk[A].Standing;
+                    Wrong+=Near.Value[A]!=Want;
+                    const int B=Near.Band(Near.Value[A]);
+                    BandWrong+=B<0||B>=FFolkNearLaw::ScaleStops||Near.Value[A]<Near.Edge(B)||Near.Value[A]>=Near.Edge(B+1);
+                    ++(Mode?RegardSteps:Steps)[FMath::Clamp(B,0,FFolkNearLaw::ScaleStops-1)];
+                }
+                for(const auto& D:Near.Discs)if(InView(D)){
+                    if(!Mode)ExpectPips+=S.Leaders.Contains(int16(D.Slot));
+                    else if(D.Slot!=Who)ExpectExtremes+=Near.Value[D.Slot]>=Near.CloseAt||Near.Value[D.Slot]<=Near.ResentAt;
+                }
+                Illumination::FBrush Brush(1.f,1<<15);
+                FFolkNearPainted Out;
+                PaintFolkNear(Brush,1.f,FVector2D(1280,720),Near,nullptr,INDEX_NONE,EFolkLines::Family,nullptr,&Out);
+                if(!Mode){
+                    LeaderWrong+=Near.Leading!=S.Leaders;
+                    // The leaders are the most regarded: none stands below anyone left out.
+                    int Least=MAX_int32,Rest=MIN_int32;
+                    for(int A=0;A<S.Folk.Num();A++)if(S.Folk[A].Alive()){
+                        const int St=S.Folk[A].Standing;
+                        if(S.Leaders.Contains(int16(A)))Least=FMath::Min(Least,St);else Rest=FMath::Max(Rest,St);
+                    }
+                    LeaderWrong+=!S.Leaders.IsEmpty()&&Least<Rest;
+                    PipWrong+=Out.Pips!=ExpectPips;Pips+=Out.Pips;Leaders+=S.Leaders.Num();
+                }else{ExtremeWrong+=Out.Extremes!=ExpectExtremes;Extremes+=Out.Extremes;}
+            }
+        }
+        UE_LOG(LogTemp,Display,TEXT("Folk near colour values=%lld wrong=%lld band_wrong=%lld standing_steps=%d/%d/%d/%d/%d regard_steps=%d/%d/%d/%d/%d leaders=%lld leader_wrong=%lld pips=%lld pip_wrong=%lld close_resent_marks=%lld wrong=%lld"),
+            Values,Wrong,BandWrong,Steps[0],Steps[1],Steps[2],Steps[3],Steps[4],RegardSteps[0],RegardSteps[1],RegardSteps[2],RegardSteps[3],RegardSteps[4],Leaders,LeaderWrong,Pips,PipWrong,Extremes,ExtremeWrong);
+        TestTrue(TEXT("Circle values equal standing and regard; each colour step holds its values"),Values>=2000&&!Wrong&&!BandWrong);
+        TestTrue(TEXT("The most-regarded pips are the village's leaders list"),Leaders>0&&!LeaderWrong&&!PipWrong&&Pips>0);
+        TestTrue(TEXT("Close and resent marks are exactly the circles at or past the words"),!ExtremeWrong);
+    }
+    // m. Things happening. Three villages each watched for many days by a view of their own; the simulation's every event is
+    // caught as it is noted (the Told hook). At each look every event the view hears is the latest of those noted since the
+    // last look, in order (none invented, repeated or late); events noted but never heard are counted (the ring of 12 turned
+    // over first). Each event heard that names people standing in the watched area got one mark or was dropped by the cap.
+    {
+        FFolkMap M=Live;
+        const int Watched=FMath::Min(3,M.Villages.Num());
+        TArray<FFolkEvent> Pending[3];
+        M.Told=[&](const FSettlement& S,const FFolkEvent& E){for(int V=0;V<Watched;V++)if(&S==&M.Villages[V])Pending[V].Add(E);};
+        TArray<FFolkNear> Views;Views.SetNum(Watched);
+        // The watched area: within this many metres of the village centre (about half the people), so some events are off it.
+        const double Reach=60;
+        auto Seen=[&](FVector2D At){return At.Size()<=Reach;};
+        int64 Noted=0,Heard=0,Lost=0,NotLast=0,Overruns=0,OverrunLooks=0,FullLooks=0,Eligible=0,Marked=0,Capped=0,Outcome=0,Strays=0,Busiest=0;
+        int64 Kinds[FFolkNearLaw::EventKinds+1]{};
+        TArray<int> PerDay;
+        for(int V=0;V<Watched;V++){Views[V].Tick(M,V,false,EFolkTint::House,0);Views[V].Listen(M,V,Seen);Pending[V].Reset();}
+        const int Days=40;
+        for(int D=0;D<Days;D++){
+            M.Advance(M.Day+1);
+            for(int V=0;V<Watched;V++){
+                auto& N=Views[V];
+                PerDay.Add(Pending[V].Num());Busiest=FMath::Max<int64>(Busiest,Pending[V].Num());
+                for(int F=0;F<150;F++){
+                    N.Tick(M,V,false,EFolkTint::House,1./30.);
+                    const int64 Before=N.Overrun;
+                    N.Listen(M,V,Seen);
+                    const int Got=N.LastHeard.Num(),Was=Pending[V].Num();
+                    Noted+=Was;Heard+=Got;
+                    if(Got>Was)NotLast+=Got-Was;
+                    else{
+                        for(int K=0;K<Got;K++){
+                            const auto& A=N.LastHeard[K].E;const auto& B=Pending[V][Was-Got+K];
+                            NotLast+=!(A.Day==B.Day&&A.Who==B.Who&&A.Whom==B.Whom&&A.Kind==B.Kind&&A.Detail==B.Detail&&A.Amount==B.Amount);
+                        }
+                        Lost+=Was-Got;
+                        OverrunLooks+=Was>Got;FullLooks+=Was==FFolkLaw::Events;Overruns+=N.Overrun-Before;
+                    }
+                    Pending[V].Reset();
+                    // Each heard event's outcome, judged from the people it names and where they stand.
+                    for(const auto& H:N.LastHeard){
+                        int32 Ids[2];
+                        const int Count=FFolkNear::Named(H.E,Ids);
+                        bool Placed=true,Visible=true;
+                        for(int I=0;I<FMath::Max(1,Count);I++){
+                            FVector2D At=FVector2D::ZeroVector;
+                            if(Count){
+                                const int S=M.Villages[V].Folk.IndexOfByPredicate([&](const FFolk& O){return O.Alive()&&O.Life.Id==Ids[I];});
+                                if(S>=0&&N.Marks[S].Id==Ids[I])At=N.Marks[S].At;
+                                else if(const FVector2D* G=N.Gone.Find(Ids[I]))At=*G;
+                                else Placed=false;
+                            }
+                            Visible&=Placed&&Seen(At);
+                        }
+                        const bool Fits=Placed&&Visible;
+                        Eligible+=Fits;
+                        const bool Shown=H.Outcome==FFolkNear::EHeard::Shown,Dropped=H.Outcome==FFolkNear::EHeard::Capped;
+                        Marked+=Shown;Capped+=Dropped;
+                        Outcome+=Fits!=(Shown||Dropped)||(H.Outcome==FFolkNear::EHeard::Nobody)!=!Placed;
+                        if(Shown){
+                            int Rank=FFolkNearLaw::EventKinds;
+                            for(int K=0;K<FFolkNearLaw::EventKinds;K++)if(FolkNearLaw.HappeningOrder[K]==H.E.Kind)Rank=K;
+                            ++Kinds[Rank];
+                        }
+                    }
+                    // A mark lives only its stated time; none outlasts it.
+                    for(const auto& H:N.Happenings)Strays+=H.Born>N.Clock||N.Clock-H.Born>=FolkNearLaw.HappeningSeconds;
+                }
+            }
+        }
+        PerDay.Sort();
+        UE_LOG(LogTemp,Display,TEXT("Folk near happenings villages=%d days=%d noted=%lld heard=%lld lost_to_ring=%lld (%.1f%%) looks_with_loss=%lld overruns_detected=%lld not_latest=%lld events_per_village_day median=%d max=%lld ring=%d eligible=%lld marked=%lld capped=%lld outcome_wrong=%lld stray_marks=%lld looks_with_12_new=%lld"),
+            Watched,Days,Noted,Heard,Lost,Noted?100.*Lost/Noted:0.,OverrunLooks,Overruns,NotLast,PerDay.Num()?PerDay[PerDay.Num()/2]:0,Busiest,FFolkLaw::Events,Eligible,Marked,Capped,Outcome,Strays,FullLooks);
+        FString KindLine;
+        for(int K=0;K<FFolkNearLaw::EventKinds;K++)if(Kinds[K])KindLine+=FString::Printf(TEXT(" %d=%lld"),int(FolkNearLaw.HappeningOrder[K]),Kinds[K]);
+        UE_LOG(LogTemp,Display,TEXT("Folk near happenings marked by kind (EFolkEvent number=marks):%s"),*KindLine);
+        TestTrue(TEXT("Every event heard is one the simulation noted since the last look, in order: none invented, repeated or late"),Heard>0&&!NotLast&&!Strays);
+        TestTrue(TEXT("Every heard event naming people in view got one mark or was dropped by the cap"),Eligible>0&&Marked>0&&!Outcome&&Eligible==Marked+Capped);
+        // A look that finds twelve new events cannot tell whether more were overwritten: those are flagged too.
+        TestTrue(TEXT("Every look that lost events to the ring is flagged; the only other flags are looks with twelve new"),Overruns==OverrunLooks+FullLooks-(FullLooks?0:0));
+    }
+    // n. Watching time pass. The same three local days at the slowest and the fastest village rate give identical saved bytes,
+    // equal to the map advanced with no view at all. The fast run has everything on every frame: follow, family and regard
+    // lines, colour by regard, event marks.
+    {
+        const double Day0=P.SystemDays;
+        const bool Paused=P.ClockPaused,WasFlying=P.Flying;
+        const uint8 Rate0=P.FolkRate,Tint0=P.FolkTint,Lines0=P.FolkLines;
+        const FFolkMap Start=*P.Folk;
+        // The live map itself is run twice from the same state: the clock drives it through the game's own path (AdvanceFolk).
+        ON_SCOPE_EXIT{*P.Folk=Start;P.SetDay(Day0);P.ClockPaused=Paused;P.Flying=WasFlying;P.FolkRate=Rate0;P.FolkTint=Tint0;P.FolkLines=Lines0;P.FolkVisit=-1;P.FolkNear.Reset();P.FolkFollow=false;};
+        const int Goal=Start.Day+3;
+        TArray<uint8> Result[2];
+        int Frames[2]{};
+        int64 Marks=0,Lines=0,Heard=0;
+        P.ClockPaused=false;P.Flying=false; // the clock runs as in a visit (VisitVillage ends any flight)
+        for(int Run=0;Run<2;Run++){
+            P.SetDay(Day0);
+            *P.Folk=Start;
+            P.FolkRate=uint8(Run?FFolkNearLaw::Rates-1:0);
+            const bool Watch=Run==1;
+            if(Watch&&Visit(0)){P.FolkTint=uint8(EFolkTint::Regard);P.FolkLines=uint8(EFolkLines::Both);P.NextPerson(1);P.FolkFollow=P.FolkPerson>=0;P.Requested=P.FolkNearHeight;}
+            for(int F=0;P.Folk->Day<Goal&&F<20000;F++){
+                P.TickVillageDay(.1f);
+                P.AdvanceFolk(P.SystemDays);
+                if(Watch&&P.FolkNear){
+                    if(!P.FolkFollow){P.NextPerson(1);P.FolkFollow=P.FolkPerson>=0;}
+                    P.TickFolkNear(.1f);P.RenderFolkNear();P.PlaceVillageCamera(1.);
+                    auto& N=*P.FolkNear;
+                    const auto E=P.FolkEye(P.Altitude,P.FolkAim);
+                    N.Screen(E,N.Discs);N.Eye=E;N.Eyed=true;
+                    FFolkNear::Family(*P.Folk,0,P.FolkPerson,N.Kin);FFolkNear::Webs(*P.Folk,0,P.FolkPerson,N.Web);
+                    Illumination::FBrush Brush(1.f,1<<15);
+                    FFolkNearPainted Out;
+                    PaintFolkNear(Brush,1.f,FVector2D(1280,720),N,&N.Kin,FFolkNear::Pick(N.Discs,Open),EFolkLines::Both,&N.Web,&Out);
+                    Marks+=PaintHappenings(Brush,1.f,N,E);Lines+=Out.Lines;Heard+=N.LastHeard.Num();
+                }
+                ++Frames[Run];
+            }
+            Result[Run]=Bytes(*P.Folk);
+            UE_LOG(LogTemp,Display,TEXT("Folk near rates run=%d start_system_day=%.4f end_system_day=%.4f map_day=%d goal=%d paused=%d flying=%d active_world=%d in_system=%d time_rate=%d annual=%d"),
+                Run,Day0,P.SystemDays,P.Folk->Day,Goal,P.ClockPaused,P.Flying,P.ActiveWorld,P.InSystem,int(P.TimeRate),P.AnnualView);
+            if(Run==0)TestTrue(TEXT("Slow run reached the goal day"),P.Folk->Day==Goal);
+            else TestTrue(TEXT("Fast run reached the goal day"),P.Folk->Day==Goal);
+            P.FolkVisit=-1;P.FolkNear.Reset();P.FolkFollow=false;
+        }
+        FFolkMap Control=Start;Control.Advance(Goal);
+        const bool Same=Result[0]==Result[1]&&Result[0]==Bytes(Control);
+        UE_LOG(LogTemp,Display,TEXT("Folk near rates days=3 slowest=x%d frames=%d fastest=x%d frames=%d fast_run: lines_painted=%lld marks_painted=%lld events_heard=%lld identical_bytes=%d bytes=%d"),
+            FolkNearLaw.DayRates[0],Frames[0],FolkNearLaw.DayRates[FFolkNearLaw::Rates-1],Frames[1],Lines,Marks,Heard,Same,Result[0].Num());
+        TestTrue(TEXT("Same days at the slowest and fastest rate, with everything on, give identical saved bytes"),Same&&Frames[1]>0&&Frames[1]*8<Frames[0]&&Lines>0&&Heard>0);
+    }
     P.FolkVisit=-1;P.FolkNear.Reset();P.FolkScreen=FIntPoint(0,0);
     // f. CPU cost: positions per frame, the replan when a night falls and when a day turns, and the picture (discs,
     // house rings, family lines, the hover pick) through the fitted camera, for a village of 250 and one of 2,000.
@@ -573,6 +853,49 @@ bool FFolkNearCheck::RunTest(const FString& Params)
             }
             UE_LOG(LogTemp,Display,TEXT("Folk near draw_cost living=%d discs_ms=%.4f with_family_ms=%.4f lines=%d house_rings=%d triangles=%d"),
                 N.Living,BestDiscs,BestAll,Lines,Rings,Tris);
+            // With the regard web and colour by regard toward that person, and with event marks at the cap. The marks here are
+            // cost fixtures only (ten links between people on screen, never shown); the words are drawn by the HUD, not measured.
+            double BestWeb=1e9,BestShade=1e9,BestTies=1e9,BestMarks=1e9;
+            int TieLines=0,MarksPainted=0;
+            for(int Run=0;Run<3;Run++){
+                double T0=FPlatformTime::Seconds();
+                FFolkNear::Webs(Map,0,Who,N.Web);
+                BestWeb=FMath::Min(BestWeb,(FPlatformTime::Seconds()-T0)*1000.);
+                N.Tick(Map,0,false,EFolkTint::Regard,0);N.ShadedTint=EFolkTint::None;
+                T0=FPlatformTime::Seconds();
+                N.Shade(Map,EFolkTint::Regard,Who);
+                BestShade=FMath::Min(BestShade,(FPlatformTime::Seconds()-T0)*1000.);
+            }
+            FFolkNear::Family(Map,0,Who,N.Kin);
+            for(int Run=0;Run<3;Run++)for(int Marked=0;Marked<2;Marked++){
+                N.Happenings.Reset();
+                if(Marked){
+                    N.Screen(E,N.Discs);
+                    for(int K=0;K<L.HappeningsShown&&2*K+1<N.Discs.Num();K++){
+                        FFolkNear::FHappening H;H.Count=2;H.Born=N.Clock;H.Text=TEXT("gave 3.2 food");
+                        for(int I=0;I<2;I++){const int S=N.Discs[N.Discs.Num()-1-2*K-I].Slot;H.Slots[I]=int16(S);H.Ids[I]=N.Marks[S].Id;H.At[I]=N.Marks[S].At;}
+                        N.Happenings.Add(H);
+                    }
+                }
+                const int Frames=30;
+                const double T0=FPlatformTime::Seconds();
+                for(int F=0;F<Frames;F++){
+                    N.Screen(E,N.Discs);
+                    const int Hover=FFolkNear::Pick(N.Discs,Open);
+                    N.Shade(Map,EFolkTint::Regard,Who);
+                    Illumination::FBrush Brush(1.f,N.Discs.Num()*FMath::Max(6,L.DiscSides)*2+8192);
+                    FFolkNearPainted Out;
+                    PaintFolkNear(Brush,1.f,FVector2D(1280,720),N,&N.Kin,Hover,EFolkLines::Both,&N.Web,&Out);
+                    TArray<FFolkNearLabel> Labels;
+                    MarksPainted=PaintHappenings(Brush,1.f,N,E,&Labels);
+                    TieLines=Out.Regard;
+                }
+                double& Best=Marked?BestMarks:BestTies;
+                Best=FMath::Min(Best,(FPlatformTime::Seconds()-T0)*1000./Frames);
+            }
+            N.Happenings.Reset();
+            UE_LOG(LogTemp,Display,TEXT("Folk near draw_cost_web living=%d ties=%d web_rebuild_ms=%.4f regard_lines=%d regard_colour_rebuild_ms=%.4f frame_with_regard_lines_and_regard_colour_ms=%.4f frame_with_marks_at_cap_ms=%.4f marks=%d"),
+                N.Living,Map.Villages[0].Ties.Num(),BestWeb,TieLines,BestShade,BestTies,BestMarks,MarksPainted);
         }
     }
     return true;

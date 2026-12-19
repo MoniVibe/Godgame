@@ -1258,6 +1258,65 @@ public:
                         N.Marks.IsValidIndex(World->FolkPerson)&&N.Marks[World->FolkPerson].At!=N.Marks[World->FolkPerson].Goal,Off,World->Altitude,
                         N.Kin.Lines.Num(),N.Kin.Members.Num(),N.Kin.Children,N.Kin.LineDead,World->FolkHover,World->FolkNearMs,World->FolkDrawMs,OnScreen,Under);
                 }
+            }else if(Watch==TEXT("folkweb")){
+                // Ties and things happening, the first village in daylight in the fitted view. The village's most regarded adult
+                // is selected with their regard lines; the circles show standing for the first 8 seconds, then regard toward that
+                // person; from 16 seconds local days pass at the fastest village rate, so each day turn's events show as marks.
+                using namespace Biosphere;
+                const int Regard=Frames*8/30,Faster=Frames*16/30;
+                if(Frame==-WarmupFrames){
+                    World->LiveRanges=true;World->Refresh();
+                    World->FolkClose=true;World->FolkPanels=false;World->ClockPaused=false;World->FolkRate=0;
+                    if(!World->VisitVillage(0)){Test->AddError(TEXT("No folk villages on this world"));return true;}
+                    World->FolkTint=uint8(EFolkTint::Standing);World->FolkLines=uint8(EFolkLines::Regard);
+                    const auto& Map=*World->Folk;
+                    const FVector Village=Map.Villages[0].Direction;
+                    const double Rate=FMath::Abs(World->SolarWorlds[World->ActiveWorld].SpinHours)/(24.*World->RotationSeconds); // Earth days per real second
+                    const double Ahead=20.*Rate; // the first day turn falls just after the clock speeds up
+                    int Best=1;double Miss=1e9;
+                    for(int D=1;D<=Map.DaysPerYear+1;D++){
+                        World->SetDay(Map.Epoch+(Map.Day+D)*Map.LocalDay-Ahead);
+                        const double Off=FMath::Abs((World->Poses[World->ActiveWorld].LocalSun|Village)-.55);
+                        if(Off<Miss){Miss=Off;Best=D;}
+                    }
+                    World->SetDay(Map.Epoch+(Map.Day+Best)*Map.LocalDay-Ahead);
+                    UE_LOG(LogTemp,Display,TEXT("Folk web start day=%d lead_s=20 sun_height_sin=%.2f"),Map.Day+Best,World->Poses[World->ActiveWorld].LocalSun|Village);
+                }
+                if(Frame>0)World->TickVillageDay(1.f/FramesPerSecond);
+                World->AdvanceFolk(World->SystemDays);
+                if(Frame==-2){
+                    // The most regarded living adult; of equals, the one with the most stored ties either way.
+                    const auto& Map=*World->Folk;
+                    const auto& V=Map.Villages[World->FolkVisit];
+                    int Pick=INDEX_NONE,Most=-1;
+                    for(int I=0;I<V.Folk.Num();I++){
+                        const auto& F=V.Folk[I];
+                        if(!F.Alive()||!Map.Adult(F))continue;
+                        FFolkWeb W;FFolkNear::Webs(Map,World->FolkVisit,I,W);
+                        const int Score=F.Standing*1000+W.Lines.Num();
+                        if(Pick<0||Score>Most){Most=Score;Pick=I;}
+                    }
+                    if(Pick<0){Test->AddError(TEXT("No adult in the first village"));return true;}
+                    World->FolkPerson=Pick;World->FolkJournal=true;
+                }
+                if(Frame==Regard)World->FolkTint=uint8(EFolkTint::Regard);
+                if(Frame==Faster)World->FolkRate=uint8(FFolkNearLaw::Rates-1);
+                World->TickFolkNear(Frame>0?1.f/FramesPerSecond:0.f);
+                World->PlaceVillageCamera(1.);World->Refresh();
+#if WITH_EDITOR
+                if(Frame==-WarmupFrames&&GShaderCompilingManager)GShaderCompilingManager->FinishAllCompilation();
+#endif
+                if(Frame>=0&&World->FolkNear){
+                    const auto& N=*World->FolkNear;
+                    const bool Turn=N.LastHeard.Num()>0;
+                    if(Frame%30==0||Frame==Frames-1||Turn){
+                        int OnScreen=0,Under=0,Crowded=0;World->MeasureFolkNear(OnScreen,Under,Crowded);
+                        UE_LOG(LogTemp,Display,TEXT("Folk web frame=%d day=%d night=%d living=%d person=%d tint=%d rate=x%d regard_lines=%d warm=%d cold=%d standing=%d rank=%d leaders=%d heard=%d marks=%d shown=%lld capped=%lld evicted=%lld unseen=%lld nobody=%lld overrun=%lld near_ms=%.4f draw_ms=%.3f on_screen=%d under_panel=%d"),
+                            Frame,World->Folk->Day,N.Night,N.Living,World->FolkPerson,World->FolkTint,FolkNearLaw.DayRates[World->FolkRate],N.Web.Lines.Num(),N.Web.Warm,N.Web.Cold,
+                            N.Web.Standing,N.Web.Rank,N.Leading.Num(),N.LastHeard.Num(),N.Happenings.Num(),N.Shown,N.Capped,N.Evicted,N.Unseen,N.Nobody,N.Overrun,
+                            World->FolkNearMs,World->FolkDrawMs,OnScreen,Under);
+                    }
+                }
             }else if(Watch==TEXT("bloodscar")||Watch.StartsWith(TEXT("bloodwater"))||Watch.StartsWith(TEXT("bloodland"))){
                 if(!TrailShot(*World)){Test->AddError(TEXT("Trail setup or replay failed"));return true;}
             }else if(Watch.StartsWith(TEXT("wake"))){

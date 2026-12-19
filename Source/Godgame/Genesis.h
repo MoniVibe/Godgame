@@ -360,6 +360,8 @@ public:
     bool FolkClose=true,FolkCirclesOff=false; // close view or overview; circles hidden (frame-cost comparison)
     bool FolkPanels=false;                    // full panels in the close view (folded to slim strips otherwise)
     uint8 FolkTint=2;                         // Biosphere::EFolkTint; the close view opens on what people are doing
+    uint8 FolkLines=2;                        // Biosphere::EFolkLines: what the selected person's lines show (L cycles)
+    uint8 FolkRate=0;                         // index into FolkNearLaw.DayRates: how fast local days pass in a village (- and =)
     FVector2D FolkAim{0,0};                   // close view aim, metres east and north of the village centre
     double FolkNearMs=0;                      // CPU time of the last close-view step
     void TickFolkNear(float Dt);
@@ -454,6 +456,7 @@ public:
     void SetFocus(int32 Index);
     void SetApproach(double Fraction);
     void TickDay(float Dt);
+    void TickVillageDay(float Dt); // TickDay at the village's day rate (FolkRate)
     double LocalTemperature(int32 World,double LatitudeSin,double HeightM) const;
     void DrawAlmanac(AHearthHUD& Hud);
     void BackToSpace();

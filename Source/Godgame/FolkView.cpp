@@ -262,9 +262,18 @@ void AGenesis::TickVillage(float Dt)
     if(Key(EKeys::V)){if(FolkClose){FolkClose=FolkFollow=FolkSteer=false;Requested=Biosphere::FolkView.ViewHeightM;}else EnterFolkClose(true);}
     if(FolkClose&&FolkScreen.X>0&&FolkScreen!=FolkFitScreen)EnterFolkClose(false); // the screen changed shape: fit again
     if(Key(EKeys::I))FolkPanels=!FolkPanels;
-    if(Key(EKeys::C))FolkTint=uint8((FolkTint+1)%int(Biosphere::EFolkTint::Count));
+    if(Key(EKeys::C)){
+        // Colour by regard toward the selected person is offered only while someone is selected.
+        const bool Someone=Folk->Villages[FolkVisit].Folk.IsValidIndex(FolkPerson)&&Folk->Villages[FolkVisit].Folk[FolkPerson].Alive();
+        do FolkTint=uint8((FolkTint+1)%int(Biosphere::EFolkTint::Count));
+        while(!Someone&&FolkTint==uint8(Biosphere::EFolkTint::Regard));
+    }
+    if(Key(EKeys::L))FolkLines=uint8((FolkLines+1)%int(Biosphere::EFolkLines::Count));
+    // How fast local days pass here: - slower, = faster, through the law's fixed rates.
+    if(Key(EKeys::Hyphen)&&FolkRate>0)--FolkRate;
+    if(Key(EKeys::Equals)&&FolkRate+1<Biosphere::FFolkNearLaw::Rates)++FolkRate;
     ClockControls();
-    TickDay(Dt);
+    TickVillageDay(Dt);
     TickFolkNear(Dt);
     // The wheel: in the close view between the fitted view and the near view, in the overview as before.
     const double Steps=int(Key(EKeys::MouseScrollDown))-int(Key(EKeys::MouseScrollUp))+(int(Down(EKeys::E))-int(Down(EKeys::R)))*Dt*5.2;
@@ -275,6 +284,16 @@ void AGenesis::TickVillage(float Dt)
     }
     PlaceVillageCamera(1.-FMath::Exp(-FMath::Min(Dt,.1f)*Biosphere::FolkView.FlightRate));
     Refresh();
+}
+void AGenesis::TickVillageDay(float Dt)
+{
+    // The planet's clock at the village's rate: the same clock step as everywhere (TickDay, which takes at most a tenth of a
+    // second), taken as many times as the rate asks. The folk map follows that clock by whole days, so the rate never
+    // changes what happens, only how soon.
+    const int Rate=Biosphere::FolkNearLaw.DayRates[FMath::Clamp<int>(FolkRate,0,Biosphere::FFolkNearLaw::Rates-1)];
+    const float Seconds=FMath::Min(Dt,.1f)*Rate;
+    const int Steps=FMath::Max(1,FMath::CeilToInt(Seconds/.1f));
+    for(int K=0;K<Steps;K++)TickDay(Seconds/Steps);
 }
 const FFolkPanel& AGenesis::BuildVillagePanel()
 {
@@ -663,11 +682,12 @@ void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
     }
     Cover(0,UI.H-82,UI.W,82); // the dock's band
     const TCHAR* Esc=FolkFollow?TEXT("Let go"):FolkJournal?TEXT("Close journal"):TEXT("Leave");
+    const FString Rate=FString::Printf(TEXT("Days x%d"),FolkNearLaw.DayRates[FMath::Clamp<int>(FolkRate,0,FFolkNearLaw::Rates-1)]);
     if(FolkClose)
         UI.Dock({{TEXT("Up"),TEXT("Village")},{TEXT("Click"),TEXT("Person")},{TEXT("Tab"),TEXT("Next")},{TEXT("F"),FolkFollow?TEXT("Let go"):TEXT("Follow")},
-            {TEXT("WASD"),TEXT("Pan")},{TEXT("V"),TEXT("Overview")},{TEXT("C"),TEXT("Colour")},{TEXT("I"),FolkPanels?TEXT("Fold panels"):TEXT("Panels")},
-            {TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},{TEXT("Esc"),Esc}});
+            {TEXT("WASD"),TEXT("Pan")},{TEXT("V"),TEXT("Overview")},{TEXT("C"),TEXT("Colour")},{TEXT("L"),TEXT("Lines")},{TEXT("I"),FolkPanels?TEXT("Fold panels"):TEXT("Panels")},
+            {TEXT("-  ="),*Rate},{TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},{TEXT("Esc"),Esc}});
     else // the overview has no folded panels and no discs to pick
         UI.Dock({{TEXT("Up"),TEXT("Next village")},{TEXT("Down"),TEXT("Previous")},{TEXT("Tab"),FolkJournal?TEXT("Next person"):TEXT("Journal")},
-            {TEXT("Left"),TEXT("Person")},{TEXT("V"),TEXT("Close up")},{TEXT("C"),TEXT("Colour")},{TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},{TEXT("Esc"),Esc}});
+            {TEXT("Left"),TEXT("Person")},{TEXT("V"),TEXT("Close up")},{TEXT("C"),TEXT("Colour")},{TEXT("-  ="),*Rate},{TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},{TEXT("Esc"),Esc}});
 }
