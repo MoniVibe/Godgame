@@ -1533,6 +1533,130 @@ public:
                         Frame,World->Folk->Day,World->FolkPerson,World->FolkTint,World->FolkLines,World->FolkHouseShown,Near->TreeZoom,R.Mood,Pressing,R.Felt.Num(),R.Lines.Num(),R.AboutDead,
                         Near->Happenings.Num(),Near->Queue.Num(),Near->Shown,Near->Unseen,Near->Dropped,World->FolkDrawMs,Near->DrawParts[0],Near->DrawParts[1],Near->DrawParts[2],Near->DrawParts[3],Near->DrawParts[4],OnScreen,Under);
                 }
+            }else if(Watch==TEXT("folktour")){
+                // The aquarium tour (about 90 s): every person is picked by a stories row, never by id, so it runs again after later
+                // steps. After TourYears local years, the village whose grief story is strongest, in daylight.
+                //  1 (0 s)  the village from above, coloured by doing;
+                //  2 (10 s) stories open; the grief row is clicked: selected and followed;
+                //  3 (22 s) their card and memory lines;
+                //  4 (34 s) their house: the tree zooms about them, then points at the nearest dead relative;
+                //  5 (50 s) regard lines, standing colours; the pointer on the most regarded person;
+                //  6 (60 s) the whole village by mood;
+                //  7 (68 s) days at x64 with the headline and named marks; back at x1 in daylight, their log on the card.
+                using namespace Biosphere;
+                constexpr int TourYears=20;
+                static int TourVillage=0,TourPerson=-1;
+                auto At=[&](double S){return int(Frames*S/90.);};
+                const int Stories=At(10),Click=At(13),Card=At(22),House=At(34),Zoom=At(36),Dead=At(43),Regard=At(50),Mood=At(60),Fast=At(68),Slow=At(82);
+                auto Row=[&](const TCHAR* Id){
+                    if(!World->FolkNear)return (const FFolkStory*)nullptr;
+                    for(const auto& S:World->FolkNear->Stories.List)if(FCString::Strcmp(FolkNearLaw.Stories[S.Row].Id,Id)==0)return &S;
+                    return (const FFolkStory*)nullptr;
+                };
+                if(Frame==-WarmupFrames){
+                    World->LiveRanges=true;World->Refresh();
+                    World->FolkClose=true;World->FolkPanels=false;World->ClockPaused=false;World->FolkRate=0;World->FolkHouseShown=false;World->FolkStories=false;
+                    World->FolkLines=uint8(EFolkLines::Family);World->FolkTint=uint8(EFolkTint::Doing);World->FolkPerson=INDEX_NONE;World->FolkFollow=false;
+                    if(!World->VisitVillage(0)){Test->AddError(TEXT("No folk villages on this world"));return true;}
+                    {
+                        auto& Map=*World->Folk;
+                        const int Goal=Map.Day+TourYears*Map.DaysPerYear;
+                        World->SetDay(Map.Epoch+(Goal+.5)*Map.LocalDay);
+                        for(int K=0;K<1000000&&Map.Day<Goal;K++)World->AdvanceFolk(World->SystemDays);
+                    }
+                    const auto& Map=*World->Folk;
+                    {
+                        int64 Strongest=-1;
+                        for(int Vi=0;Vi<Map.Villages.Num();Vi++){
+                            FFolkStories St;FFolkNear::Story(Map,Vi,{},St);
+                            for(const auto& S:St.List)if(FolkNearLaw.Stories[S.Row].Read==EStoryRead::Grief&&S.Value>Strongest){Strongest=S.Value;TourVillage=Vi;}
+                        }
+                        UE_LOG(LogTemp,Display,TEXT("Folk tour village=%d strongest_grief=%lld living=%d"),TourVillage,Strongest,Map.Villages[TourVillage].Living);
+                    }
+                    const FVector Village=Map.Villages[TourVillage].Direction;
+                    const double Rate=FMath::Abs(World->SolarWorlds[World->ActiveWorld].SpinHours)/(24.*World->RotationSeconds);
+                    const double Ahead=70.*Rate; // no day turn before the fast days
+                    int Best=1;double Miss=1e9;
+                    for(int D=1;D<=Map.DaysPerYear+1;D++){
+                        World->SetDay(Map.Epoch+(Map.Day+D)*Map.LocalDay-Ahead);
+                        const double Off=FMath::Abs((World->Poses[World->ActiveWorld].LocalSun|Village)-.55);
+                        if(Off<Miss){Miss=Off;Best=D;}
+                    }
+                    World->SetDay(Map.Epoch+(Map.Day+Best)*Map.LocalDay-Ahead);
+                    World->AdvanceFolk(World->SystemDays);
+                    World->VisitVillage(TourVillage);
+                    World->FolkCaption=TEXT("A village from above: one circle per living person, coloured by what they are doing");
+                }
+                static bool Slowed=false;
+                if(Frame==-WarmupFrames)Slowed=false;
+                if(Frame==Fast){World->FolkRate=uint8(FFolkNearLaw::Rates-1);World->FolkCaption=TEXT("Days at x64: today in the village heads the legend; each day's events come up as sentences");}
+                // Back to x1 once the sun is up again, so the person's log is read in daylight.
+                if(Frame>=Slow&&!Slowed&&World->Folk){
+                    const double Sun=World->Poses[World->ActiveWorld].LocalSun|World->Folk->Villages[World->FolkVisit].Direction;
+                    if(Sun>.4||Frame>=Frames-At(4)){Slowed=true;World->FolkRate=0;World->FolkLines=uint8(EFolkLines::Family);World->FolkTint=uint8(EFolkTint::House);
+                        World->FolkCaption=TEXT("Back at x1: the card keeps every day of theirs since they were picked");}
+                }
+                if(Frame>0)World->TickVillageDay(1.f/FramesPerSecond);
+                World->AdvanceFolk(World->SystemDays);
+                auto& Near=World->FolkNear;
+                if(Frame==Stories){World->FolkStories=true;World->EnterFolkClose(false);World->FolkCaption=TEXT("Stories to watch (O): people picked by a rule over their own state, each with the fact");}
+                if(Frame==Click&&Near){
+                    // Click the grief row as drawn (the first row if nobody grieves).
+                    int16 Want=-1;
+                    if(const FFolkStory* G=Row(TEXT("grief")))Want=G->Slot;
+                    else if(Near->Stories.List.Num())Want=Near->Stories.List[0].Slot;
+                    for(const auto& R:Near->StoryRows)if(R.Value==Want){World->FolkPanelClick(R.Key.GetCenter()*Near->TreeUnit);break;}
+                    TourPerson=World->FolkPerson;
+                    World->FolkCaption=TEXT("Freshest grief, clicked: selected and followed as they walk");
+                    UE_LOG(LogTemp,Display,TEXT("Folk tour picks slot=%d follow=%d"),TourPerson,World->FolkFollow);
+                }
+                if(Frame==Card){World->FolkStories=false;World->FolkLines=uint8(EFolkLines::Memory);World->EnterFolkClose(false);
+                    World->FolkCaption=TEXT("Their card: mood, the needs they feel, what they still remember; lines to whom");}
+                if(Frame==House){World->FolkHouseShown=true;World->FolkLines=uint8(EFolkLines::Family);World->EnterFolkClose(false);
+                    World->FolkCaption=TEXT("Their house: the family tree, the living and the dead");}
+                if(Frame>=Zoom&&Frame<Zoom+40&&(Frame-Zoom)%4==0&&Near&&Near->TreeAt.Num()==Near->Tree.Nodes.Num()){
+                    const int Me=Near->Tree.Find(Near->Tree.Id);
+                    if(Me>=0){
+                        const FVector2D P=Near->TreeAt[Me];
+                        World->FolkTreeWheel(FVector2D(FMath::Clamp(P.X,Near->TreeBox.Min.X+1,Near->TreeBox.Max.X-1),Near->TreeBox.GetCenter().Y)*Near->TreeUnit,1);
+                    }
+                }
+                if(Frame>=Dead&&Frame<Regard&&Near&&Near->TreeAt.Num()==Near->Tree.Nodes.Num()){
+                    // The pointer on the dead relative nearest them in the tree, as drawn (inside the panel).
+                    const int Me=Near->Tree.Find(Near->Tree.Id);
+                    int Pick=-1;double Gap=1e18;
+                    for(int K=0;K<Near->Tree.Nodes.Num();K++){
+                        if(Near->Tree.Nodes[K].Slot>=0||Me<0||!Near->TreeBox.IsInsideOrOn(Near->TreeAt[K]))continue;
+                        const double D=FVector2D::DistSquared(Near->TreeAt[K],Near->TreeAt[Me]);
+                        if(D<Gap){Gap=D;Pick=K;}
+                    }
+                    if(Frame==Dead)World->FolkCaption=Pick>=0?TEXT("Pointing at a dead relative: their row in the ledger of the dead"):TEXT("Their house has no dead relative in view");
+                    if(Pick>=0)World->FolkMouse=Near->TreeAt[Pick]*Near->TreeUnit;
+                }
+                if(Frame==Regard){
+                    World->FolkHouseShown=false;World->FolkMouse=FVector2D(-1,-1);World->FolkLines=uint8(EFolkLines::Regard);World->FolkTint=uint8(EFolkTint::Standing);World->EnterFolkClose(false);
+                    World->FolkCaption=TEXT("Regard: lines of warm and cold ties; circles by standing; the pointer on the most regarded");
+                }
+                if(Frame>=Regard&&Frame<Mood&&Near){
+                    // The pointer on the most regarded person's circle as last drawn (their stories row, built here if closed).
+                    if(Near->Stories.Day!=World->Folk->Day)FFolkNear::Story(*World->Folk,World->FolkVisit,Near->Household,Near->Stories);
+                    World->FolkPointer=FVector2D(-1,-1);
+                    if(const FFolkStory* Top=Row(TEXT("most-regarded")))for(const auto& D:Near->Discs)if(D.Slot==Top->Slot){World->FolkPointer=D.C;break;}
+                }
+                if(Frame==Mood){World->FolkPointer=FVector2D(-1,-1);World->FolkTint=uint8(EFolkTint::Mood);World->FolkLines=uint8(EFolkLines::Family);
+                    World->FolkCaption=TEXT("Mood across the village: dark is low, bright is high; a light bar marks the very low");}
+                // Keep the picked person selected (the log is theirs) unless they die.
+                World->TickFolkNear(Frame>0?1.f/FramesPerSecond:0.f);
+                World->PlaceVillageCamera(1.);World->Refresh();
+#if WITH_EDITOR
+                if(Frame==-WarmupFrames&&GShaderCompilingManager)GShaderCompilingManager->FinishAllCompilation();
+#endif
+                if(Frame>=0&&(Frame%30==0||Frame==Frames-1)&&Near){
+                    int OnScreen=0,Under=0,Crowded=0;World->MeasureFolkNear(OnScreen,Under,Crowded);
+                    UE_LOG(LogTemp,Display,TEXT("Folk tour frame=%d day=%d rate=%d person=%d follow=%d stories=%d story_builds=%d headline_day=%d run_days=%d log_since=%d log_events=%d marks=%d draw_ms=%.3f on_screen=%d under_panel=%d caption=%s"),
+                        Frame,World->Folk->Day,World->FolkRate,World->FolkPerson,World->FolkFollow,Near->Stories.List.Num(),Near->Stories.Builds,Near->Headline.Day,Near->Headline.RunDays,
+                        Near->Log.Since,Near->Log.Events.Num(),Near->Happenings.Num(),World->FolkDrawMs,OnScreen,Under,*World->FolkCaption);
+                }
             }else if(Watch==TEXT("bloodscar")||Watch.StartsWith(TEXT("bloodwater"))||Watch.StartsWith(TEXT("bloodland"))){
                 if(!TrailShot(*World)){Test->AddError(TEXT("Trail setup or replay failed"));return true;}
             }else if(Watch.StartsWith(TEXT("wake"))){
