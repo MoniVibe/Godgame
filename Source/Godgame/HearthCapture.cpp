@@ -1765,10 +1765,11 @@ public:
                         const auto& V=World->Folk->Villages[World->FolkVisit];int64 Far=-1;
                         for(int S=0;S<V.Folk.Num();S++)if(V.Folk[S].Alive()){int64 D2=0;for(int A=0;A<SoulAxes;A++){const int64 D=V.Folk[S].Soul.Q[A]-V.Folk[S].Born.Q[A];D2+=D*D;}if(D2>Far){Far=D2;Who=int16(S);}}
                         UE_LOG(LogTemp,Display,TEXT("Folk soul moved_most slot=%d distance=%.0f"),Who,FMath::Sqrt(double(Far)));
+                        World->FolkCaption=TEXT("The person whose soul moved furthest from the one they were born with: grey marks born, white now");
                     }
                     World->FolkPerson=Who;World->FolkJournal=true;World->FolkCardSoul=true;World->FolkLines=uint8(EFolkLines::Family);
                     World->FolkSteer=false;World->EnterFolkClose(false);
-                    World->FolkCaption=TEXT("The person least like their village: their soul against the village's middle half and mean");
+                    if(Watch!=TEXT("folkdrift"))World->FolkCaption=TEXT("The person least like their village: their soul against the village's middle half and mean");
                     UE_LOG(LogTemp,Display,TEXT("Folk soul unlike slot=%d"),Who);
                 }
                 if(Frame==Kin){World->FolkLines=uint8(EFolkLines::Kindred);World->FolkCaption=TEXT("Kindred: lines to the souls nearest theirs (solid) and furthest (dashed), with the distance");}
