@@ -489,9 +489,13 @@ void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
     // In the close view the panels fold to slim strips in a top band, so the whole village stands in the open;
     // I brings the full panels back. The legend takes the band's middle.
     const bool Folded=FolkClose&&!FolkPanels;
-    float LegendLeft=Left+PanelW+20,LegendRight=UI.W-Theme.Margin-(FolkJournal?460:0)-20;
+    constexpr float StripW=300;
+    // The discs and family lines go down first, so every panel and the legend stand over them.
+    const bool Journal=FolkJournal&&!Panel.Name.IsEmpty();
+    const float LegendLeft=Folded?Left+StripW+16:Left+PanelW+20;
+    const float LegendRight=Folded?UI.W-Theme.Margin-(Journal?StripW+16:0):UI.W-Theme.Margin-(FolkJournal?460:0)-20;
+    DrawFolkNear(UI,LegendLeft,LegendRight);
     if(Folded){
-        constexpr float StripW=300;
         auto Strip=[&](float X,const FString& Caption,const FString& Head,const FString& Sub,const FString& Foot,FLinearColor Accent){
             const float Height=FolkNearLaw.BandU;
             UI.Card(X,Top,StripW,Height,Accent);Cover(X,Top,StripW,Height);
@@ -518,13 +522,11 @@ void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
                 X+=Width+6;
             }
         }
-        LegendLeft=Left+StripW+16;LegendRight=UI.W-Theme.Margin;
-        if(FolkJournal&&!Panel.Name.IsEmpty()){
+        if(Journal){
             FString Doing;
             for(const auto& R:Panel.Journal)if(R.Label==TEXT("Doing")){Doing=FString::Join(R.Items,TEXT(",  "));break;}
             Strip(UI.W-Theme.Margin-StripW,Panel.Name,Panel.Who,Doing.IsEmpty()?FString(TEXT("Tab next person")):Doing,
                 FolkFollow?FString(TEXT("Following    /    F or Esc lets go")):FString(TEXT("F follow    /    I full journal")),Aqua);
-            LegendRight=UI.W-Theme.Margin-StripW-16;
         }
     }else{
     const float Base=Card(Left,Top,PanelW,Panel.Title,Panel.Habitat,Panel.Clock,Panel.Rows,&Panel.Feed,Gold,Dock-62);
@@ -549,7 +551,6 @@ void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
     if(FolkJournal&&!Panel.Name.IsEmpty())
         Card(UI.W-Theme.Margin-460,Top,460,Panel.Name,Panel.Who,TEXT("Tab next person    /    Shift Tab previous"),Panel.Journal,nullptr,Aqua,Dock-8);
     }
-    DrawFolkNear(UI,LegendLeft,LegendRight);
     Cover(0,UI.H-82,UI.W,82); // the dock's band
     const TCHAR* Esc=FolkFollow?TEXT("Let go"):FolkJournal?TEXT("Close journal"):TEXT("Leave");
     if(FolkClose)

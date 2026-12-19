@@ -1203,14 +1203,26 @@ public:
                 if(Frame==-2){
                     const auto& Map=*World->Folk;
                     const auto& V=Map.Villages[World->FolkVisit];
+                    // Of the adults at work with a living partner and child, the one whose partner and children stand
+                    // nearest them now (so the family lines land on screen); anyone with a partner and child otherwise.
                     int Pick=INDEX_NONE;
-                    if(Follow)for(int Pass=0;Pass<2&&Pick<0;Pass++)for(int I=0;I<V.Folk.Num()&&Pick<0;I++){
-                        const auto& F=V.Folk[I];
-                        if(!F.Alive()||!Map.Adult(F))continue;
-                        bool Partner=false,Child=false;
-                        for(int B=0;B<V.Folk.Num();B++){Partner|=FFolkNear::Stored(Map,V,EFolkLink::Partner,I,B);Child|=FFolkNear::Stored(Map,V,EFolkLink::Child,I,B);}
-                        const auto A=FFolkNear::Act(Map,F);
-                        if(Partner&&Child&&(Pass==1||(A!=EFolkAct::None&&A!=EFolkAct::Rest)))Pick=I;
+                    if(!World->FolkNear){Test->AddError(TEXT("No close view"));return true;}
+                    const auto& Marks=World->FolkNear->Marks;
+                    if(Follow)for(int Pass=0;Pass<2&&Pick<0;Pass++){
+                        double Nearest=1e18;
+                        for(int I=0;I<V.Folk.Num();I++){
+                            const auto& F=V.Folk[I];
+                            if(!F.Alive()||!Map.Adult(F)||!Marks.IsValidIndex(I))continue;
+                            const auto A=FFolkNear::Act(Map,F);
+                            if(Pass==0&&(A==EFolkAct::None||A==EFolkAct::Rest))continue;
+                            bool Partner=false,Child=false;double Spread=0;
+                            for(int B=0;B<V.Folk.Num();B++){
+                                const bool P=FFolkNear::Stored(Map,V,EFolkLink::Partner,I,B),C=FFolkNear::Stored(Map,V,EFolkLink::Child,I,B);
+                                Partner|=P;Child|=C;
+                                if(P||C)Spread=FMath::Max(Spread,FVector2D::Distance(Marks[I].Goal,Marks[B].Goal));
+                            }
+                            if(Partner&&Child&&Spread<Nearest){Nearest=Spread;Pick=I;}
+                        }
                     }
                     if(Follow&&Pick<0){Test->AddError(TEXT("Nobody with a living partner and child"));return true;}
                     World->FolkPerson=Pick;World->FolkJournal=Follow;World->FolkFollow=Follow;
