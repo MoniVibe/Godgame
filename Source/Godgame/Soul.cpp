@@ -83,8 +83,10 @@ bool FSoulPolicy::ReadOptions(const FJsonObject& Root,FString& Error)
             if(A<0||!Pair.Value->TryGetNumber(T)||T!=FMath::FloorToDouble(T)||FMath::Abs(T)>Scale){Error=O.Id+TEXT(" tagsQ");return false;}
             O.Tags.Q[A]=int16(T);
         }
+        for(int A=0;A<SoulAxes;A++)if(O.Tags.Q[A])O.Tagged[O.TagCount++]=uint8(A);
         O.Data=Item;
-        Index.Add(O.Id,Options.Add(MoveTemp(O)));
+        const FString Id=O.Id;
+        Index.Add(Id,Options.Add(MoveTemp(O)));
     }
     for(const auto& Value:*Cases){
         const auto Item=Value->AsObject();
@@ -122,9 +124,13 @@ FSoulVerdict FSoulPolicy::Evaluate(const FSoul& S,TConstArrayView<FSoulChoice> C
     FSoulVerdict V;
     for(int A=0;A<SoulAxes;A++)if(S.Q[A]<-Scale||S.Q[A]>Scale){V.Reason=ESoulReason::Invalid;return V;}
     const int Law=S[ESoulAxis::Law];
-    TArray<FSoulScore,TInlineAllocator<16>> Ranked;
+    // Scores only; the reference sorts by score, then ordinal id. Selecting the
+    // first, second and standing entries under that order gives the same result.
+    struct FRanked {int Choice,Score,Rank,OrderCost;};
+    TArray<FRanked,TInlineAllocator<16>> Ranked;
     uint64 Seen[4]{};
-    for(const auto& C:Choices){
+    for(int I=0;I<Choices.Num();I++){
+        const auto& C=Choices[I];
         if(!Options.IsValidIndex(C.Option)||C.Option>=256||(Seen[C.Option>>6]>>(C.Option&63)&1)||C.Worth<0||C.Worth>Scale){
             V.Reason=ESoulReason::Invalid;return V;
         }
@@ -136,28 +142,38 @@ FSoulVerdict FSoulPolicy::Evaluate(const FSoul& S,TConstArrayView<FSoulChoice> C
             V.Blocked.Insert(C.Option,At);
             continue;
         }
-        FSoulScore R;
-        R.Option=C.Option;R.Worth=C.Worth;
         int Match=0;
-        for(int A=0;A<SoulAxes;A++){
-            R.Terms[A]=S.Q[A]*O.Tags.Q[A]*Weights[A]/(Scale*Scale);
-            Match+=R.Terms[A];
+        for(int K=0;K<O.TagCount;K++){
+            const int A=O.Tagged[K];
+            Match+=S.Q[A]*O.Tags.Q[A]*Weights[A]/(Scale*Scale);
         }
-        R.OrderCost=O.ObeysOrder?0:OrderMinimumCost+(Scale+Law)*OrderResistanceCost/Scale;
-        R.Score=C.Worth*(Scale+Match)/Scale-R.OrderCost;
-        // Highest score first; equal scores in ordinal id order.
-        int At=Ranked.Num();
-        while(At>0&&(Ranked[At-1].Score<R.Score||(Ranked[At-1].Score==R.Score&&Options[Ranked[At-1].Option].Rank>O.Rank)))At--;
-        Ranked.Insert(R,At);
+        const int OrderCost=O.ObeysOrder?0:OrderMinimumCost+(Scale+Law)*OrderResistanceCost/Scale;
+        Ranked.Add({I,C.Worth*(Scale+Match)/Scale-OrderCost,O.Rank,OrderCost});
     }
     if(Ranked.IsEmpty()){V.Reason=ESoulReason::NoOptions;return V;}
-    const int Held=Standing<0?INDEX_NONE:Ranked.IndexOfByPredicate([Standing](const FSoulScore& R){return R.Option==Standing;});
-    const bool Retained=Held>0&&Ranked[0].Score-Ranked[Held].Score<=CommitmentMargin;
+    auto Before=[](const FRanked& A,const FRanked& B){return A.Score>B.Score||(A.Score==B.Score&&A.Rank<B.Rank);};
+    int Best=0,Second=INDEX_NONE,Held=INDEX_NONE;
+    for(int I=1;I<Ranked.Num();I++){
+        if(Before(Ranked[I],Ranked[Best])){Second=Best;Best=I;}
+        else if(Second<0||Before(Ranked[I],Ranked[Second]))Second=I;
+    }
+    if(Standing>=0)for(int I=0;I<Ranked.Num();I++)if(Choices[Ranked[I].Choice].Option==Standing)Held=I;
+    const bool Retained=Held>=0&&Held!=Best&&Ranked[Best].Score-Ranked[Held].Score<=CommitmentMargin;
+    auto Fill=[&](const FRanked& R,FSoulScore& Out){
+        const auto& C=Choices[R.Choice];
+        const auto& O=Options[C.Option];
+        Out.Option=C.Option;Out.Worth=C.Worth;Out.Score=R.Score;Out.OrderCost=R.OrderCost;
+        for(int K=0;K<O.TagCount;K++){
+            const int A=O.Tagged[K];
+            Out.Terms[A]=S.Q[A]*O.Tags.Q[A]*Weights[A]/(Scale*Scale);
+        }
+    };
     V.HasPick=true;
-    V.Pick=Ranked[Retained?Held:0];
-    V.HasRunnerUp=Retained||Ranked.Num()>1;
+    Fill(Ranked[Retained?Held:Best],V.Pick);
+    const int Runner=Retained?Best:Second;
+    V.HasRunnerUp=Runner>=0;
     if(V.HasRunnerUp){
-        V.RunnerUp=Ranked[Retained?0:1];
+        Fill(Ranked[Runner],V.RunnerUp);
         V.Margin=V.Pick.Score-V.RunnerUp.Score;
     }
     V.Reason=!V.HasRunnerUp?ESoulReason::OnlyOption:Retained?ESoulReason::Commitment:V.Margin==0?ESoulReason::Tie:ESoulReason::Utility;

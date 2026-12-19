@@ -24,7 +24,9 @@ template<int N> int Named(const TCHAR* (&Names)[N],const FString& Name)
     return INDEX_NONE;
 }
 int Band(const FSoul& S,int Axis){return S.Q[Axis]<-333?0:S.Q[Axis]>333?2:1;}
-int TradeOfSubstance(int S){return Matter::TradeIndex(Matter::StudyIndex(&Matter::Substances[S]->First));}
+int TradeOfSubstance(int S){return Matter::StudyTable.Trade[Matter::StudyTable.First[S]];}
+// FSubstance::Study decides whether a stage is revealed; the table names its index.
+int StudyOf(int S,int Stage){return Stage==1?Matter::StudyTable.First[S]:Matter::StudyTable.Second[S];}
 }
 static bool LoadRules(FFolkRules& R,FString& Error)
 {
@@ -103,7 +105,7 @@ FArchive& operator<<(FArchive& Ar,FFolk& F)
     Ar<<F.Life<<F.Father<<F.Food<<F.Soul<<F.Known<<F.Partner<<F.Target<<F.Mother<<F.Sire<<F.Child;
     for(auto& V:F.Skill)Ar<<V;
     for(auto& V:F.Handled)Ar<<V;
-    return Ar<<F.Sex<<F.Option<<F.Days<<F.Subject<<F.Tired<<F.Cold<<F.Tools<<F.Baskets<<F.Care<<F.Flags;
+    return Ar<<F.Sex<<F.Option<<F.Days<<F.Subject<<F.Tired<<F.Cold<<F.Tools<<F.Baskets<<F.Care<<F.Flags<<F.Wait;
 }
 FArchive& operator<<(FArchive& Ar,FSettlement& S)
 {
@@ -223,8 +225,7 @@ int FFolkMap::Found(const AGenesis& P,int Count,int Members)
                 if(!V.Has(S))continue;
                 F.Handled[S]=uint8(R.RandRange(0,L.FounderHandling));
                 const int Level=F.Handled[S]/L.HandlingPerLevel;
-                for(int Stage=1;Stage<=2;Stage++)if(const auto* Study=Matter::Substances[S]->Study(Level,Stage))
-                    F.Known|=1u<<Matter::StudyIndex(Study);
+                for(int Stage=1;Stage<=2;Stage++)if(Matter::Substances[S]->Study(Level,Stage))F.Known|=1u<<StudyOf(S,Stage);
                 auto& Skill=F.Skill[TradeOfSubstance(S)];
                 Skill=uint8(FMath::Max<int>(Skill,R.RandRange(0,L.FounderSkill)));
             }
@@ -311,8 +312,7 @@ void FFolkMap::Practice(FFolk& F,int Trade) const
 void FFolkMap::Reveal(FSettlement& V,FFolk& F,int Substance)
 {
     const int Level=F.Handled[Substance]/FolkLaw.HandlingPerLevel;
-    for(int Stage=1;Stage<=2;Stage++)if(const auto* Study=Matter::Substances[Substance]->Study(Level,Stage))
-        if(Learn(F,Matter::StudyIndex(Study)))Stats.Discoveries++;
+    for(int Stage=1;Stage<=2;Stage++)if(Matter::Substances[Substance]->Study(Level,Stage)&&Learn(F,StudyOf(Substance,Stage)))Stats.Discoveries++;
 }
 int FFolkMap::EffectNeed(const FSettlement& V,const FFolk& F,EFolkEffect Effect) const
 {
@@ -342,25 +342,28 @@ int FFolkMap::Need(const FSettlement& V,const FFolk& F,EFolkNeed Kind) const
     default: return 1000;
     }
 }
+static bool Stocked(const FSettlement& V,const FFolkProduct& P)
+{
+    for(uint32 M=P.Materials;M;M&=M-1)if(V.Goods[FMath::CountTrailingZeros(M)]>=P.Samples)return true;
+    return false;
+}
 int FFolkMap::ChooseGather(const FSettlement& V,const FFolk& F,int& Urge) const
 {
     int Best=INDEX_NONE;
     Urge=0;
     for(const auto& P:Rules->Products){
-        if(!(F.Known>>P.Study&1))continue;
-        bool Stocked=false;
-        for(int S=0;S<Matter::SubstanceCount;S++)Stocked|=(P.Materials>>S&1)&&V.Goods[S]>=P.Samples;
-        if(Stocked)continue;
+        if(!(F.Known>>P.Study&1)||Stocked(V,P))continue;
         const int U=EffectNeed(V,F,P.Effect);
-        for(int S=0;S<Matter::SubstanceCount;S++)
-            if((P.Materials>>S&1)&&V.Has(S)&&U>Urge){Urge=U;Best=S;}
+        for(uint32 M=P.Materials;M;M&=M-1){
+            const int S=int(FMath::CountTrailingZeros(M));
+            if(V.Has(S)&&U>Urge){Urge=U;Best=S;}
+        }
     }
     if(Urge>=FolkLaw.CuriosityQ)return Best;
     // Otherwise handle a local material whose uses this person has not found yet.
     for(int K=0;K<Matter::SubstanceCount;K++){
         const int S=(K+F.Life.Id)%Matter::SubstanceCount;
-        const auto& M=*Matter::Substances[S];
-        if(!V.Has(S)||(F.Known>>Matter::StudyIndex(&M.First)&1&&F.Known>>Matter::StudyIndex(&M.Second)&1))continue;
+        if(!V.Has(S)||(F.Known>>StudyOf(S,1)&1&&F.Known>>StudyOf(S,2)&1))continue;
         Urge=FolkLaw.CuriosityQ;
         return S;
     }
@@ -370,9 +373,8 @@ int FFolkMap::ChooseStudy(const FSettlement& V,const FFolk& F) const
 {
     int Best=INDEX_NONE;
     for(int S=0;S<Matter::SubstanceCount;S++){
-        const auto& M=*Matter::Substances[S];
         if(!F.Handled[S]||(V.Goods[S]<1&&!V.Has(S)))continue;
-        if(F.Known>>Matter::StudyIndex(&M.First)&1&&F.Known>>Matter::StudyIndex(&M.Second)&1)continue;
+        if(F.Known>>StudyOf(S,1)&1&&F.Known>>StudyOf(S,2)&1)continue;
         if(Best<0||F.Handled[S]>F.Handled[Best])Best=S;
     }
     return Best;
@@ -384,29 +386,29 @@ int FFolkMap::ChooseMake(const FSettlement& V,const FFolk& F,int& Urge) const
     for(int I=0;I<Rules->Products.Num();I++){
         const auto& P=Rules->Products[I];
         if(!(F.Known>>P.Study&1))continue;
-        bool Stocked=false;
-        for(int S=0;S<Matter::SubstanceCount;S++)Stocked|=(P.Materials>>S&1)&&V.Goods[S]>=P.Samples;
-        const int U=Stocked?EffectNeed(V,F,P.Effect):0;
+        const int U=Stocked(V,P)?EffectNeed(V,F,P.Effect):0;
         if(U>Urge){Urge=U;Best=I;}
     }
     return Best;
 }
-int FFolkMap::Urgency(const FSettlement& V,const FFolk& F,int Option) const
+int FFolkMap::Urgency(const FSettlement& V,const FFolk& F,int Option,int& Subject) const
 {
     const auto& L=FolkLaw;
     int Urge=0;
     switch(Rules->Act[Option]){
     case EFolkAct::Forage: return V.Forage>=L.RationUnits?Need(V,F,EFolkNeed::Food):INDEX_NONE;
-    case EFolkAct::Gather: return ChooseGather(V,F,Urge)>=0?Urge:INDEX_NONE;
-    case EFolkAct::Study: return ChooseStudy(V,F)>=0?Need(V,F,Rules->Need[Option]):INDEX_NONE;
-    case EFolkAct::Make: return ChooseMake(V,F,Urge)>=0?Urge:INDEX_NONE;
+    case EFolkAct::Gather: return (Subject=ChooseGather(V,F,Urge))>=0?Urge:INDEX_NONE;
+    case EFolkAct::Study: return (Subject=ChooseStudy(V,F))>=0?Need(V,F,Rules->Need[Option]):INDEX_NONE;
+    case EFolkAct::Make: return (Subject=ChooseMake(V,F,Urge))>=0?Urge:INDEX_NONE;
     case EFolkAct::Build:{
         const int Loose=Matter::SubstanceIndex(&Rule(V.Zone).Loose),Wood=Matter::SubstanceIndex(&Matter::Wood);
         return V.Ground[Loose]>=L.HutSamples||V.Ground[Wood]>=L.HutSamples?Need(V,F,Rules->Need[Option]):INDEX_NONE;
     }
-    case EFolkAct::Teach: return F.Known?Need(V,F,Rules->Need[Option]):INDEX_NONE;
-    case EFolkAct::Learn: case EFolkAct::Rest: return Need(V,F,Rules->Need[Option]);
-    case EFolkAct::Court: return Age(F)>=Years(L.CourtYears)&&F.Partner<0?Need(V,F,Rules->Need[Option]):INDEX_NONE;
+    // After a refused or empty search a person waits before asking around again.
+    case EFolkAct::Teach: return F.Known&&!F.Wait?Need(V,F,Rules->Need[Option]):INDEX_NONE;
+    case EFolkAct::Learn: return !F.Wait?Need(V,F,Rules->Need[Option]):INDEX_NONE;
+    case EFolkAct::Rest: return Need(V,F,Rules->Need[Option]);
+    case EFolkAct::Court: return Age(F)>=Years(L.CourtYears)&&F.Partner<0&&!F.Wait?Need(V,F,Rules->Need[Option]):INDEX_NONE;
     case EFolkAct::Raise:{
         if(!V.Folk.IsValidIndex(F.Child))return INDEX_NONE;
         const auto& C=V.Folk[F.Child];
@@ -417,6 +419,11 @@ int FFolkMap::Urgency(const FSettlement& V,const FFolk& F,int Option) const
     case EFolkAct::Share: case EFolkAct::Keep: return Need(V,F,Rules->Need[Option]);
     default: return INDEX_NONE;
     }
+}
+int FFolkMap::Urgency(const FSettlement& V,const FFolk& F,int Option) const
+{
+    int Subject=INDEX_NONE;
+    return Urgency(V,F,Option,Subject);
 }
 static int Scaled(int Base,int Urge)
 {
@@ -438,16 +445,16 @@ bool FFolkMap::Offer(FSettlement& V,int Slot,int Option)
     Stats.Offers++;Stats.Decisions++;
     return Verdict.HasPick&&Verdict.Pick.Option==Option;
 }
-bool FFolkMap::Start(FSettlement& V,int Slot,int Option,FRandomStream& Dice)
+bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStream& Dice)
 {
     const auto& L=FolkLaw;
     auto& F=V.Folk[Slot];
-    int Days=Rules->Days[Option],Urge=0;
-    auto Pair=[&](int Other,int OtherOption,int Subject){
+    int Days=Rules->Days[Option];
+    auto Pair=[&](int Other,int OtherOption,int Topic){
         auto& O=V.Folk[Other];
         F.Target=int16(Other);O.Target=int16(Slot);
-        O.Option=uint8(OtherOption);O.Days=uint8(Rules->Days[OtherOption]);O.Subject=uint8(Subject);
-        F.Subject=uint8(Subject);
+        O.Option=uint8(OtherOption);O.Days=uint8(Rules->Days[OtherOption]);O.Subject=uint8(Topic);
+        F.Subject=uint8(Topic);
         O.Flags&=~EventFlag;
     };
     // Bounded search: household first, then a few sampled neighbours.
@@ -464,15 +471,14 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,FRandomStream& Dice)
         return int(FMath::CountTrailingZeros(Bits));
     };
     switch(Rules->Act[Option]){
-    case EFolkAct::Gather: F.Subject=uint8(ChooseGather(V,F,Urge));break;
-    case EFolkAct::Study: F.Subject=uint8(ChooseStudy(V,F));break;
+    case EFolkAct::Gather: case EFolkAct::Study: F.Subject=uint8(Subject);break;
     case EFolkAct::Make:{
-        const int Row=ChooseMake(V,F,Urge);
+        const int Row=Subject;
         if(Row<0)return false;
         const auto& P=Rules->Products[Row];
         for(int S=0;S<Matter::SubstanceCount;S++)if((P.Materials>>S&1)&&V.Goods[S]>=P.Samples){V.Goods[S]-=float(P.Samples);break;}
         F.Subject=uint8(Row);
-        Days=FMath::Max(1,FMath::RoundToInt(P.Days*(1.-F.Skill[Matter::TradeIndex(P.Study)]/255.*L.SkillSpeed)));
+        Days=FMath::Max(1,FMath::RoundToInt(P.Days*(1.-F.Skill[Matter::StudyTable.Trade[P.Study]]/255.*L.SkillSpeed)));
         break;
     }
     case EFolkAct::Build:{
@@ -520,9 +526,11 @@ void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
     auto& F=V.Folk[Slot];
     const bool Grown=Adult(F);
     TArray<FSoulChoice,TInlineAllocator<16>> Choices;
+    int Subjects[256];
     for(const auto& C:Rules->Policy.Situations[Rules->Day].Options){
         if(Rules->Work[C.Option]&&!Grown)continue;
-        const int Urge=Urgency(V,F,C.Option);
+        Subjects[C.Option]=INDEX_NONE;
+        const int Urge=Urgency(V,F,C.Option,Subjects[C.Option]);
         if(Urge>=0)Choices.Add({C.Option,Scaled(C.Worth,Urge)});
     }
     const int Standing=F.Option==NoOption?INDEX_NONE:F.Option;
@@ -531,10 +539,12 @@ void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
         Stats.Decisions++;
         if(!Verdict.HasPick)return;
         const int Pick=Verdict.Pick.Option;
-        if(Start(V,Slot,Pick,Dice)){
+        if(Start(V,Slot,Pick,Subjects[Pick],Dice)){
             Stats.Chosen[Pick*3+Band(F.Soul,Rules->Lead[Pick])]++;
             return;
         }
+        const auto Act=Rules->Act[Pick];
+        if(Act==EFolkAct::Teach||Act==EFolkAct::Learn||Act==EFolkAct::Court)F.Wait=uint8(FolkLaw.SearchWaitDays);
         Choices.RemoveAll([Pick](const FSoulChoice& C){return C.Option==Pick;});
     }
 }
@@ -585,7 +595,7 @@ void FFolkMap::Work(FSettlement& V,int Slot,FRandomStream& Dice)
         break;
     }
     case EFolkAct::Study: Handle(F.Subject,L.StudyHandling);Practice(F,TradeOfSubstance(F.Subject));break;
-    case EFolkAct::Make: Practice(F,Matter::TradeIndex(Rules->Products[F.Subject].Study));Wear(F.Tools);break;
+    case EFolkAct::Make: Practice(F,Matter::StudyTable.Trade[Rules->Products[F.Subject].Study]);Wear(F.Tools);break;
     case EFolkAct::Build: Handle(F.Subject,1);Practice(F,TradeOfSubstance(F.Subject));Wear(F.Tools);break;
     case EFolkAct::Raise:
         if(V.Folk.IsValidIndex(F.Target)){
@@ -687,6 +697,7 @@ void FFolkMap::Live(FSettlement& V,FRandomStream& Dice)
         Event|=F.Cold<L.ColdAt&&Cold>=L.ColdAt;
         F.Cold=uint8(Cold);
         if(F.Care)F.Care--;
+        if(F.Wait)F.Wait--;
         const int Tired=F.Tired;
         int Effort=0;
         if(F.Days>0&&F.Option!=NoOption){
@@ -697,14 +708,14 @@ void FFolkMap::Live(FSettlement& V,FRandomStream& Dice)
         F.Tired=uint8(FMath::Clamp(Tired+Effort-FMath::RoundToInt(L.TiredRecovery),0,255));
         Event|=Tired<L.TiredAt&&F.Tired>=L.TiredAt;
         // One draw for every death chance, in a fixed order.
-        const double AgeRisk=L.AgeRiskPerYear*FMath::Exp((double(Lived)/DaysPerYear-L.OldAgeYears)/L.AgeScaleYears)/DaysPerYear;
+        const double OldRisk=Lived<AgeRisk.Num()?AgeRisk[Lived]:AgeRiskAt(Lived);
         const double Mishap=(L.MishapPerYear*(F.Tired>=255?L.ExhaustedRisk:1.)+
             (Grown?0.:L.ChildRiskPerYear*(F.Care?L.CaredChildRisk:1.)))/DaysPerYear;
         const float Roll=Dice.FRand();
         if(F.Life.Lean>=L.StarveDays){Remove(V,I,EDeath::Starved);continue;}
         if(F.Cold>=L.ColdLimit){Remove(V,I,EDeath::Exposure);continue;}
-        if(Roll<AgeRisk){Remove(V,I,EDeath::Age);continue;}
-        if(Roll<AgeRisk+Mishap){Remove(V,I,EDeath::Mishap);continue;}
+        if(Roll<OldRisk){Remove(V,I,EDeath::Age);continue;}
+        if(Roll<OldRisk+Mishap){Remove(V,I,EDeath::Mishap);continue;}
         if(F.Sex&&F.Partner>=0&&Lived>=Fertile&&Lived<Barren&&!F.Life.Lean){
             const auto& Mate=V.Folk[F.Partner];
             const bool Spaced=!V.Folk.IsValidIndex(F.Child)||V.Folk[F.Child].Life.Parent!=F.Life.Id||Age(V.Folk[F.Child])>=Spacing;
@@ -739,10 +750,20 @@ void FFolkMap::Live(FSettlement& V,FRandomStream& Dice)
     V.Hungry=float(Hungry)/FMath::Max(1,V.Living);
     V.Stored=float(Stored);
 }
+double FFolkMap::AgeRiskAt(int Lived) const
+{
+    const auto& L=FolkLaw;
+    return L.AgeRiskPerYear*FMath::Exp((double(Lived)/DaysPerYear-L.OldAgeYears)/L.AgeScaleYears)/DaysPerYear;
+}
 void FFolkMap::Advance(int Goal)
 {
     if(!Rules)Rules=&FFolkRules::Shared();
     if(!Rules->Valid||DaysPerYear<=0)return;
+    // The daily age risk for each age in days, from the same formula.
+    if(AgeRisk.Num()!=Years(FolkLaw.AgeTableYears)){
+        AgeRisk.SetNumUninitialized(Years(FolkLaw.AgeTableYears));
+        for(int D=0;D<AgeRisk.Num();D++)AgeRisk[D]=AgeRiskAt(D);
+    }
     if(Stats.Chosen.Num()!=Rules->Policy.Options.Num()*3)Stats.Chosen.SetNumZeroed(Rules->Policy.Options.Num()*3);
     while(Day<Goal){
         ++Day;

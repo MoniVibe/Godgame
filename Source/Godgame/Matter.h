@@ -104,6 +104,18 @@ constexpr int TradeIndex(int Study)
 constexpr int CountTrades(){int N=0;for(int I=0;I<StudyCount;I++)if(TradeIndex(I)+1>N)N=TradeIndex(I)+1;return N;}
 inline constexpr int TradeCount=CountTrades();
 static_assert(StudyCount<=32&&SubstanceCount<=32&&TradeCount==21);
+// The same indices, resolved once at compile time for per-day lookups.
+struct FStudyTable
+{
+    int Trade[StudyCount]{};
+    int First[SubstanceCount]{},Second[SubstanceCount]{};
+};
+inline constexpr FStudyTable StudyTable=[]{
+    FStudyTable T;
+    for(int I=0;I<StudyCount;I++)T.Trade[I]=TradeIndex(I);
+    for(int S=0;S<SubstanceCount;S++){T.First[S]=StudyIndex(&Substances[S]->First);T.Second[S]=StudyIndex(&Substances[S]->Second);}
+    return T;
+}();
 inline constexpr float FoodUnitsPerSample=.25f;
 inline constexpr float MinimumExposure=.35f;
 bool Validate(const FSubstance& Item,ESource Expected,FString& Error);

@@ -25,6 +25,7 @@ struct FSoulOption
     bool ObeysOrder=true;
     FSoulTags Tags;
     int Rank=0; // ordinal position of Id among all options, for ties
+    uint8 Tagged[SoulAxes]{},TagCount=0; // axes with a nonzero tag
     TSharedPtr<FJsonObject> Data; // the authored record, for catalogue fields
 };
 struct FSoulChoice {int Option=-1,Worth=0;};

@@ -10,7 +10,7 @@
     { "id": "build-shelter", "label": "Build shelter", "obeysOrder": true, "tagsQ": { "law": 500, "good": 300, "auth": 200 }, "act": "build", "need": "warmth", "days": 3, "tiredQ": 42, "work": true },
     { "id": "teach", "label": "Teach someone", "obeysOrder": true, "tagsQ": { "good": 500, "auth": 400, "law": 300 }, "act": "teach", "need": "knowledge", "days": 3, "tiredQ": 16, "work": true },
     { "id": "learn", "label": "Learn from someone", "obeysOrder": true, "tagsQ": { "auth": -300, "law": 200, "bold": 200 }, "act": "learn", "need": "knowledge", "days": 3, "tiredQ": 12, "work": false },
-    { "id": "rest", "label": "Rest", "obeysOrder": true, "tagsQ": { "bold": -400, "war": -300 }, "act": "rest", "need": "rest", "days": 1, "tiredQ": -60, "work": false },
+    { "id": "rest", "label": "Rest", "obeysOrder": true, "tagsQ": { "bold": -400, "war": -300 }, "act": "rest", "need": "rest", "days": 2, "tiredQ": -60, "work": false },
     { "id": "court", "label": "Court someone", "obeysOrder": true, "tagsQ": { "bold": 600, "xeno": -200 }, "act": "court", "need": "kin", "days": 3, "tiredQ": 10, "work": true },
     { "id": "raise-child", "label": "Raise a child", "obeysOrder": true, "tagsQ": { "good": 700, "law": 300, "bold": -200 }, "act": "raise", "need": "care", "days": 2, "tiredQ": 24, "work": true },
     { "id": "explore", "label": "Explore for a new source", "obeysOrder": true, "tagsQ": { "bold": 800, "xeno": -500, "spirit": 300 }, "act": "explore", "need": "knowledge", "days": 4, "tiredQ": 46, "work": true },
@@ -26,6 +26,6 @@
         { "id": "raise-child", "worthQ": 640 }, { "id": "explore", "worthQ": 400 }
       ] },
     { "id": "surplus", "label": "A full larder", "description": "The pantry holds more than the person needs while neighbours may go hungry.",
-      "options": [ { "id": "share-food", "worthQ": 640 }, { "id": "keep-food", "worthQ": 520 } ] }
+      "options": [ { "id": "share-food", "worthQ": 640 }, { "id": "keep-food", "worthQ": 300 } ] }
   ]
 }

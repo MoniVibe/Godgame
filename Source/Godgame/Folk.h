@@ -27,7 +27,7 @@ struct FFolkLaw
     double RationUnits=1,ChildRation=.6,SpoilPerDay=.035,ComfortPantryDays=8,SurplusPantryDays=14,KeepPantryDays=6;
     int StarveDays=4; // consecutive unfed local days
     // Forage: capacity in food units at the reference habitat rate, logistic regrowth per growing day.
-    double ForageUnits=16000,ReferenceForageRate=.05,MinForageScale=.45,MaxForageScale=1.8,RainReference=.5;
+    double ForageUnits=24000,ReferenceForageRate=.05,MinForageScale=.45,MaxForageScale=1.8,RainReference=.5;
     double ForageRegrowth=.11,SeedBank=.025,ForagePerDay=3.2,DepletionCover=.5;
     // Materials: exposed samples per authored FSubstance::SamplesPerSite, gathering per day.
     double StockPerSample=30,GatherPerDay=1.2,StudyHandling=3;
@@ -45,9 +45,11 @@ struct FFolkLaw
     double BirthsPerYear=.38,BirthSpacingYears=1.6;
     int MutationQ=60,CareDays=3;
     // Death, per local year.
+    double AgeTableYears=130; // ages with a precomputed daily risk
     double MishapPerYear=.004,AgeRiskPerYear=.0025,OldAgeYears=45,AgeScaleYears=8,ChildRiskPerYear=.025,CaredChildRisk=.3,ExhaustedRisk=3;
     // Decisions: urgency floor and constant urges in thousandths, sampled candidates per search.
     int UrgencyFloorQ=300,CuriosityQ=450,KinUrgeQ=650,CareUrgeQ=600,Candidates=6;
+    int SearchWaitDays=6; // local days before asking around again after a failed teach, learn or court search
     double NeighbourGain=3,ExploreFind=.4;
 };
 inline constexpr FFolkLaw FolkLaw{};
@@ -93,7 +95,7 @@ struct FFolk
     int16 Partner=-1,Target=-1,Mother=-1,Sire=-1,Child=-1; // village slots, checked against ids
     uint8 Skill[Matter::TradeCount]{};
     uint8 Handled[Matter::SubstanceCount]{};
-    uint8 Sex=0,Option=255,Days=0,Subject=0,Tired=0,Cold=0,Tools=0,Baskets=0,Care=0,Flags=0;
+    uint8 Sex=0,Option=255,Days=0,Subject=0,Tired=0,Cold=0,Tools=0,Baskets=0,Care=0,Flags=0,Wait=0;
     bool Alive() const{return Life.Alive();}
     friend FArchive& operator<<(FArchive& Ar,FFolk& F);
 };
@@ -151,12 +153,13 @@ struct FFolkMap
 private:
     void Live(FSettlement& V,FRandomStream& Dice);
     void Decide(FSettlement& V,int Slot,FRandomStream& Dice);
-    bool Start(FSettlement& V,int Slot,int Option,FRandomStream& Dice);
+    bool Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStream& Dice);
     bool Offer(FSettlement& V,int Slot,int Option);
     void Work(FSettlement& V,int Slot,FRandomStream& Dice);
     void Finish(FSettlement& V,int Slot,FRandomStream& Dice);
     void Surplus(FSettlement& V,int Slot);
     int Urgency(const FSettlement& V,const FFolk& F,int Option) const;
+    int Urgency(const FSettlement& V,const FFolk& F,int Option,int& Subject) const; // -1 when not possible now
     int Need(const FSettlement& V,const FFolk& F,EFolkNeed Need) const;
     int EffectNeed(const FSettlement& V,const FFolk& F,EFolkEffect Effect) const;
     int ChooseGather(const FSettlement& V,const FFolk& F,int& Urge) const;
@@ -172,6 +175,8 @@ private:
         return Other>=0&&Other<V.Folk.Num()&&V.Folk[Other].Alive()&&V.Folk[Other].Life.Id==Id;
     }
     bool Busy(const FFolk& F) const;
+    double AgeRiskAt(int Lived) const;
+    TArray<double> AgeRisk; // derived from the law, not saved
     const FFolkRules* Rules=nullptr;
 };
 }

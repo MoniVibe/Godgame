@@ -232,9 +232,25 @@ bool FFolkCheck::RunTest(const FString& Params)
         FFolkMap Heads;
         Heads.Found(P,40,250);
         Heads.Advance(Year);
-        int Village=INDEX_NONE,Row=INDEX_NONE;
-        for(int V=0;V<Heads.Villages.Num()&&Village<0;V++)
-            for(int R=0;R<Rules.Products.Num();R++)if(Heads.CanMake(Heads.Villages[V],R)){Village=V;Row=R;break;}
+        // A village that can make a product whose study is also known somewhere else.
+        auto KnownElsewhere=[&](int Here,int Study){
+            for(int W=0;W<Heads.Villages.Num();W++)if(W!=Here)
+                for(const auto& F:Heads.Villages[W].Folk)if(F.Alive()&&(F.Known>>Study&1))return true;
+            return false;
+        };
+        // Prefer the rarest such knowledge, so adults who do not know it remain to learn it.
+        const int Grown=FMath::RoundToInt(FolkLaw.AdultYears*Year);
+        int Village=INDEX_NONE,Row=INDEX_NONE,Fewest=MAX_int32;
+        for(int V=0;V<Heads.Villages.Num();V++)
+            for(int R=0;R<Rules.Products.Num();R++){
+                const int Study=Rules.Products[R].Study;
+                int Knowers=0,Others=0;
+                for(const auto& F:Heads.Villages[V].Folk)if(F.Alive()){
+                    if(F.Known>>Study&1)++Knowers;
+                    else Others+=Heads.Day-F.Life.Born>=Grown;
+                }
+                if(Others&&Knowers<Fewest&&Heads.CanMake(Heads.Villages[V],R)&&KnownElsewhere(V,Study)){Village=V;Row=R;Fewest=Knowers;}
+            }
         if(!TestTrue(TEXT("A village can make a product"),Village>=0))return false;
         auto& V=Heads.Villages[Village];
         const int Study=Rules.Products[Row].Study;
@@ -245,7 +261,7 @@ bool FFolkCheck::RunTest(const FString& Params)
         const FFolk* Teacher=nullptr;
         for(const auto& W:Heads.Villages)if(&W!=&V)for(const auto& F:W.Folk)if(!Teacher&&F.Alive()&&(F.Known>>Study&1))Teacher=&F;
         FFolk* Learner=nullptr;
-        for(auto& F:V.Folk)if(!Learner&&F.Alive()&&Heads.Day-F.Life.Born>=FMath::RoundToInt(FolkLaw.AdultYears*Year))Learner=&F;
+        for(auto& F:V.Folk)if(!Learner&&F.Alive()&&Heads.Day-F.Life.Born>=Grown)Learner=&F;
         const bool Taught=Teacher&&Learner&&(Teacher->Known>>Study&1)&&FFolkMap::Learn(*Learner,Study);
         UE_LOG(LogTemp,Display,TEXT("Folk heads village=%d product=%s knowers_removed=%d lost=%d taught_back=%d can_make=%d"),
             Village,Matter::Studies[Study]->Product,Removed,Lost,Taught,Heads.CanMake(V,Row));
