@@ -591,6 +591,77 @@ Still weak:
 - Gifts fell 12% and lessons 6%. More of the day goes to visits (+35%), which now also feed curiosity.
 - A widow may pair again within days of a death; mourning that holds back courting would be a rule.
 - Callings read alike: many long-lived adults end as master brewers.
+### People who change and differ (2026-12-19)
+
+People now change with what happens to them, have a say in whom they marry, differ more from birth, and sleep under their own household's roof.
+
+**Souls drift (SoulSketcher's rule).** From `C:\dev\SoulSketcher\tools\validate_fork_stream.js`, lines 21 to 23 and 26:
+- "mutation kinds are timescale-legal (immediate: context · shortTerm: mood/intent · longTerm: memory/loyalty/axis_drift); any axis_drift has |deltaQ| <= 15 (repetition-gated nudge, never a rewrite)"
+- "RECEIPT CLOSURE (R24-style) ... == Σ shortTerm deltas"
+
+What follows from it here:
+- A memory row may carry `drift` entries (`axis`, `amount` within ±15, `from`) and must then name a `cause`. Drift applies only inside `Remember`, so a memory event is the only way a soul moves; no timer moves anyone.
+- The repetition gate: an entry applies once the holder's memories of that row add up to `from` happenings (each memory's repeat count plus one). SoulSketcher does not say what the gate counts; this is my choice.
+- Both sides can carry rows: what was done to someone (robbed, refused, fed, taken in, hurt, lost a child or partner, went hungry, a god's help) and habits (took, gave, taught, visited, hosted). No row moves Warlike or Peaceful; the conflict step brings them.
+- A person stores an inborn soul and a current soul (`FFolk::Born` and `FFolk::Soul`, 10 axes of int16 each, so 20 more bytes). A child inherits from the parents' **inborn** souls. SoulSketcher does not say how inheritance treats drift; I chose inborn so that a life is not inherited.
+- Upbringing is its own cause: each day of raising one's own child moves the child toward the raiser's current soul by `upbringing.share` of the gap, at most `upbringing.most` (2% and 3 points). SoulSketcher is silent on upbringing.
+- Receipts: every drift fires the `Drifted` hook. Current minus inborn equals the sum of a person's drift receipts (gate: 1,021 of 1,021 people closed). The journal shows "born ... / now ..." and what moved it; `-FolkLife` names the moves season by season; the chronicle prints each year's village mean per axis and what moved it most.
+
+**A say in courtship.** The courted person answers through the `courted` situation in `folk-situations.json` (`court` against `decline-suitor`), picked like a food request. Worth comes from regard and standing toward the suitor (`folk-ties.json` weights), their own longing, mood and memory tilts. A fresh loss tilts against it (`lost-partner` tilt `decline-suitor +220` while the grief is felt). A refusal is the tie event `declined`: the suitor remembers "turned down", the decliner remembers "declined". Without the situation (the control), the old path says yes always.
+
+**People differ more.** `folk-kinds.json`: gene spread 96 and pool spread 24 (were 40 and 8). The genes of survival keep spread 40: frost and vigour (hardiness), span (ageing), brood (fertility). At 96 wear and sickness deaths doubled (`SoulsLab/ChangeOldSpread`). Strength's range in `folk-genes.json` widened to 0.45 to 1.6.
+
+**Homes and warmth.** `folk-land.json` says where beds belong: `household` (now) or `village` (as before). A person holds beds (`FFolk::Beds`, 4 bytes, saved). A couple shares their beds. Anyone without beds sleeps under their provider's roof (mother, father, keeper, up to two steps), else with a grown child or a sibling: kin take kin in. Cover is that household's beds against the people under its roof; the warmth need and the cold shield read it. Wood regrows on growing days toward what the habitat stands (`wood.regrowthPerYear` 1.0); stone does not.
+
+**Run it.**
+- Gate: `Godgame.Genesis.FolkChange` (drift rows, receipts, courtship answers, homes, wood, bad data).
+- Lab: add `-FolkLab '-FolkLabSalts=3,4,5,6' '-FolkLabYears=25' -FolkChangeWhatIf` (Souls against `SoulsLab/NoChange`, plus `Hardship` with half forage and `Plenty` with double).
+- Cost: `-FolkChangeCost`, optionally `-FolkChangeCostAgainst=SoulsLab/<folder>`.
+- Lives: `Godgame.Genesis.FolkMind` with `-FolkLabSalts=3 -FolkLabYears=25 -FolkLife=most-vengeful+most-good`.
+
+**Measured** (held-out salts 3 to 6; `NoChange` reproduces the earlier totals exactly).
+
+Five years:
+
+| | Souls | `NoChange` |
+|---|---|---|
+| births | 8,836 | 7,592 |
+| starved | 198 (0.91 per 1,000 person-years) | 111 (0.51) |
+| exposure deaths | 204 (0.94) | 0 |
+| injury deaths | 534 | 549 |
+| wear deaths | 780 | 683 |
+| sickness deaths | 221 | 116 |
+| lessons | 59,147 | 65,928 |
+| gifts | 46,424 | 47,881 |
+| takes | 764 | 607 |
+| ties per person | 2.43 | 2.44 |
+
+Twenty-five years:
+
+| | Souls | `NoChange` |
+|---|---|---|
+| starved per 1,000 person-years | 3.89 | 2.84 |
+| exposure | 1.62 | 1.22 |
+| wear | 9.32 | 10.42 |
+| share without a bed, year 25 | 22% | 73% |
+| mood, year 25 | -6.0 | -14.4 |
+| Gini of household stores, year 25 | 0.31 | 0.49 |
+| pairings / births | 22,742 / 50,227 | 18,715 / 43,287 |
+
+- How much souls move: village means move little. Over 25 years the mean moved 18 points toward Xenophilic (on ±1000: visits and being fed) and 4 toward Good, against 5 or less from births and deaths. Over 25 years a single village moves up to 158 points on one axis, mostly from who is born and who dies. Single people move far: the most vengeful drift is +759 (robbed by one neighbour about 50 times), the most good +588.
+- What limits it: the ±15 per happening and the gates. A person meets only a few drifting events a season, so the mean barely moves while individuals with a repeated story move a lot.
+- Courtship: about 33% of offers are declined in five years (80% by the freshly bereaved, 22% by others). Widows remarry faster than under always-yes (median 34 days against 43), because they are courted more often.
+- Traits: strength 10th/90th percentile 0.81/1.20 (was 0.94/1.06), learning 0.83/1.22. Village strength means span 0.92 to 1.11. Stat points: 10th percentile 7, 90th 14; 3 or fewer 0.5%, 18 or more 0.4%.
+- The weakest strength tenth starves most over 25 years (4.9 per 1,000 against 3.4 for the strongest), and is given the most food by neighbours (57,000 gifts against 33,000). The strongest tenth leads (33 leaders against 8).
+- Callings: 5.3 distinct per village (4.0 before). "Master brewer" still holds 85% of adults with a calling.
+- Cost: a day at 10,000 costs 0.70 ms on every worker (NoChange 0.63; guard 1.5) and 5.38 ms on one worker (NoChange 4.67; guard 6.0). Household beds are most of the added cost: 0.59 of the 0.71 ms on one worker, timed against `SoulsLab/ChangeVillageBeds`.
+
+Still weak:
+- Starvation over 25 years is higher than the control (3.89 against 2.84 per 1,000 person-years): more births, and the weakest starve more.
+- A chronic thief can rob one neighbour for two years; the victim's soul moves, nothing else happens. That waits for conflict.
+- Mood still falls with village age (5.0 in year 1, -6.0 in year 25), now mostly from the one in five without a bed: wood regrows but slowly.
+- A tie to a house can flip and form again within days ("began to resent house X" twice).
+
 ## Day Zero · Let there be light
 
 Press **B** at the Aurum star map before selecting a planet. The default 30-second flight starts inside a molecular cloud. Look for a brightening core, a rotating disk, glowing rock collecting in orbit and the gaps opening between bands of dust. A turquoise ring follows the selected world once its core forms. Choose a destination while the material is gathering, then follow it to the ground. The normal planetary controls take over on landing.

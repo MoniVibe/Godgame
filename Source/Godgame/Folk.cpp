@@ -1582,26 +1582,44 @@ int FFolkMap::HouseholdOf(const FSettlement& V,int Slot) const
     // climbs at most FolkLaw.RoofSteps providers.
     return RoofOf(V,Slot,0);
 }
-int FFolkMap::RoofOf(const FSettlement& V,int S,int Step) const
+static int RoofPartner(const FSettlement& V,int X_)
 {
-    auto PartnerOf=[&](int X_){
-        const auto& X=V.Folk[X_];
-        return V.Folk.IsValidIndex(X.Partner)&&V.Folk[X.Partner].Alive()&&V.Folk[X.Partner].Partner==X_?int(X.Partner):-1;
-    };
-    auto Couple=[&](int X){const int P=PartnerOf(X);return P>=0?FMath::Min(X,P):X;};
-    auto Bedded=[&](int X){const int P=PartnerOf(X);return V.Folk[X].Beds+(P>=0?V.Folk[P].Beds:0.f)>0;};
+    const auto& X=V.Folk[X_];
+    return V.Folk.IsValidIndex(X.Partner)&&V.Folk[X.Partner].Alive()&&V.Folk[X.Partner].Partner==X_?int(X.Partner):-1;
+}
+static bool RoofBedded(const FSettlement& V,int X){const int P=RoofPartner(V,X);return V.Folk[X].Beds+(P>=0?V.Folk[P].Beds:0.f)>0;}
+void FRoofKin::Build(const FFolkMap& M,const FSettlement& V)
+{
+    // The lowest slot of a living, bedded adult per mother id and per father id: the kin search's answers in one pass.
+    ByMother.Reset();ByFather.Reset();
+    for(int K=0;K<V.Folk.Num();K++){
+        const auto& C=V.Folk[K];
+        if(!C.Alive()||!M.Adult(C)||!RoofBedded(V,K))continue;
+        if(C.Life.Parent&&!ByMother.Contains(C.Life.Parent))ByMother.Add(C.Life.Parent,int16(K));
+        if(C.Father&&!ByFather.Contains(C.Father))ByFather.Add(C.Father,int16(K));
+    }
+}
+int FFolkMap::RoofOf(const FSettlement& V,int S,int Step,const FRoofKin* Kin) const
+{
+    auto Couple=[&](int X){const int P=RoofPartner(V,X);return P>=0?FMath::Min(X,P):X;};
+    auto Bedded=[&](int X){return RoofBedded(V,X);};
     {
         const auto& F=V.Folk[S];
         if(Adult(F)&&Bedded(S))return Couple(S);
         const TPair<int16,int32> Ups[]={{F.Mother,F.Life.Parent},{F.Sire,F.Father},{F.Kept,F.Keeper}};
         if(Step<FolkLaw.RoofSteps)for(const auto& Up:Ups)if(Up.Value&&Linked(V,Up.Key,Up.Value)&&Adult(V.Folk[Up.Key])){
-            const int R=RoofOf(V,Up.Key,Step+1);
+            const int R=RoofOf(V,Up.Key,Step+1,Kin);
             if(Bedded(R))return R;
         }
         if(Adult(F)){
             // A grown child first, then a sibling (a shared mother or father), the lowest slot of each.
             int Child=-1,Sibling=-1;
-            for(int K=0;K<V.Folk.Num();K++){
+            if(Kin){
+                auto Low=[](const TMap<int32,int16>& Map,int32 Key,int Was){const int16* K=Key?Map.Find(Key):nullptr;return K&&(Was<0||*K<Was)?int(*K):Was;};
+                Child=Low(Kin->ByFather,F.Life.Id,Low(Kin->ByMother,F.Life.Id,-1));
+                Sibling=Low(Kin->ByFather,F.Father,Low(Kin->ByMother,F.Life.Parent,-1));
+            }
+            else for(int K=0;K<V.Folk.Num();K++){
                 const auto& C=V.Folk[K];
                 if(K==S||!C.Alive()||!Adult(C)||!Bedded(K))continue;
                 if(Child<0&&(C.Life.Parent==F.Life.Id||C.Father==F.Life.Id))Child=K;
@@ -1620,9 +1638,10 @@ void FFolkMap::Homes(FSettlement& V) const
     const int N=V.Folk.Num();
     TArray<int16,TInlineAllocator<512>> Head;Head.SetNumUninitialized(N);
     TArray<uint16,TInlineAllocator<512>> Members;Members.SetNumZeroed(N);
+    FRoofKin Kin;Kin.Build(*this,V);
     for(int I=0;I<N;I++){
         if(!V.Folk[I].Alive()){Head[I]=-1;continue;}
-        Head[I]=int16(HouseholdOf(V,I));
+        Head[I]=int16(RoofOf(V,I,0,&Kin));
         Members[Head[I]]++;
     }
     for(int I=0;I<N;I++){

@@ -521,6 +521,33 @@ bool FFolkChangeCheck::RunTest(const FString& Params)
         TestTrue(TEXT("Wood grows back toward the habitat's standing wood, stone does not"),V.Ground[Wood]>0&&V.Ground[Wood]<=Stand+1e-3&&V.Ground[Stone]==0);
     }
 
+    // j. Cost (-FolkChangeCost, diagnostic; the guards live in the Folk, FolkMind and FolkTies gates): a day at 10,000,
+    // best of three, every worker and one worker, these rules against NoChange on the same salt, runs interleaved.
+    if(FParse::Param(FCommandLine::Get(),TEXT("FolkChangeCost"))&&NoChange.Valid){
+        // -FolkChangeCostAgainst=<folder> times another what-if in place of NoChange (where the added cost goes).
+        FString Against;FParse::Value(FCommandLine::Get(),TEXT("FolkChangeCostAgainst="),Against,false);
+        const auto& Other=Against.IsEmpty()?NoChange:FFolkRules::From(Against);
+        FFolkMap On,Off;
+        On.Found(P,ChangeLab.Villages,ChangeLab.Members,0);
+        Off.Found(P,ChangeLab.Villages,ChangeLab.Members,0,&Other);
+        const int CostDays=On.DaysPerYear;
+        for(const int Threads:{0,1}){
+            double Best=1e9,BestOff=1e9;
+            for(int Run=0;Run<3;Run++){
+                for(int Side=0;Side<2;Side++){
+                    FFolkMap Timed=Side?Off:On;
+                    if(Threads)Timed.Threads=Threads;
+                    const double T0=FPlatformTime::Seconds();
+                    Timed.Advance(CostDays);
+                    const double Ms=(FPlatformTime::Seconds()-T0)*1000./CostDays;
+                    (Side?BestOff:Best)=FMath::Min(Side?BestOff:Best,Ms);
+                }
+            }
+            UE_LOG(LogTemp,Display,TEXT("Folk change cost %s best_ms_per_day=%.4f against=%s best=%.4f added=%.4f guard=%.2f folk=%d"),
+                Threads?TEXT("one_worker"):TEXT("every_worker"),Best,Against.IsEmpty()?TEXT("NoChange"):*Against,BestOff,Best-BestOff,Threads?FolkLaw.DayWorkBudgetMs:FolkLaw.DayBudgetMs,On.Living());
+        }
+    }
+
     // The lab: the data folder against NoChange (and the what-ifs) on the same founding, per salt.
     if(!FParse::Param(FCommandLine::Get(),TEXT("FolkLab"))){
         UE_LOG(LogTemp,Display,TEXT("Folk change lab skipped: add -FolkLab (and -FolkLabSalts, -FolkLabYears, -FolkData, -FolkChangeWhatIf)"));
