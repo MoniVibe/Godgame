@@ -16,7 +16,7 @@
 #include "Genesis.generated.h"
 
 namespace Nursery {struct FSession;}
-namespace Biosphere {struct FPackHistory;struct FFolkMap;struct FFolkNear;struct FFolkNearFit;}
+namespace Biosphere {struct FPackHistory;struct FFolkMap;struct FFolkNear;struct FFolkNearFit;struct FFolkNearEye;}
 namespace Coast {struct FPatch;}
 class ACameraActor;
 class UAudioComponent;
@@ -371,6 +371,17 @@ public:
     TArray<FBox2D> FolkCovers;  // screen pixels covered by the village's panels in the last drawn frame
     FIntPoint FolkScreen{0,0};  // that frame's size in pixels
     void MeasureFolkNear(int& Circles,int& Under,int& Crowded) const; // circles on screen, under a panel, overlapping another by more than half
+    // Watching one person: pick, zoom, pan, follow (FolkNear.cpp, TickVillage).
+    bool FolkFollow=false,FolkSteer=false,FolkRefit=false,FolkDragging=false; // following the selected person; the view was steered by hand; fit again once people stand; a press is panning
+    FVector2D FolkPointer{-1,-1};             // hover point in pixels (the mouse, or a capture's set point); negative for none
+    FVector2D FolkPress{-1,-1},FolkMouse{-1,-1}; // where the left press began, and the pointer last frame
+    int FolkHover=-1;                         // slot of the disc under the pointer in the last drawn frame
+    double FolkFitHeight=0,FolkNearHeight=0;  // the wheel zooms between these in the close view
+    double FolkDrawMs=0;                      // CPU time of the last close-view drawing (discs, rings, lines, tags, legend)
+    Biosphere::FFolkNearEye FolkEye(double HeightM,FVector2D Aim) const; // the close-view camera once settled at this height and aim
+    FVector2D FolkOpenCentre() const;         // pixels: the middle of the screen's open area
+    FVector2D FolkFollowAim() const;          // the aim that puts the selected person at the open area's centre
+    void FolkShift(FVector2D Pixels);         // slide the close view so the ground moves by -Pixels
     bool WatchMigration(bool Next=false);
     void LeaveMigration();
     void TrackMigration(double Fraction);

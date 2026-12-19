@@ -1168,6 +1168,84 @@ public:
                         World->Folk->Villages[World->FolkVisit].Living,N.Living,N.Walking,N.Night,World->FolkPerson,World->FolkNearMs,World->Altitude,!World->FolkCirclesOff,
                         OnScreen,Under,Crowded,OnScreen?double(Crowded)/OnScreen:0.);
                 }
+            }else if(Watch==TEXT("folkfollow")||Watch==TEXT("folkhover")){
+                // Watching one person, the first village in daylight, close up and coloured by doing. folkfollow selects an adult
+                // with a living partner and a living child, follows them at the near zoom with their family lines and house rings;
+                // the take starts three seconds before a local day ends and, halfway, skips one whole local day (daylight to
+                // daylight, so the sun stands where it stood), which turns the day a second time. folkhover stays in the fitted
+                // view with nobody selected and sets the pointer on the adult nearest the open area's centre, so their tag shows.
+                using namespace Biosphere;
+                const bool Follow=Watch==TEXT("folkfollow");
+                if(Frame==-WarmupFrames){
+                    World->LiveRanges=true;World->Refresh();
+                    World->FolkClose=true;World->FolkPanels=false;
+                    if(!World->VisitVillage(0)){Test->AddError(TEXT("No folk villages on this world"));return true;}
+                    World->FolkTint=uint8(EFolkTint::Doing);
+                    const auto& Map=*World->Folk;
+                    const FVector Village=Map.Villages[0].Direction;
+                    const double Rate=FMath::Abs(World->SolarWorlds[World->ActiveWorld].SpinHours)/(24.*World->RotationSeconds); // Earth days per real second
+                    const double Ahead=3.*Rate;
+                    int Best=1;double Miss=1e9;
+                    for(int D=1;D<=Map.DaysPerYear+1;D++){
+                        World->SetDay(Map.Epoch+(Map.Day+D)*Map.LocalDay-Ahead);
+                        const double Off=FMath::Abs((World->Poses[World->ActiveWorld].LocalSun|Village)-.55);
+                        if(Off<Miss){Miss=Off;Best=D;}
+                    }
+                    World->SetDay(Map.Epoch+(Map.Day+Best)*Map.LocalDay-Ahead);
+                    UE_LOG(LogTemp,Display,TEXT("Folk follow start day=%d lead_s=3 sun_height_sin=%.2f follow=%d"),Map.Day+Best,World->Poses[World->ActiveWorld].LocalSun|Village,Follow);
+                }
+                if(Frame>0)World->TickDay(1.f/FramesPerSecond);
+                if(Follow&&Frames>1&&Frame==Frames/2){
+                    World->SetDay(World->SystemDays+World->Folk->LocalDay);
+                    UE_LOG(LogTemp,Display,TEXT("Folk follow skips one local day at frame=%d"),Frame);
+                }
+                World->AdvanceFolk(World->SystemDays);
+                if(Frame==-2){
+                    const auto& Map=*World->Folk;
+                    const auto& V=Map.Villages[World->FolkVisit];
+                    int Pick=INDEX_NONE;
+                    if(Follow)for(int Pass=0;Pass<2&&Pick<0;Pass++)for(int I=0;I<V.Folk.Num()&&Pick<0;I++){
+                        const auto& F=V.Folk[I];
+                        if(!F.Alive()||!Map.Adult(F))continue;
+                        bool Partner=false,Child=false;
+                        for(int B=0;B<V.Folk.Num();B++){Partner|=FFolkNear::Stored(Map,V,EFolkLink::Partner,I,B);Child|=FFolkNear::Stored(Map,V,EFolkLink::Child,I,B);}
+                        const auto A=FFolkNear::Act(Map,F);
+                        if(Partner&&Child&&(Pass==1||(A!=EFolkAct::None&&A!=EFolkAct::Rest)))Pick=I;
+                    }
+                    if(Follow&&Pick<0){Test->AddError(TEXT("Nobody with a living partner and child"));return true;}
+                    World->FolkPerson=Pick;World->FolkJournal=Follow;World->FolkFollow=Follow;
+                    if(Follow&&World->FolkNearHeight>0)World->Requested=World->FolkNearHeight;
+                }
+                World->TickFolkNear(Frame>0?1.f/FramesPerSecond:0.f);
+                // The hover take points at the adult whose disc (as last drawn) is nearest the open area's centre.
+                if(!Follow&&Frame>=-1&&World->FolkPointer.X<0&&World->FolkNear){
+                    const FVector2D Open=World->FolkOpenCentre();
+                    double Near=1e18;
+                    for(const auto& D:World->FolkNear->Discs){
+                        const auto& F=World->Folk->Villages[World->FolkVisit].Folk[D.Slot];
+                        if(World->Folk->Adult(F)&&FVector2D::DistSquared(D.C,Open)<Near){Near=FVector2D::DistSquared(D.C,Open);World->FolkPointer=D.C+FVector2D(2,1);}
+                    }
+                }
+                World->PlaceVillageCamera(1.);World->Refresh();
+#if WITH_EDITOR
+                if(Frame==-WarmupFrames&&GShaderCompilingManager)GShaderCompilingManager->FinishAllCompilation();
+#endif
+                if(Frame>=0&&(Frame%30==0||Frame==Frames-1)&&World->FolkNear){
+                    // Where the selected person stands on screen through the real camera, against the open area's centre.
+                    const auto& N=*World->FolkNear;
+                    double Off=-1;
+                    if(N.Marks.IsValidIndex(World->FolkPerson)&&N.Marks[World->FolkPerson].Id&&World->FolkScreen.X>0){
+                        const auto Cam=World->Camera->GetActorQuat();
+                        const double F=.5*World->FolkScreen.X/FMath::Tan(FMath::DegreesToRadians(World->Camera->GetCameraComponent()->FieldOfView*.5));
+                        const auto P=Cam.UnrotateVector(N.Ground.Point(N.Marks[World->FolkPerson].At,0)-World->EyeMetres);
+                        if(P.X>0)Off=FVector2D::Distance(FVector2D(.5*World->FolkScreen.X+F*P.Y/P.X,.5*World->FolkScreen.Y-F*P.Z/P.X),World->FolkOpenCentre());
+                    }
+                    int OnScreen=0,Under=0,Crowded=0;World->MeasureFolkNear(OnScreen,Under,Crowded);
+                    UE_LOG(LogTemp,Display,TEXT("Folk follow frame=%d day=%d night=%d living=%d person=%d following=%d walking_person=%d off_centre_px=%.1f altitude=%.0f lines=%d house=%d children=%d line_dead=%d hover=%d near_ms=%.4f draw_ms=%.3f on_screen=%d under_panel=%d"),
+                        Frame,World->Folk->Day,N.Night,N.Living,World->FolkPerson,World->FolkFollow,
+                        N.Marks.IsValidIndex(World->FolkPerson)&&N.Marks[World->FolkPerson].At!=N.Marks[World->FolkPerson].Goal,Off,World->Altitude,
+                        N.Kin.Lines.Num(),N.Kin.Members.Num(),N.Kin.Children,N.Kin.LineDead,World->FolkHover,World->FolkNearMs,World->FolkDrawMs,OnScreen,Under);
+                }
             }else if(Watch==TEXT("bloodscar")||Watch.StartsWith(TEXT("bloodwater"))||Watch.StartsWith(TEXT("bloodland"))){
                 if(!TrailShot(*World)){Test->AddError(TEXT("Trail setup or replay failed"));return true;}
             }else if(Watch.StartsWith(TEXT("wake"))){

@@ -129,7 +129,7 @@ bool AGenesis::VisitVillage(int Index)
     if(Divine)EndBlessing();
     const bool First=FolkVisit<0;
     LeaveMigration();
-    FolkVisit=Index;FolkPerson=-1;
+    FolkVisit=Index;FolkPerson=-1;FolkFollow=FolkSteer=false;FolkPress=FVector2D(-1,-1);
     if(FolkNear)FolkNear->Reset(); // a visit starts with everyone already at their spots
     if(First)FolkJournal=false;
     NextPerson(1);
@@ -160,10 +160,12 @@ void AGenesis::PlaceVillageCamera(double Blend)
     if(Up.IsNearlyZero())Up=FVector::ForwardVector;
     const FVector2D Aim=FolkClose?FolkAim:FVector2D::ZeroVector; // the close view aims where the whole layout fits the open screen
     const FVector Target=(Village+((Village^Up).GetSafeNormal()*Aim.X+Up*(Aim.Y-Altitude*FMath::Tan(Look)))/Radius()).GetSafeNormal();
+    // Following or steering by hand, the aim itself is eased (or moved by the hand), so the camera stands on it at once.
+    const double Steer=FolkClose&&(FolkFollow||FolkSteer)?1.:Blend;
     const FQuat Turn=FQuat::FindBetweenNormals(Axis,Target);
-    Axis=FQuat::Slerp(FQuat::Identity,Turn,Blend).RotateVector(Axis).GetSafeNormal();
-    Heading*=1.-Blend;
-    PitchOffset=FMath::Lerp(PitchOffset,LookDeg-BasePitch(),Blend);
+    Axis=FQuat::Slerp(FQuat::Identity,Turn,Steer).RotateVector(Axis).GetSafeNormal();
+    Heading*=1.-Steer;
+    PitchOffset=FMath::Lerp(PitchOffset,LookDeg-BasePitch(),Steer);
     if(Poses.IsValidIndex(ActiveWorld))Light=Poses[ActiveWorld].LocalSun;
 }
 void AGenesis::TickVillage(float Dt)
@@ -173,7 +175,8 @@ void AGenesis::TickVillage(float Dt)
     auto Down=[&](FKey K){return UIDown(*PC,K);};
     if(InSystem||ActiveWorld<0||!Folk||!Folk->Villages.IsValidIndex(FolkVisit)){FolkVisit=-1;FolkJournal=false;return;}
     if(Key(EKeys::Escape)){
-        if(FolkJournal)FolkJournal=false;
+        if(FolkFollow)FolkFollow=false;
+        else if(FolkJournal)FolkJournal=false;
         else{FolkVisit=-1;Refresh();return;}
     }
     if(Key(EKeys::H)){Help=true;return;}
@@ -183,22 +186,67 @@ void AGenesis::TickVillage(float Dt)
         return;
     }
     const bool Back=Down(EKeys::LeftShift)||Down(EKeys::RightShift);
-    if(Key(EKeys::Tab)){if(FolkJournal)NextPerson(Back?-1:1);else FolkJournal=FolkPerson>=0;}
+    if(Key(EKeys::Tab)){if(FolkJournal)NextPerson(Back?-1:1);else{if(FolkPerson<0)NextPerson(1);FolkJournal=FolkPerson>=0;}}
     if(Key(EKeys::Right)||Key(EKeys::Left)){NextPerson(Key(EKeys::Right)?1:-1);FolkJournal=FolkPerson>=0;}
+    // The pointer: hover shows a tag, a click picks the frontmost disc (or clears on empty ground), a drag pans.
+    // Panels and the dock are not ground. Picking reads the discs of the last drawn frame.
+    {
+        const auto& Law=Biosphere::FolkNearLaw;
+        const float Px=FolkScreen.Y>0?FolkScreen.Y/720.f:1.f;
+        float MX=0,MY=0;
+        FVector2D Mouse(-1,-1);
+        if(PC->GetMousePosition(MX,MY)&&!OverHUD())Mouse=FVector2D(MX,MY);
+        bool Panel=Mouse.X<0;
+        for(const auto& B:FolkCovers)Panel|=B.IsInsideOrOn(Mouse);
+        const bool Ground=FolkClose&&!Panel;
+        FolkPointer=Ground?Mouse:FVector2D(-1,-1);
+        if(Ground&&Key(EKeys::LeftMouseButton)){FolkPress=Mouse;FolkDragging=false;}
+        if(FolkPress.X>=0){
+            if(Down(EKeys::LeftMouseButton)&&Mouse.X>=0){
+                if(!FolkDragging&&FVector2D::Distance(Mouse,FolkPress)>Law.DragPx*Px)FolkDragging=true;
+                if(FolkDragging&&FolkMouse.X>=0){FolkFollow=false;FolkShift(FolkMouse-Mouse);}
+            }else{
+                if(!FolkDragging&&FolkNear){
+                    const int Hit=Biosphere::FFolkNear::Pick(FolkNear->Discs,FolkPress);
+                    if(Hit>=0){FolkPerson=Hit;FolkJournal=true;}
+                    else{FolkPerson=-1;FolkJournal=false;FolkFollow=false;}
+                }
+                FolkPress=FVector2D(-1,-1);FolkDragging=false;
+            }
+        }
+        if(FolkClose&&Down(EKeys::RightMouseButton)&&Mouse.X>=0&&FolkMouse.X>=0&&Mouse!=FolkMouse){FolkFollow=false;FolkShift(FolkMouse-Mouse);}
+        FolkMouse=Mouse;
+        // Keyboard pan on the free keys of this mode.
+        const FVector2D Pan(int(Down(EKeys::D))-int(Down(EKeys::A)),int(Down(EKeys::S))-int(Down(EKeys::W)));
+        if(FolkClose&&!Pan.IsZero()){FolkFollow=false;FolkShift(Pan.GetSafeNormal()*(Law.PanPxPerS*Px*Dt));}
+        // Follow the selected person; again, or Esc, lets go.
+        if(Key(EKeys::F)){
+            if(FolkFollow)FolkFollow=false;
+            else if(FolkClose&&FolkPerson>=0&&Folk->Villages[FolkVisit].Folk.IsValidIndex(FolkPerson)&&Folk->Villages[FolkVisit].Folk[FolkPerson].Alive()){
+                FolkFollow=true;FolkJournal=true;
+                if(FolkNearHeight>0)Requested=FolkNearHeight;
+            }
+        }
+    }
     // Number keys give the rows of folk-acts.json in order.
     const FKey Digits[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine};
     const int Acts=FMath::Min<int>(UE_ARRAY_COUNT(Digits),Biosphere::FFolkRules::Shared().Acts.Num());
     for(int K=0;K<Acts;K++)if(Key(Digits[K]))GiveVillage(K);
     // Close view and overview; what the circles' colour shows.
-    if(Key(EKeys::V)){if(FolkClose){FolkClose=false;Requested=Biosphere::FolkView.ViewHeightM;}else EnterFolkClose(true);}
+    if(Key(EKeys::V)){if(FolkClose){FolkClose=FolkFollow=FolkSteer=false;Requested=Biosphere::FolkView.ViewHeightM;}else EnterFolkClose(true);}
     if(FolkClose&&FolkScreen.X>0&&FolkScreen!=FolkFitScreen)EnterFolkClose(false); // the screen changed shape: fit again
     if(Key(EKeys::I))FolkPanels=!FolkPanels;
     if(Key(EKeys::C))FolkTint=uint8((FolkTint+1)%int(Biosphere::EFolkTint::Count));
     ClockControls();
     TickDay(Dt);
     TickFolkNear(Dt);
+    // The wheel: in the close view between the fitted view and the near view, in the overview as before.
     const double Steps=int(Key(EKeys::MouseScrollDown))-int(Key(EKeys::MouseScrollUp))+(int(Down(EKeys::E))-int(Down(EKeys::R)))*Dt*5.2;
-    if(Steps)Requested=FMath::Clamp(Requested*FMath::Pow(double(WheelFactor),Steps),FMath::Min(Biosphere::FolkView.MinHeightM,Biosphere::FolkNearLaw.MinHeightM),OrbitHeight());
+    if(Steps){
+        const bool Fitted=FolkClose&&FolkFitHeight>0&&FolkNearHeight>0;
+        Requested=FMath::Clamp(Requested*FMath::Pow(double(WheelFactor),Steps),Fitted?FolkNearHeight:FMath::Min(Biosphere::FolkView.MinHeightM,Biosphere::FolkNearLaw.MinHeightM),
+            Fitted?FMath::Max(FolkFitHeight,FolkNearHeight):OrbitHeight());
+    }
     PlaceVillageCamera(1.-FMath::Exp(-FMath::Min(Dt,.1f)*Biosphere::FolkView.FlightRate));
     Refresh();
 }
@@ -444,19 +492,38 @@ void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
     float LegendLeft=Left+PanelW+20,LegendRight=UI.W-Theme.Margin-(FolkJournal?460:0)-20;
     if(Folded){
         constexpr float StripW=300;
-        auto Strip=[&](float X,const FString& Caption,const FString& Head,const FString& Sub,FLinearColor Accent){
+        auto Strip=[&](float X,const FString& Caption,const FString& Head,const FString& Sub,const FString& Foot,FLinearColor Accent){
             const float Height=FolkNearLaw.BandU;
             UI.Card(X,Top,StripW,Height,Accent);Cover(X,Top,StripW,Height);
             UI.Text(Caption,X+Pad,Top+24,Theme.Caption,Accent,0,StripW-Pad*2);
             UI.Text(Head,X+Pad,Top+55,Theme.Head-7,Ivory,0,StripW-Pad*2);
             UI.Text(Sub,X+Pad,Top+88,Theme.Small,Slate,0,StripW-Pad*2);
+            if(!Foot.IsEmpty())UI.Text(Foot,X+Pad,Top+120,Theme.Caption,Accent,0,StripW-Pad*2);
         };
-        Strip(Left,Panel.Title,Panel.Habitat,Panel.Clock,Gold);
+        Strip(Left,Panel.Title,Panel.Habitat,Panel.Clock,FString(),Gold);
+        // The god acts stay at hand as slim chips along the strip's foot, one per row of folk-acts.json.
+        {
+            const auto& Acts=FFolkRules::Shared().Acts;
+            float X=Left+Pad;
+            const float Y=Top+FolkNearLaw.BandU-34,ChipH=24;
+            for(int K=0;K<FMath::Min(Acts.Num(),9);K++){
+                const FString Label=Acts[K].Label;
+                const float Width=UI.Measure(Label,Theme.Caption-1)+38;
+                if(X+Width>Left+StripW-Pad*.5f)break;
+                const FKey Digit=CommandFor(FString::FromInt(K+1));
+                const float Glow=UI.Action(X,Y,Width,ChipH,Digit);
+                UI.Plate(X,Y,Width,ChipH,9,Ink,Ink);
+                UI.Key(FString::FromInt(K+1),X+3,Y+ChipH*.5f,20,20);
+                UI.Text(Label,X+28,Y+ChipH*.5f,Theme.Caption-1,FMath::Lerp(Ivory,Gold,Glow),0,Width-32);
+                X+=Width+6;
+            }
+        }
         LegendLeft=Left+StripW+16;LegendRight=UI.W-Theme.Margin;
         if(FolkJournal&&!Panel.Name.IsEmpty()){
             FString Doing;
             for(const auto& R:Panel.Journal)if(R.Label==TEXT("Doing")){Doing=FString::Join(R.Items,TEXT(",  "));break;}
-            Strip(UI.W-Theme.Margin-StripW,Panel.Name,Panel.Who,Doing.IsEmpty()?FString(TEXT("Tab next person")):Doing,Aqua);
+            Strip(UI.W-Theme.Margin-StripW,Panel.Name,Panel.Who,Doing.IsEmpty()?FString(TEXT("Tab next person")):Doing,
+                FolkFollow?FString(TEXT("Following    /    F or Esc lets go")):FString(TEXT("F follow    /    I full journal")),Aqua);
             LegendRight=UI.W-Theme.Margin-StripW-16;
         }
     }else{
@@ -484,7 +551,12 @@ void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
     }
     DrawFolkNear(UI,LegendLeft,LegendRight);
     Cover(0,UI.H-82,UI.W,82); // the dock's band
-    UI.Dock({{TEXT("Up"),TEXT("Next village")},{TEXT("Down"),TEXT("Previous")},{TEXT("Tab"),FolkJournal?TEXT("Next person"):TEXT("Journal")},
-        {TEXT("Left"),TEXT("Person")},{TEXT("V"),FolkClose?TEXT("Overview"):TEXT("Close up")},{TEXT("C"),TEXT("Colour")},{TEXT("I"),FolkPanels||!FolkClose?TEXT("Fold panels"):TEXT("Panels")},
-        {TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},{TEXT("Esc"),FolkJournal?TEXT("Close journal"):TEXT("Leave")}});
+    const TCHAR* Esc=FolkFollow?TEXT("Let go"):FolkJournal?TEXT("Close journal"):TEXT("Leave");
+    if(FolkClose)
+        UI.Dock({{TEXT("Up"),TEXT("Village")},{TEXT("Click"),TEXT("Person")},{TEXT("Tab"),TEXT("Next")},{TEXT("F"),FolkFollow?TEXT("Let go"):TEXT("Follow")},
+            {TEXT("WASD"),TEXT("Pan")},{TEXT("V"),TEXT("Overview")},{TEXT("C"),TEXT("Colour")},{TEXT("I"),FolkPanels?TEXT("Fold panels"):TEXT("Panels")},
+            {TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},{TEXT("Esc"),Esc}});
+    else // the overview has no folded panels and no discs to pick
+        UI.Dock({{TEXT("Up"),TEXT("Next village")},{TEXT("Down"),TEXT("Previous")},{TEXT("Tab"),FolkJournal?TEXT("Next person"):TEXT("Journal")},
+            {TEXT("Left"),TEXT("Person")},{TEXT("V"),TEXT("Close up")},{TEXT("C"),TEXT("Colour")},{TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},{TEXT("Esc"),Esc}});
 }

@@ -19,14 +19,18 @@ uint32 Stir(uint32 A,uint32 B)
 }
 double Unit(uint32 H){return (H>>8)*(1./16777216.);}
 FVector2D Polar(double R,double A){return FVector2D(R*FMath::Cos(A),R*FMath::Sin(A));}
-// A place in a disc, or on a circle, for one person: keyed by village and id, the same every time.
-FVector2D Disc(uint32 Key,int32 Id,uint32 Salt,double R)
-{
-    const uint32 H=Stir(Stir(Key,uint32(Id)),Salt);
-    return Polar(R*FMath::Sqrt(Unit(H)),2.*UE_DOUBLE_PI*Unit(Stir(H,1)));
-}
 FVector2D Ring(uint32 Key,int32 Id,uint32 Salt,double R){return Polar(R,2.*UE_DOUBLE_PI*Unit(Stir(Stir(Key,uint32(Id)),Salt)));}
 enum ESalt:uint32 { HomeSalt=1,SpotSalt=2,SeatSalt=3,BesideSalt=4,ForageSalt=5,CourtSalt=6 };
+// A place a group is put down round, with the radius of its leader: the spiral search for it resumes where the last
+// search for the same place and radius ended, since a spot taken once stays taken while a plan is laid.
+// Solves the 2x2 system [Je Jn] x = V.
+bool Solve(FVector2D Je,FVector2D Jn,FVector2D V,FVector2D& X)
+{
+    const double Det=Je.X*Jn.Y-Je.Y*Jn.X;
+    if(FMath::Abs(Det)<1e-12)return false;
+    X=FVector2D((V.X*Jn.Y-V.Y*Jn.X)/Det,(Je.X*V.Y-Je.Y*V.X)/Det);
+    return true;
+}
 }
 
 namespace Biosphere
@@ -87,6 +91,19 @@ FVector FFolkNear::FGround::Point(FVector2D At,double Lift) const
     const FVector D=(Up+(East*At.X+North*At.Y)/Radius).GetSafeNormal();
     return D*(Radius+Height(At)+Lift);
 }
+bool FFolkNearEye::Project(const FVector& P,FVector2D& Px,double& Depth) const
+{
+    const FVector D=P-Eye;
+    Depth=D|Forward;
+    if(Depth<=0)return false;
+    Px=FVector2D(.5*W+Focal*(D|Right)/Depth,.5*H-Focal*(D|Up)/Depth);
+    return true;
+}
+bool FFolkNearDisc::Holds(FVector2D Px) const
+{
+    FVector2D UV;
+    return Solve(A,B,Px-C,UV)&&UV.SizeSquared()<=1.;
+}
 EFolkAct FFolkNear::Act(const FFolkMap& M,const FFolk& F)
 {
     const auto& R=M.Catalogue();
@@ -126,10 +143,16 @@ void FFolkNear::Tick(const FFolkMap& M,int InVillage,bool InNight,EFolkTint InTi
         Reset();Serial=Keep;Ground=MoveTemp(Kept);
         Map=&M;Village=InVillage;Layout.Found(V);
     }
+    // A replan starts when the village, its day, night or the colour key changes. Started fresh, or ticked without time,
+    // it finishes at once; while people walk it is spread over frames, PackTriesPerFrame spots at a time, starting on
+    // the next frame. Until it finishes everyone keeps walking to their last goal; the goals it ends with are the same.
+    bool Fresh=false;
     if(Start||Day!=M.Day||Night!=InNight||Tint!=InTint||Marks.Num()!=V.Folk.Num()){
         Day=M.Day;Night=InNight;Tint=InTint;
-        Plan(M,V,Start);Rebuilt=true;
+        Begin(M,V,Start);Fresh=true;
     }
+    const bool AtOnce=Start||Seconds<=0;
+    if(Planning&&(AtOnce||!Fresh)&&Pack(V,AtOnce?MAX_int64:FolkNearLaw.PackTriesPerFrame)){Finish();Rebuilt=true;}
     // Walk toward the goal the simulation gave; the view never picks a new one.
     Walking=0;
     const double Step=FolkNearLaw.WalkMps*FMath::Max(0.,Seconds);
@@ -144,12 +167,19 @@ void FFolkNear::Tick(const FFolkMap& M,int InVillage,bool InNight,EFolkTint InTi
         Moved.Add(S);
     }
 }
-void FFolkNear::Plan(const FFolkMap& M,const FSettlement& V,bool Start)
+void FFolkNear::Begin(const FFolkMap& M,const FSettlement& V,bool Start)
 {
     const auto& L=FolkNearLaw;
     const int N=V.Folk.Num();
     const uint32 Key=V.Key;
     Household.Init(0,N);Provider.Init(-1,N);
+    // Life stage and marker radius, read once per person.
+    Grown.SetNumUninitialized(N);Marker.SetNumUninitialized(N);
+    for(int S=0;S<N;S++){
+        const auto& F=V.Folk[S];
+        Grown[S]=F.Alive()&&M.Adult(F);
+        Marker[S]=L.AdultMarkerM*(Grown[S]?1.:L.ChildMarkerShare);
+    }
     // Households: a partnered pair shares one (keyed by the lower id), a single adult has their own,
     // a child lives with the adult who feeds it (mother, then father, then keeper, as Provided reads).
     auto AdultKey=[&](int S){
@@ -160,7 +190,7 @@ void FFolkNear::Plan(const FFolkMap& M,const FSettlement& V,bool Start)
     };
     for(int S=0;S<N;S++){
         const auto& F=V.Folk[S];
-        if(!F.Alive()||M.Adult(F))continue;
+        if(!F.Alive()||Grown[S])continue;
         if(F.Life.Parent&&FFolkMap::Linked(V,F.Mother,F.Life.Parent))Provider[S]=F.Mother;
         else if(F.Father&&FFolkMap::Linked(V,F.Sire,F.Father))Provider[S]=F.Sire;
         else if(F.Keeper&&FFolkMap::Linked(V,F.Kept,F.Keeper))Provider[S]=F.Kept;
@@ -168,14 +198,14 @@ void FFolkNear::Plan(const FFolkMap& M,const FSettlement& V,bool Start)
     // The one who feeds a child can be a child too (a parent below adult body age): follow the chain
     // to the first person nobody feeds. A provider is always older, so the chain ends; it is bounded anyway.
     auto Head=[&](int S){for(int Step=0;Step<N&&Provider[S]>=0;Step++)S=Provider[S];return S;};
-    TArray<int32> Keys;Keys.Reserve(N);
+    Keys.Reset();Keys.Reserve(N);
     for(int S=0;S<N;S++)if(V.Folk[S].Alive()){Household[S]=AdultKey(Head(S));Keys.Add(Household[S]);}
     Keys.Sort();
     Keys.SetNum(Algo::Unique(Keys));
     Layout.House(Keys);
     // Places. Each person gets the spot of their place (Seed), or stands beside someone (Beside): a learner beside
     // their teacher, a fed child beside the one who feeds it, the younger of a courting pair beside the elder.
-    TArray<FVector2D> Seed;Seed.Init(FVector2D::ZeroVector,N);
+    Seed.Init(FVector2D::ZeroVector,N);
     Beside.Init(-1,N);
     auto Home=[&](int S){return Layout.Home(Household[S]);};
     auto Forage=[&](int32 Id){
@@ -192,7 +222,7 @@ void FFolkNear::Plan(const FFolkMap& M,const FSettlement& V,bool Start)
     for(int S=0;S<N;S++){
         const auto& F=V.Folk[S];
         if(!F.Alive())continue;
-        if(Night){Seed[S]=Home(S);Beside[S]=Provider[S];continue;} // at night at home, children beside the one who feeds them
+        if(Night){Seed[S]=Home(S);continue;} // at night at home: the household packs as a unit round its home spot (below)
         const int32 Id=F.Life.Id;
         const EFolkAct A=Act(M,F);
         if(A==EFolkAct::Learn&&Paired(M,V,S,EFolkAct::Teach)){Beside[S]=F.Target;continue;}
@@ -213,7 +243,7 @@ void FFolkNear::Plan(const FFolkMap& M,const FSettlement& V,bool Start)
     }
     // Who leads each group of people standing together. Chains end at someone beside nobody; a loop
     // (which state should not produce) is cut where it closes.
-    TArray<int32> Root;Root.Init(-1,N);
+    Root.Init(-1,N);
     for(int S=0;S<N;S++){
         if(!V.Folk[S].Alive())continue;
         int R=S;
@@ -225,47 +255,107 @@ void FFolkNear::Plan(const FFolkMap& M,const FSettlement& V,bool Start)
     }
     // Each group is laid out round its leader, everyone touching whom they are beside where there is room.
     // Groups are then put down in leader id order, each at the free spot nearest its place, so discs at most touch.
-    auto RadiusOf=[&](int S){return L.AdultMarkerM*(M.Adult(V.Folk[S])?1.:L.ChildMarkerShare);};
-    TArray<int32> Members;Members.Reserve(N);
-    TMap<int32,TArray<int32>> Groups;
-    for(int S=0;S<N;S++)if(Root[S]>=0&&Root[S]!=S)Groups.FindOrAdd(Root[S]).Add(S);
-    TArray<int32> Leaders;
+    GroupHead.Init(-1,N);GroupNext.Init(-1,N);
+    for(int S=N-1;S>=0;S--)if(Root[S]>=0&&Root[S]!=S){GroupNext[S]=GroupHead[Root[S]];GroupHead[Root[S]]=S;}
+    Leaders.Reset();
     for(int S=0;S<N;S++)if(Root[S]==S)Leaders.Add(S);
-    Leaders.Sort([&](int A,int B){return V.Folk[A].Life.Id<V.Folk[B].Life.Id;});
-    // Placed discs, in a grid of cells one adult disc and gap across.
-    const double Cell=2.*L.AdultMarkerM+L.PackGapM;
-    TMap<uint64,int32> First;TArray<int32> Next;TArray<FVector2D> Spot;TArray<double> Size;
-    auto CellOf=[&](FVector2D P){return (uint64(uint32(FMath::FloorToInt(P.X/Cell)))<<32)|uint32(FMath::FloorToInt(P.Y/Cell));};
-    auto Free=[&](FVector2D P,double R){
-        const int X=FMath::FloorToInt(P.X/Cell),Y=FMath::FloorToInt(P.Y/Cell);
-        for(int I=X-1;I<=X+1;I++)for(int J=Y-1;J<=Y+1;J++){
-            const int32* H=First.Find((uint64(uint32(I))<<32)|uint32(J));
-            for(int32 K=H?*H:-1;K>=0;K=Next[K])if(FVector2D::DistSquared(Spot[K],P)<FMath::Square(Size[K]+R+L.PackGapM)-1e-6)return false;
+    // At night nobody stands beside anyone: a household is put down together, its adults first, each person at the free
+    // spot nearest its home, so a large household fills the room round its home instead of looking for room for a shape.
+    if(Night)Leaders.Sort([&](int A,int B){
+        if(Household[A]!=Household[B])return Household[A]<Household[B];
+        if(Grown[A]!=Grown[B])return Grown[A]>Grown[B];
+        return V.Folk[A].Life.Id<V.Folk[B].Life.Id;
+    });
+    else Leaders.Sort([&](int A,int B){return V.Folk[A].Life.Id<V.Folk[B].Life.Id;});
+    // Placed discs, in a square grid of cells one adult disc and gap across over the layout; a disc past the grid is
+    // filed in its edge cell. Two discs can only touch within one cell of each other, so the 3 x 3 cells round a spot
+    // hold every disc that can block it.
+    Cell=2.*L.AdultMarkerM+L.PackGapM;Half=Layout.ExtentM+Cell;
+    Side=FMath::Max(1,FMath::CeilToInt(2.*Half/Cell));
+    Cells.Init(-1,Side*Side);Next.Reset();Spot.Reset();Size.Reset();
+    Goal.Init(FVector2D::ZeroVector,N);Resume.Reset();Packed=0;Planning=true;Starting=Start;
+    // Colour groups.
+    Houses.Reset();
+    if(Tint==EFolkTint::House){
+        TMap<int32,int32> Count;
+        for(const auto& F:V.Folk)if(F.Alive())Count.FindOrAdd(F.House)++;
+        for(const auto& C:Count)Houses.Add({C.Key,C.Value});
+        Houses.Sort([](const TPair<int32,int32>& A,const TPair<int32,int32>& B){return A.Value!=B.Value?A.Value>B.Value:A.Key<B.Key;});
+        if(Houses.Num()>FFolkNearLaw::Tints-1)Houses.SetNum(FFolkNearLaw::Tints-1);
+    }
+    // Marks: one per living person, from the plan's first frame. A person new to the view mid-visit appears beside whom
+    // they stand beside, or else at their place, and stands there until the plan gives them a goal; on a fresh visit
+    // everyone is put on their goal when the plan finishes.
+    Marks.SetNum(N);
+    Living=0;
+    for(int S=0;S<N;S++){
+        auto& K=Marks[S];
+        const auto& F=V.Folk[S];
+        if(!F.Alive()){K=FMark();continue;}
+        ++Living;
+        if(K.Id!=F.Life.Id){
+            K=FMark();K.Id=F.Life.Id;
+            const int16 P=Beside[S];
+            K.At=!Start&&P>=0&&Marks[P].Id==V.Folk[P].Life.Id?Marks[P].At+Ring(Key,F.Life.Id,BesideSalt,Marks[P].Radius+Marker[S]+L.PackGapM):Seed[S];
+            K.Goal=K.At;
         }
+        K.Radius=float(Marker[S]);
+        switch(Tint){
+        case EFolkTint::House:{
+            const int G=Houses.IndexOfByPredicate([&](const TPair<int32,int32>& H){return H.Key==F.House;});
+            K.Tint=uint8(G>=0?G:FFolkNearLaw::Tints-1);break;
+        }
+        case EFolkTint::Doing: K.Tint=uint8(Doing(Act(M,F)));break;
+        case EFolkTint::Hunger: K.Tint=uint8(FMath::Min<int>(F.Life.Lean,FFolkNearLaw::HungerBands-1));break;
+        default: K.Tint=0;break;
+        }
+    }
+}
+bool FFolkNear::Pack(const FSettlement& V,int64 Budget)
+{
+    const auto& L=FolkNearLaw;
+    const uint32 Key=V.Key;
+    auto Index=[&](double X){return FMath::Clamp(FMath::FloorToInt((X+Half)/Cell),0,Side-1);};
+    // Whether a disc of radius R fits at P. When it does not, Reach says how far from From (the spot P was searched round)
+    // the first blocking disc still blocks: every spot nearer From than Reach is blocked by it too (triangle inequality).
+    auto Free=[&](FVector2D P,double R,FVector2D From,double& Reach){
+        const int X=Index(P.X),Y=Index(P.Y);
+        for(int J=FMath::Max(0,Y-1);J<=FMath::Min(Side-1,Y+1);J++)for(int I=FMath::Max(0,X-1);I<=FMath::Min(Side-1,X+1);I++)
+            for(int32 K=Cells[I+J*Side];K>=0;K=Next[K]){
+                const double Need=FMath::Square(Size[K]+R+L.PackGapM)-1e-6;
+                if(FVector2D::DistSquared(Spot[K],P)>=Need)continue;
+                Reach=FMath::Sqrt(FMath::Max(0.,Need))-FVector2D::Distance(Spot[K],From);
+                return false;
+            }
         return true;
+    };
+    // The first spiral spot at least Reach from its centre (spot K lies PackStepM * sqrt(K) out).
+    auto Past=[&](double Reach,int K){
+        const double R=Reach-1e-7;
+        return R<=0?K+1:FMath::Max(K+1,int(FMath::Min(4e5,FMath::CeilToDouble(FMath::Square(R/L.PackStepM)))));
     };
     auto Put=[&](FVector2D P,double R){
         const int32 K=Spot.Add(P);Size.Add(R);
-        int32& H=First.FindOrAdd(CellOf(P),-1);Next.Add(H);H=K;
+        int32& H=Cells[Index(P.X)+Index(P.Y)*Side];Next.Add(H);H=K;
     };
-    TArray<FVector2D> Goal;Goal.Init(FVector2D::ZeroVector,N);
     const double Golden=UE_DOUBLE_PI*(3.-FMath::Sqrt(5.));
-    TArray<FVector2D> Offset;TArray<double> Radii;
-    for(const int Lead:Leaders){
+    int64 Tries=0;
+    for(;Packed<Leaders.Num()&&Tries<Budget;Packed++){
+        const int Lead=Leaders[Packed];
         // The group's own shape: breadth first from the leader, members in id order round whom they stand beside.
         Members.Reset();Members.Add(Lead);
-        if(auto* G=Groups.Find(Lead)){
-            TArray<int32> Rest=*G;
+        Rest.Reset();
+        for(int32 S=GroupHead[Lead];S>=0;S=GroupNext[S])Rest.Add(S);
+        if(Rest.Num()){
             Rest.Sort([&](int A,int B){return V.Folk[A].Life.Id<V.Folk[B].Life.Id;});
             for(int Q=0;Q<Members.Num();Q++)for(const int S:Rest)if(Beside[S]==Members[Q])Members.Add(S);
         }
         Offset.Reset();Radii.Reset();
-        TMap<int32,int32> Where;
         for(const int S:Members){
-            const double R=RadiusOf(S);
+            const double R=Marker[S];
             FVector2D At=FVector2D::ZeroVector;
             if(S!=Lead){
-                const int P=Where.FindChecked(Beside[S]);
+                const int P=Members.IndexOfByKey(Beside[S]); // members are laid out in order, so this is its offset's index
                 const double Turn0=2.*UE_DOUBLE_PI*Unit(Stir(Stir(Key,uint32(V.Folk[S].Life.Id)),BesideSalt));
                 bool Found=false;
                 for(int Ring=0;Ring<12&&!Found;Ring++){
@@ -279,52 +369,152 @@ void FFolkNear::Plan(const FFolkMap& M,const FSettlement& V,bool Start)
                 }
                 if(!Found)At=Offset[P];
             }
-            Where.Add(S,Offset.Add(At));Radii.Add(R);
+            Offset.Add(At);Radii.Add(R);
         }
-        // The free spot nearest the place, searched on a sunflower spiral out from it.
+        // The free spot nearest the place: the first spot of a sunflower spiral out from it where every member fits.
+        // Spots provably blocked are passed over without a test (Past), and spots where the leader alone was blocked stay
+        // blocked, so a later search for the same place and leader radius starts after them. Same spot as testing each.
         const FVector2D Base=Seed[Lead];
+        const FVector Here(Base.X,Base.Y,Radii[0]);
+        int32& First=Resume.FindOrAdd(Here,0);
         FVector2D At=Base;
-        for(int K=0;K<200000;K++){
+        int LeaderFree=-1;
+        for(int K=First;K<200000;){
             const FVector2D Try=Base+Polar(L.PackStepM*FMath::Sqrt(double(K)),K*Golden);
-            bool Clear=true;
-            for(int I=0;I<Offset.Num()&&Clear;I++)Clear=Free(Try+Offset[I],Radii[I]);
-            if(Clear){At=Try;break;}
+            double Reach=0;++Tries;
+            if(!Free(Try,Radii[0],Base,Reach)){K=Past(Reach,K);continue;}
+            if(LeaderFree<0)LeaderFree=K;
+            int Blocked=-1;
+            for(int I=1;I<Offset.Num()&&Blocked<0;I++){++Tries;if(!Free(Try+Offset[I],Radii[I],Base+Offset[I],Reach))Blocked=I;}
+            if(Blocked<0){At=Try;break;}
+            K=Past(Reach,K);
         }
+        if(LeaderFree>=0)First=LeaderFree;
         for(int I=0;I<Members.Num();I++){Goal[Members[I]]=At+Offset[I];Put(At+Offset[I],Radii[I]);}
-    }    // Colour groups.
-    Houses.Reset();
-    if(Tint==EFolkTint::House){
-        TMap<int32,int32> Count;
-        for(const auto& F:V.Folk)if(F.Alive())Count.FindOrAdd(F.House)++;
-        for(const auto& C:Count)Houses.Add({C.Key,C.Value});
-        Houses.Sort([](const TPair<int32,int32>& A,const TPair<int32,int32>& B){return A.Value!=B.Value?A.Value>B.Value:A.Key<B.Key;});
-        if(Houses.Num()>FFolkNearLaw::Tints-1)Houses.SetNum(FFolkNearLaw::Tints-1);
     }
-    // Marks: one per living person. A person new to the view mid-visit appears beside whom they stand beside.
-    Marks.SetNum(N);
-    Living=0;
-    for(int S=0;S<N;S++){
+    if(Packed<Leaders.Num())return false;
+    Planning=false;
+    return true;
+}
+void FFolkNear::Finish()
+{
+    for(int S=0;S<Marks.Num();S++){
         auto& K=Marks[S];
-        const auto& F=V.Folk[S];
-        if(!F.Alive()){K=FMark();continue;}
-        ++Living;
-        if(K.Id!=F.Life.Id){
-            K=FMark();K.Id=F.Life.Id;
-            const int16 P=Beside[S];
-            K.At=!Start&&P>=0&&Marks[P].Id==V.Folk[P].Life.Id?Marks[P].At+Ring(Key,F.Life.Id,BesideSalt,Marks[P].Radius+RadiusOf(S)+L.PackGapM):Goal[S];
-        }
+        if(!K.Id)continue;
         K.Goal=Goal[S];
-        K.Radius=float(RadiusOf(S));
-        switch(Tint){
-        case EFolkTint::House:{
-            const int G=Houses.IndexOfByPredicate([&](const TPair<int32,int32>& H){return H.Key==F.House;});
-            K.Tint=uint8(G>=0?G:FFolkNearLaw::Tints-1);break;
-        }
-        case EFolkTint::Doing: K.Tint=uint8(Doing(Act(M,F)));break;
-        case EFolkTint::Hunger: K.Tint=uint8(FMath::Min<int>(F.Life.Lean,FFolkNearLaw::HungerBands-1));break;
-        default: K.Tint=0;break;
-        }
+        if(Starting)K.At=Goal[S];
     }
+}
+void FFolkNear::Screen(const FFolkNearEye& E,TArray<FFolkNearDisc>& Out) const
+{
+    // Each disc is the projected ellipse of its ground circle (its east and north radius), grown about its centre
+    // when it would be narrower than the floor. Discs behind the camera are left out; off-screen ones stay, so a
+    // family line can run to them.
+    Out.Reset();
+    if(Ground.Radius<=1||E.Focal<=0)return;
+    const auto& L=FolkNearLaw;
+    const double Floor=L.AdultFloorPx*E.H/720.;
+    Out.Reserve(Living);
+    for(int S=0;S<Marks.Num();S++){
+        const auto& K=Marks[S];
+        if(!K.Id)continue;
+        FFolkNearDisc D;D.Slot=S;
+        FVector2D Pe,Pn;double De,Dn;
+        if(!E.Project(Ground.Point(K.At,0),D.C,D.Depth)||!E.Project(Ground.Point(K.At+FVector2D(K.Radius,0),0),Pe,De)||
+           !E.Project(Ground.Point(K.At+FVector2D(0,K.Radius),0),Pn,Dn))continue;
+        D.A=Pe-D.C;D.B=Pn-D.C;
+        const double Want=Floor*K.Radius/L.AdultMarkerM,Width=D.WidthPx();
+        if(Width<Want){D.Floor=float(Want/FMath::Max(1e-6,Width));D.A*=D.Floor;D.B*=D.Floor;}
+        Out.Add(D);
+    }
+    Out.Sort([](const FFolkNearDisc& A,const FFolkNearDisc& B){return A.Depth>B.Depth;});
+}
+int FFolkNear::Pick(TConstArrayView<FFolkNearDisc> Discs,FVector2D Px)
+{
+    // Drawn far first, so the last disc holding the point is the one in front.
+    for(int I=Discs.Num()-1;I>=0;I--)if(Discs[I].Holds(Px))return Discs[I].Slot;
+    return INDEX_NONE;
+}
+bool FFolkNear::Stored(const FFolkMap& M,const FSettlement& V,EFolkLink Kind,int A,int B)
+{
+    if(A==B||!V.Folk.IsValidIndex(A)||!V.Folk.IsValidIndex(B))return false;
+    const auto& F=V.Folk[A];
+    const auto& O=V.Folk[B];
+    if(!F.Alive()||!O.Alive())return false;
+    const int32 Me=F.Life.Id,You=O.Life.Id;
+    switch(Kind){
+    case EFolkLink::Partner: return F.Partner==B&&O.Partner==A;  // both partner slots point at each other
+    case EFolkLink::Mother: return F.Life.Parent&&You==F.Life.Parent; // ids stored at birth
+    case EFolkLink::Father: return F.Father&&You==F.Father;
+    case EFolkLink::Child: return O.Life.Parent==Me||O.Father==Me;
+    case EFolkLink::Keeper: return F.Keeper&&You==F.Keeper;      // the adult who took this orphan in
+    case EFolkLink::Kept: return O.Keeper==Me;
+    case EFolkLink::With:                                         // the target of a paired act both sides hold now
+        if(F.Target!=B)return false;
+        switch(Act(M,F)){
+        case EFolkAct::Teach: return Paired(M,V,A,EFolkAct::Learn);
+        case EFolkAct::Learn: return Paired(M,V,A,EFolkAct::Teach);
+        case EFolkAct::Court: return Paired(M,V,A,EFolkAct::Court);
+        case EFolkAct::Raise: return O.Life.Parent==Me||O.Father==Me;
+        default: return false;
+        }
+    case EFolkLink::Asked:                                        // an answered ask in the village's event ring, today
+        for(int K=0;K<V.EventCount;K++){
+            const auto& E=V.Events[(V.EventNext-1-K+FFolkLaw::Events*2)%FFolkLaw::Events];
+            if(E.Day==M.Day&&(E.Kind==EFolkEvent::Given||E.Kind==EFolkEvent::Refused||E.Kind==EFolkEvent::TakenIn)&&
+               ((E.Who==Me&&E.Whom==You)||(E.Who==You&&E.Whom==Me)))return true;
+        }
+        return false;
+    default: return false;
+    }
+}
+void FFolkNear::Family(const FFolkMap& M,int Village,int Slot,FFolkFamily& Out)
+{
+    Out=FFolkFamily();
+    Out.Map=&M;Out.Village=Village;Out.Slot=Slot;Out.Day=M.Day;
+    if(!M.Villages.IsValidIndex(Village))return;
+    const auto& V=M.Villages[Village];
+    if(!V.Folk.IsValidIndex(Slot)||!V.Folk[Slot].Alive())return;
+    const auto& F=V.Folk[Slot];
+    const int32 Me=F.Life.Id;
+    Out.Id=Me;Out.House=F.House;
+    auto Add=[&](int To,EFolkLink K){Out.Lines.Add({To,K});};
+    const int16 P=F.Partner;
+    if(P!=Slot&&V.Folk.IsValidIndex(P)&&V.Folk[P].Alive()&&V.Folk[P].Partner==Slot)Add(P,EFolkLink::Partner);
+    // One walk: parents, children, keeper and kept by the ids each record holds, and the living house.
+    for(int S=0;S<V.Folk.Num();S++){
+        const auto& O=V.Folk[S];
+        if(!O.Alive())continue;
+        if(O.House==F.House)Out.Members.Add(S);
+        if(S==Slot)continue;
+        const int32 You=O.Life.Id;
+        if(F.Life.Parent&&You==F.Life.Parent)Add(S,EFolkLink::Mother);
+        if(F.Father&&You==F.Father)Add(S,EFolkLink::Father);
+        if(O.Life.Parent==Me||O.Father==Me)Add(S,EFolkLink::Child);
+        if(F.Keeper&&You==F.Keeper)Add(S,EFolkLink::Keeper);
+        if(O.Keeper==Me)Add(S,EFolkLink::Kept);
+    }
+    // Whom they act with now: a lesson or courtship both sides hold, or the child they raise.
+    const int16 T=F.Target;
+    if(T!=Slot&&V.Folk.IsValidIndex(T)&&V.Folk[T].Alive()){
+        const auto& O=V.Folk[T];
+        const EFolkAct A=Act(M,F);
+        const bool With=A==EFolkAct::Teach?Paired(M,V,Slot,EFolkAct::Learn):A==EFolkAct::Learn?Paired(M,V,Slot,EFolkAct::Teach):
+            A==EFolkAct::Court?Paired(M,V,Slot,EFolkAct::Court):A==EFolkAct::Raise&&(O.Life.Parent==Me||O.Father==Me);
+        if(With)Add(T,EFolkLink::With);
+    }
+    // Whom they asked, or who asked them, today: answered asks the event ring still holds.
+    for(int K=0;K<V.EventCount;K++){
+        const auto& E=V.Events[(V.EventNext-1-K+FFolkLaw::Events*2)%FFolkLaw::Events];
+        if(E.Day!=M.Day||(E.Kind!=EFolkEvent::Given&&E.Kind!=EFolkEvent::Refused&&E.Kind!=EFolkEvent::TakenIn))continue;
+        const int32 Other=E.Who==Me?E.Whom:E.Whom==Me?E.Who:0;
+        if(!Other||Other==Me)continue;
+        const int S=V.Folk.IndexOfByPredicate([&](const FFolk& O){return O.Alive()&&O.Life.Id==Other;});
+        if(S>=0&&!Out.Lines.ContainsByPredicate([&](const FFolkFamily::FLine& L){return L.To==S&&L.Kind==EFolkLink::Asked;}))Add(S,EFolkLink::Asked);
+    }
+    Out.Children=Out.Count(EFolkLink::Child);
+    Out.Parents=Out.Count(EFolkLink::Mother)+Out.Count(EFolkLink::Father);
+    for(const auto& D:V.Dead)Out.LineDead+=D.House==F.House;
 }
 }
 
@@ -333,7 +523,9 @@ namespace
 const TCHAR* DoingNames[]={TEXT("resting or waiting"),TEXT("food"),TEXT("materials"),TEXT("making, building"),TEXT("lessons"),TEXT("family"),TEXT("exploring"),TEXT("asking, sharing")};
 const TCHAR* HungerNames[]={TEXT("fed"),TEXT("1 day unfed"),TEXT("2 days unfed"),TEXT("3+ days unfed")};
 const TCHAR* TintNames[]={TEXT("none"),TEXT("house"),TEXT("doing"),TEXT("hunger")};
+const TCHAR* LinkNames[]={TEXT("partner"),TEXT("mother"),TEXT("father"),TEXT("children"),TEXT("keeper"),TEXT("keeps"),TEXT("with now"),TEXT("asked today")};
 static_assert(UE_ARRAY_COUNT(DoingNames)==FFolkNearLaw::DoingKinds&&UE_ARRAY_COUNT(HungerNames)==FFolkNearLaw::HungerBands&&UE_ARRAY_COUNT(TintNames)==int(EFolkTint::Count));
+static_assert(UE_ARRAY_COUNT(LinkNames)==FFolkNearLaw::LinkKinds);
 FColor TintColour(EFolkTint Mode,int Group)
 {
     const auto& L=FolkNearLaw;
@@ -344,18 +536,131 @@ FColor TintColour(EFolkTint Mode,int Group)
     default: return L.Plain;
     }
 }
+// What a person is doing, in the words of their stored option.
+FString DoingWord(const FFolkMap& M,const FFolk& F)
+{
+    const auto& R=M.Catalogue();
+    if(!F.Days||F.Option==255||!R.Policy.Options.IsValidIndex(F.Option))return TEXT("waiting");
+    const auto& O=R.Policy.Options[F.Option];
+    return O.Label.IsEmpty()?O.Id:O.Label;
+}
+}
+
+namespace Biosphere
+{
+int PaintFolkNear(Illumination::FBrush& Brush,float U,FVector2D Size,const FFolkNear& Near,const FFolkFamily* Family,int Hover)
+{
+    const auto& L=FolkNearLaw;
+    const auto& Discs=Near.Discs;
+    const int Sides=FMath::Max(6,L.DiscSides);
+    const FLinearColor Rim=FLinearColor::FromSRGBColor(L.Rim);
+    TArray<int32> At;At.Init(INDEX_NONE,Near.Marks.Num());
+    for(int I=0;I<Discs.Num();I++)if(At.IsValidIndex(Discs[I].Slot))At[Discs[I].Slot]=I;
+    // A disc in design units, grown by Grow design units along both half-axes.
+    auto Axes=[&](const FFolkNearDisc& D,float Grow,FVector2D& C,FVector2D& A,FVector2D& B){
+        C=D.C/U;A=D.A/U;B=D.B/U;
+        A*=1.f+Grow/FMath::Max(.01f,float(A.Size()));B*=1.f+Grow/FMath::Max(.01f,float(B.Size()));
+    };
+    auto Seen=[&](const FFolkNearDisc& D){
+        const FVector2D C=D.C/U;
+        const double Rx=(FMath::Abs(D.A.X)+FMath::Abs(D.B.X))/U+8,Ry=(FMath::Abs(D.A.Y)+FMath::Abs(D.B.Y))/U+8;
+        return C.X+Rx>=0&&C.X-Rx<=Size.X&&C.Y+Ry>=0&&C.Y-Ry<=Size.Y;
+    };
+    auto Fill=[&](const FFolkNearDisc& D,float Grow,FLinearColor Tint){
+        FVector2D C,A,B;Axes(D,Grow,C,A,B);
+        FVector2D Last=C+A;
+        const int Count=FMath::Clamp(FMath::CeilToInt(float(D.WidthPx())*L.DiscSidesPerPx),8,Sides); // small discs need fewer sides
+        for(int K=1;K<=Count;K++){
+            const double T=2.*UE_DOUBLE_PI*K/Count;
+            const FVector2D Now=C+A*FMath::Cos(T)+B*FMath::Sin(T);
+            Brush.Tri(C,Last,Now,Tint,Tint,Tint);Last=Now;
+        }
+    };
+    auto Outline=[&](const FFolkNearDisc& D,float Scale,float Grow,FLinearColor Tint,float Width){
+        FVector2D C,A,B;Axes(D,0,C,A,B);
+        A*=Scale;B*=Scale;
+        A*=1.f+Grow/FMath::Max(.01f,float(A.Size()));B*=1.f+Grow/FMath::Max(.01f,float(B.Size()));
+        FVector2D Last=C+A;
+        for(int K=1;K<=Sides;K++){
+            const double T=2.*UE_DOUBLE_PI*K/Sides;
+            const FVector2D Now=C+A*FMath::Cos(T)+B*FMath::Sin(T);
+            Brush.Stroke(Last,Now,Tint,Width);Last=Now;
+        }
+    };
+    // Flat discs in the legend's colours, far ones first so near ones lie on top, each inside a dark rim.
+    for(const auto& D:Discs){
+        if(!Seen(D))continue;
+        Fill(D,L.RimU,Rim);
+        Fill(D,0,FLinearColor::FromSRGBColor(TintColour(Near.Tint,Near.Marks[D.Slot].Tint)));
+    }
+    int Painted=0;
+    if(Family&&At.IsValidIndex(Family->Slot)&&At[Family->Slot]>=0){
+        // A ring round every living member of the house.
+        const FLinearColor Ring=FLinearColor::FromSRGBColor(L.HouseRing);
+        for(const int32 S:Family->Members){
+            if(!At.IsValidIndex(S)||At[S]<0||!Seen(Discs[At[S]]))continue;
+            Outline(Discs[At[S]],L.HouseRingGrow,0,Rim,L.HouseRingU+2*L.LinkRimU);
+            Outline(Discs[At[S]],L.HouseRingGrow,0,Ring,L.HouseRingU);
+        }
+        // A line to each linked person, outlines first so crossing lines stay readable; lines of different kinds to the
+        // same person run side by side.
+        const FVector2D From=Discs[At[Family->Slot]].C/U;
+        const auto& Lines=Family->Lines;
+        auto Ends=[&](int I,FVector2D& A,FVector2D& B){
+            const int32 To=Lines[I].To;
+            if(!At.IsValidIndex(To)||At[To]<0)return false;
+            int Before=0,All=0;
+            for(int J=0;J<Lines.Num();J++)if(Lines[J].To==To){All++;Before+=J<I;}
+            B=Discs[At[To]].C/U;
+            const FVector2D Side=FVector2D(-(B-From).Y,(B-From).X).GetSafeNormal()*(L.LinkSpreadU*(Before-.5f*(All-1)));
+            A=From+Side;B+=Side;
+            return true;
+        };
+        for(int Pass=0;Pass<2;Pass++)for(int I=0;I<Lines.Num();I++){
+            FVector2D A,B;
+            if(!Ends(I,A,B))continue;
+            const FLinearColor Tint=FLinearColor::FromSRGBColor(L.Link[int(Lines[I].Kind)]);
+            if(Pass==0){Brush.Stroke(A,B,Rim,L.LinkU+2*L.LinkRimU);Brush.Fill(B,FVector2D(L.LinkU*1.3f+L.LinkRimU),Rim,10);}
+            else{Brush.Stroke(A,B,Tint,L.LinkU);Brush.Fill(B,FVector2D(L.LinkU*1.3f),Tint,10);++Painted;}
+        }
+    }
+    if(At.IsValidIndex(Hover)&&At[Hover]>=0){
+        Outline(Discs[At[Hover]],1,3.f,Rim,3.2f);
+        Outline(Discs[At[Hover]],1,3.f,Illumination::Aqua,1.6f);
+    }
+    return Painted;
+}
 }
 
 void AGenesis::TickFolkNear(float Dt)
 {
     using namespace Biosphere;
-    if(!Folk||!Folk->Villages.IsValidIndex(FolkVisit)){if(FolkNear)FolkNear->Reset();return;}
+    if(!Folk||!Folk->Villages.IsValidIndex(FolkVisit)){if(FolkNear)FolkNear->Reset();FolkFollow=false;return;}
     if(!FolkNear)FolkNear=MakeShared<FFolkNear>();
     const auto& V=Folk->Villages[FolkVisit];
     const bool Night=Poses.IsValidIndex(ActiveWorld)&&(Poses[ActiveWorld].LocalSun|V.Direction)<FolkNearLaw.NightSunSin;
     const double T0=FPlatformTime::Seconds();
     FolkNear->Tick(*Folk,FolkVisit,Night,EFolkTint(FMath::Min<int>(FolkTint,int(EFolkTint::Count)-1)),Dt);
     FolkNearMs=(FPlatformTime::Seconds()-T0)*1000.;
+    if(!FolkClose){FolkFollow=false;return;}
+    // The fit and the follow read the ground under the layout.
+    if(FolkRefit||FolkFollow)RenderFolkNear();
+    if(FolkRefit&&FolkNear->Living&&FolkNear->Ground.Radius>1){
+        // The visit's first planned step: fit the view to where people are, now that they stand somewhere.
+        const auto Fit=FitFolkNear();
+        if(Fit.HeightM>0){
+            FolkFitHeight=Fit.HeightM;FolkNearHeight=Fit.NearM;
+            if(!FolkFollow){Requested=Fit.HeightM;FolkAim=FVector2D(Fit.EastM,Fit.NorthM);}
+        }
+        FolkRefit=false;
+    }
+    if(FolkFollow){
+        const auto& M=FolkNear->Marks;
+        if(!M.IsValidIndex(FolkPerson)||!M[FolkPerson].Id||!V.Folk[FolkPerson].Alive()||M[FolkPerson].Id!=V.Folk[FolkPerson].Life.Id){FolkFollow=false;return;}
+        // Close the gap to the aim that puts them at the open area's centre; with no time passing, stand there.
+        const FVector2D Want=FolkFollowAim();
+        FolkAim+=(Want-FolkAim)*(Dt>0?1.-FMath::Exp(-Dt*FolkNearLaw.FollowRate):1.);
+    }
 }
 void AGenesis::RenderFolkNear()
 {
@@ -383,185 +688,298 @@ void AGenesis::RenderFolkNear()
     Ground.Origin=Ground.Point(FVector2D::ZeroVector,0.);
     UE_LOG(LogTemp,Display,TEXT("Folk circles ground village=%d samples=%d extent_m=%.0f ms=%.2f"),FolkVisit,Ground.Heights.Num(),Ground.Extent,(FPlatformTime::Seconds()-T0)*1000.);
 }
+Biosphere::FFolkNearEye AGenesis::FolkEye(double HeightM,FVector2D Aim) const
+{
+    // The camera PlaceVillageCamera and Refresh build once settled at this height and aim (no heading, the close tilt).
+    using namespace Biosphere;
+    FFolkNearEye E;
+    if(!Folk||!Folk->Villages.IsValidIndex(FolkVisit)||!Camera)return E;
+    const FVector Village=Folk->Villages[FolkVisit].Direction;
+    const double R=Radius(),Look=FMath::DegreesToRadians(FolkNearLaw.CloseLookDeg);
+    FVector Nv=(FVector::UpVector-Village*Village.Z).GetSafeNormal();
+    if(Nv.IsNearlyZero())Nv=FVector::ForwardVector;
+    const FVector Over=(Village+((Village^Nv).GetSafeNormal()*Aim.X+Nv*(Aim.Y-HeightM*FMath::Tan(Look)))/R).GetSafeNormal();
+    E.Eye=Over*(R+Sample(Over).SurfaceHeight()+HeightM);
+    FVector N=(FVector::UpVector-Over*Over.Z).GetSafeNormal();
+    if(N.IsNearlyZero())N=FVector::ForwardVector;
+    const FMatrix Frame=FRotationMatrix::MakeFromXY(-Over*FMath::Cos(Look)+N*FMath::Sin(Look),(Over^N).GetSafeNormal());
+    E.Forward=Frame.GetUnitAxis(EAxis::X);E.Right=Frame.GetUnitAxis(EAxis::Y);E.Up=Frame.GetUnitAxis(EAxis::Z);
+    E.W=FolkScreen.X>0?FolkScreen.X:1280;E.H=FolkScreen.Y>0?FolkScreen.Y:720;
+    E.Focal=.5*E.W/FMath::Tan(FMath::DegreesToRadians(Camera->GetCameraComponent()->FieldOfView*.5));
+    return E;
+}
+FVector2D AGenesis::FolkOpenCentre() const
+{
+    // The middle of the open part of the screen: below the top band, above the dock.
+    using namespace Biosphere;
+    const auto& L=FolkNearLaw;
+    const double W=FolkScreen.X>0?FolkScreen.X:1280,H=FolkScreen.Y>0?FolkScreen.Y:720,D=Illumination::Theme.DesignHeight;
+    return FVector2D(.5*W,H*.5*((Illumination::Theme.Margin+L.BandU+L.FitGapU)+(D-L.DockU-L.FitGapU))/D);
+}
+FVector2D AGenesis::FolkFollowAim() const
+{
+    // The aim that puts the selected person's ground point at the open area's centre, by Newton steps on the camera.
+    using namespace Biosphere;
+    if(!FolkNear||FolkNear->Ground.Radius<=1||!FolkNear->Marks.IsValidIndex(FolkPerson)||!FolkNear->Marks[FolkPerson].Id)return FolkAim;
+    const auto& G=FolkNear->Ground;
+    const FVector2D At=FolkNear->Marks[FolkPerson].At,Target=FolkOpenCentre();
+    FVector2D Aim=FolkAim;
+    for(int I=0;I<5;I++){
+        const auto E=FolkEye(Altitude,Aim);
+        FVector2D S,Se,Sn,Step;double D;
+        if(!E.Project(G.Point(At,0),S,D)||!E.Project(G.Point(At+FVector2D(1,0),0),Se,D)||!E.Project(G.Point(At+FVector2D(0,1),0),Sn,D)){Aim=At;continue;}
+        if(!Solve(Se-S,Sn-S,S-Target,Step))break;
+        Aim+=Step;
+        if(FVector2D::DistSquared(S,Target)<.01)break;
+    }
+    return Aim;
+}
+void AGenesis::FolkShift(FVector2D Px)
+{
+    // Slide the close view so the ground under it moves by -Px on screen.
+    using namespace Biosphere;
+    if(!FolkNear||FolkNear->Ground.Radius<=1)return;
+    const auto& G=FolkNear->Ground;
+    const auto E=FolkEye(Altitude,FolkAim);
+    FVector2D S,Se,Sn,Step;double D;
+    if(!E.Project(G.Point(FolkAim,0),S,D)||!E.Project(G.Point(FolkAim+FVector2D(1,0),0),Se,D)||!E.Project(G.Point(FolkAim+FVector2D(0,1),0),Sn,D))return;
+    if(!Solve(Se-S,Sn-S,Px,Step))return;
+    FolkAim+=Step;
+    const double Reach=FolkNear->Layout.ExtentM;
+    if(FolkAim.Size()>Reach)FolkAim*=Reach/FolkAim.Size();
+    FolkSteer=true;
+}
 Biosphere::FFolkNearFit AGenesis::FitFolkNear() const
 {
-    // Pinhole projection of the layout's outer ring from the camera PlaceVillageCamera would build, searched
-    // for the lowest height whose picture fits the open rectangle, aimed so the picture sits in its middle.
+    // The lowest height whose picture of everyone (the start and goal of every walk, padded by a marker and a margin)
+    // fits the open rectangle, aimed so the picture sits in its middle; before anyone stands anywhere, the layout's
+    // outer ring. Then the near view: the height at which the farthest adult in the open area is NearAdultPx wide.
     using namespace Biosphere;
     FFolkNearFit Fit;
     if(!Folk||!Folk->Villages.IsValidIndex(FolkVisit)||!Camera)return Fit;
+    const double T0=FPlatformTime::Seconds();
     const auto& L=FolkNearLaw;
     const auto& V=Folk->Villages[FolkVisit];
-    FFolkNearLayout Plan;Plan.Found(V);
-    const double Reach=Plan.ExtentM+L.FitMarginM,R=Radius(),Ground=R+FMath::Max(0.f,V.HeightM);
+    const double R=Radius();
     const FVector Up=V.Direction.GetSafeNormal();
     FVector Nv=(FVector::UpVector-Up*Up.Z).GetSafeNormal();
     if(Nv.IsNearlyZero())Nv=FVector::ForwardVector;
     const FVector Ev=(Up^Nv).GetSafeNormal();
-    const double Look=FMath::DegreesToRadians(L.CloseLookDeg);
-    const double Aspect=FolkScreen.X>0&&FolkScreen.Y>0?double(FolkScreen.X)/FolkScreen.Y:16./9.;
-    const double Focal=.5/FMath::Tan(FMath::DegreesToRadians(Camera->GetCameraComponent()->FieldOfView*.5)); // in screen widths
+    const bool Sampled=FolkNear&&FolkNear->Map==Folk.Get()&&FolkNear->Village==FolkVisit&&FolkNear->Ground.Radius>1;
+    auto Ground=[&](FVector2D At){return Sampled?FolkNear->Ground.Point(At,0):(Up+(Ev*At.X+Nv*At.Y)/R).GetSafeNormal()*(R+FMath::Max(0.f,V.HeightM));};
+    // The outline to fit: the convex hull of every person's start and goal, each grown into eight points round it.
+    TArray<FVector2D> Points;
+    const bool People=Sampled&&FolkNear->Living>0;
+    if(People){
+        const double Pad=L.AdultMarkerM+L.FitMarginM;
+        for(const auto& K:FolkNear->Marks)if(K.Id)for(const FVector2D P:{K.At,K.Goal})for(int D=0;D<8;D++)Points.Add(P+Polar(Pad,D*UE_DOUBLE_PI/4.));
+        Points.Sort([](const FVector2D& A,const FVector2D& B){return A.X!=B.X?A.X<B.X:A.Y<B.Y;});
+        TArray<FVector2D> Hull;
+        auto Cross=[](FVector2D O,FVector2D A,FVector2D B){return (A.X-O.X)*(B.Y-O.Y)-(A.Y-O.Y)*(B.X-O.X);};
+        for(int Pass=0;Pass<2;Pass++){
+            const int Floor=Hull.Num();
+            for(int I=0;I<Points.Num();I++){
+                const FVector2D P=Points[Pass?Points.Num()-1-I:I];
+                while(Hull.Num()>=Floor+2&&Cross(Hull[Hull.Num()-2],Hull.Last(),P)<=0)Hull.Pop();
+                Hull.Add(P);
+            }
+            Hull.Pop();
+        }
+        Points=MoveTemp(Hull);
+    }else{
+        FFolkNearLayout Plan;Plan.Found(V);
+        for(int K=0;K<64;K++)Points.Add(Polar(Plan.ExtentM+L.FitMarginM,2.*UE_DOUBLE_PI*K/64));
+    }
+    FVector2D Lo(1e9),Hi(-1e9);
+    for(const auto& P:Points){Lo=FVector2D::Min(Lo,P);Hi=FVector2D::Max(Hi,P);}
+    TArray<FVector> World;
+    for(const auto& P:Points)World.Add(Ground(P));
     // The open rectangle in fractions of the screen (design units are 810 high).
+    const double Aspect=FolkScreen.X>0&&FolkScreen.Y>0?double(FolkScreen.X)/FolkScreen.Y:16./9.;
     const double DesignH=Illumination::Theme.DesignHeight,DesignW=DesignH*Aspect;
     const double X0=Illumination::Theme.Margin/DesignW,X1=1.-X0;
     const double Y0=(Illumination::Theme.Margin+L.BandU+L.FitGapU)/DesignH,Y1=(DesignH-L.DockU-L.FitGapU)/DesignH;
-    constexpr int Points=64;
-    auto Frame=[&](double H,double Aim,FVector2D& Min,FVector2D& Max){
-        const FVector Axis=(Up+Nv*((Aim-H*FMath::Tan(Look))/R)).GetSafeNormal();
-        FVector N=(FVector::UpVector-Axis*Axis.Z).GetSafeNormal();if(N.IsNearlyZero())N=FVector::ForwardVector;
-        const FVector E=(Axis^N).GetSafeNormal();
-        const FVector Eye=Axis*(Ground+H),Forward=-Axis*FMath::Cos(Look)+N*FMath::Sin(Look),Top=Forward^E;
+    const double AimE=.5*(Lo.X+Hi.X);
+    auto Frame=[&](double H,double AimN,FVector2D& Min,FVector2D& Max){
+        const auto E=FolkEye(H,FVector2D(AimE,AimN));
         Min=FVector2D(1e9);Max=FVector2D(-1e9);
-        for(int K=0;K<Points;K++){
-            const double A=2.*UE_DOUBLE_PI*K/Points;
-            const FVector P=(Up+(Ev*(Reach*FMath::Cos(A))+Nv*(Reach*FMath::Sin(A)))/R).GetSafeNormal()*Ground-Eye;
-            const double Depth=P|Forward;
-            if(Depth<=1)return false;
-            const FVector2D S(.5+Focal*(P|E)/Depth,.5-Focal*Aspect*(P|Top)/Depth);
+        for(const auto& P:World){
+            FVector2D S;double Depth;
+            if(!E.Project(P,S,Depth)||Depth<=1)return false;
+            S=FVector2D(S.X/E.W,S.Y/E.H);
             Min=FVector2D::Min(Min,S);Max=FVector2D::Max(Max,S);
         }
         return true;
     };
     // For a height, the aim north of the centre that centres the picture vertically (the picture moves up as the aim moves north).
     auto Centre=[&](double H,FVector2D& Min,FVector2D& Max){
-        double Lo=-Reach,Hi=Reach;
-        for(int I=0;I<40;I++){
-            const double Mid=.5*(Lo+Hi);
-            if(!Frame(H,Mid,Min,Max)){Hi=Mid;continue;}
-            if(.5*(Min.Y+Max.Y)<.5*(Y0+Y1))Lo=Mid;else Hi=Mid;
+        double A=Lo.Y-(Hi.Y-Lo.Y),B=Hi.Y;
+        for(int I=0;I<30;I++){
+            const double Mid=.5*(A+B);
+            if(!Frame(H,Mid,Min,Max)){B=Mid;continue;}
+            if(.5*(Min.Y+Max.Y)<.5*(Y0+Y1))A=Mid;else B=Mid;
         }
-        const double Aim=.5*(Lo+Hi);
-        const bool Ok=Frame(H,Aim,Min,Max);
-        return Ok?Aim:TNumericLimits<double>::Max();
+        const double Aim=.5*(A+B);
+        return Frame(H,Aim,Min,Max)?Aim:TNumericLimits<double>::Max();
     };
-    double Lo=FMath::Loge(L.MinHeightM),Hi=FMath::Loge(20000.);
-    for(int I=0;I<40;I++){
-        const double Mid=.5*(Lo+Hi);
+    double A=FMath::Loge(L.NearMinHeightM),B=FMath::Loge(20000.);
+    for(int I=0;I<30;I++){
+        const double Mid=.5*(A+B);
         FVector2D Min,Max;
         const double Aim=Centre(FMath::Exp(Mid),Min,Max);
         const bool Fits=Aim!=TNumericLimits<double>::Max()&&Max.X-Min.X<=X1-X0&&Max.Y-Min.Y<=Y1-Y0;
-        if(Fits)Hi=Mid;else Lo=Mid;
+        if(Fits)B=Mid;else A=Mid;
     }
     FVector2D Min,Max;
-    Fit.HeightM=FMath::Exp(Hi);Fit.NorthM=Centre(Fit.HeightM,Min,Max);Fit.EastM=0;
+    Fit.HeightM=FMath::Exp(B);Fit.NorthM=Centre(Fit.HeightM,Min,Max);Fit.EastM=AimE;
     if(Fit.NorthM==TNumericLimits<double>::Max())Fit.NorthM=0;
-    UE_LOG(LogTemp,Display,TEXT("Folk circles fit village=%d reach_m=%.0f height_m=%.0f aim_north_m=%.1f screen=(%.3f-%.3f, %.3f-%.3f) open=(%.3f-%.3f, %.3f-%.3f)"),
-        FolkVisit,Reach,Fit.HeightM,Fit.NorthM,Min.X,Max.X,Min.Y,Max.Y,X0,X1,Y0,Y1);
+    // The near view, at the same aim: the narrowest adult disc on the ground seen along the open area's top edge (its
+    // farthest ground) is NearAdultPx wide.
+    auto Narrowest=[&](double H){
+        const auto E=FolkEye(H,FVector2D(Fit.EastM,Fit.NorthM));
+        double Least=1e9;
+        for(int K=0;K<=8;K++){
+            // Where the pixel's ray meets the ground: bisected along the ray on the sampled heights.
+            const FVector D=E.Ray(FVector2D(FMath::Lerp(X0,X1,K/8.)*E.W,Y0*E.H));
+            auto Above=[&](double T,FVector2D& At){
+                const FVector P=E.Eye+D*T,U=P.GetSafeNormal();
+                At=FVector2D(R*(U|Ev)/(U|Up),R*(U|Nv)/(U|Up));
+                return P.Size()-Ground(At).Size();
+            };
+            FVector2D At;
+            double Lo=0,Hi=50;
+            while(Above(Hi,At)>0&&Hi<1e6)Hi*=2;
+            if(Above(Hi,At)>0)return 0.;
+            for(int I=0;I<48;I++){const double Mid=.5*(Lo+Hi);(Above(Mid,At)>0?Lo:Hi)=Mid;}
+            Above(Hi,At);
+            FVector2D C,Pe,Pn;double Depth;
+            if(!E.Project(Ground(At),C,Depth)||!E.Project(Ground(At+FVector2D(L.AdultMarkerM,0)),Pe,Depth)||!E.Project(Ground(At+FVector2D(0,L.AdultMarkerM)),Pn,Depth))return 0.;
+            Least=FMath::Min(Least,2.*FMath::Sqrt(FMath::Square(Pe.X-C.X)+FMath::Square(Pn.X-C.X))*720./E.H);
+        }
+        return Least;
+    };
+    double Near0=FMath::Loge(L.NearMinHeightM),Near1=FMath::Loge(Fit.HeightM);
+    for(int I=0;I<30;I++){const double Mid=.5*(Near0+Near1);if(Narrowest(FMath::Exp(Mid))>=L.NearAdultPx)Near0=Mid;else Near1=Mid;}
+    Fit.NearM=FMath::Exp(Near0);
+    UE_LOG(LogTemp,Display,TEXT("Folk circles fit village=%d people=%d outline_points=%d height_m=%.0f aim_m=(%.1f, %.1f) near_m=%.0f screen=(%.3f-%.3f, %.3f-%.3f) open=(%.3f-%.3f, %.3f-%.3f) ms=%.1f"),
+        FolkVisit,People,Points.Num(),Fit.HeightM,Fit.EastM,Fit.NorthM,Fit.NearM,Min.X,Max.X,Min.Y,Max.Y,X0,X1,Y0,Y1,(FPlatformTime::Seconds()-T0)*1000.);
     return Fit;
 }
 void AGenesis::EnterFolkClose(bool Doing)
 {
     using namespace Biosphere;
-    FolkClose=true;
+    FolkClose=true;FolkSteer=false;
     if(Doing)FolkTint=uint8(EFolkTint::Doing);
     FolkFitScreen=FolkScreen;
     const auto Fit=FitFolkNear();
-    if(Fit.HeightM>0){Requested=Fit.HeightM;FolkAim=FVector2D(Fit.EastM,Fit.NorthM);}
-}void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float LegendRight)
+    if(Fit.HeightM>0&&!FolkFollow){Requested=FolkFitHeight=Fit.HeightM;FolkNearHeight=Fit.NearM;FolkAim=FVector2D(Fit.EastM,Fit.NorthM);}
+    FolkRefit=true; // fit again to where people stand once the view has planned them
+}
+void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float LegendRight)
 {
     using namespace Illumination;
     using namespace Biosphere;
     if(!FolkNear||!Folk||!Camera||FolkNear->Map!=Folk.Get()||FolkNear->Village!=FolkVisit||!Folk->Villages.IsValidIndex(FolkVisit))return;
-    const auto& Near=*FolkNear;
-    const auto& V=Folk->Villages[FolkVisit];
+    const double T0=FPlatformTime::Seconds();
+    auto& Near=*FolkNear;
+    const auto& M=*Folk;
+    const auto& V=M.Villages[FolkVisit];
     const auto& L=FolkNearLaw;
     const auto Cam=Camera->GetActorQuat();
-    const double Wpx=UI.W*UI.U,Hpx=UI.H*UI.U;
-    const double F=.5*Wpx/FMath::Tan(FMath::DegreesToRadians(Camera->GetCameraComponent()->FieldOfView*.5));
-    // Screen position in design units of a ground point, with its depth.
-    auto Project=[&](FVector2D At,double& Depth){
-        const auto P=Cam.UnrotateVector(Near.Ground.Point(At,0)-EyeMetres);
-        Depth=P.X;
-        return P.X>0?FVector2D(.5*Wpx+F*P.Y/P.X,.5*Hpx-F*P.Z/P.X)/UI.U:FVector2D::ZeroVector;
-    };
-    // Flat discs on the ground in the legend's colours: each is the projected ellipse of its circle, with a dark rim,
-    // far ones first so near ones lie on top.
+    FFolkNearEye Eye;
+    Eye.Eye=EyeMetres;Eye.Forward=Cam.GetForwardVector();Eye.Right=Cam.GetRightVector();Eye.Up=Cam.GetUpVector();
+    Eye.W=UI.W*UI.U;Eye.H=UI.H*UI.U;
+    Eye.Focal=.5*Eye.W/FMath::Tan(FMath::DegreesToRadians(Camera->GetCameraComponent()->FieldOfView*.5));
     // From the overview a disc is under a pixel; the village label counts the living there instead.
-    if(!FolkCirclesOff&&Altitude<=L.LabelAboveM&&Near.Ground.Heights.Num()){
-        struct FDisc{FVector2D C,A,B;double Depth;FLinearColor Tint;};
-        TArray<FDisc> Discs;Discs.Reserve(Near.Living);
-        for(const auto& K:Near.Marks){
-            if(!K.Id)continue;
-            double D,De,Dn;
-            const FVector2D C=Project(K.At,D);
-            if(D<=0)continue;
-            const FVector2D E=Project(K.At+FVector2D(K.Radius,0),De)-C,N=Project(K.At+FVector2D(0,K.Radius),Dn)-C;
-            if(C.X+FMath::Abs(E.X)+FMath::Abs(N.X)<0||C.X-FMath::Abs(E.X)-FMath::Abs(N.X)>UI.W||C.Y+FMath::Abs(E.Y)+FMath::Abs(N.Y)<0||C.Y-FMath::Abs(E.Y)-FMath::Abs(N.Y)>UI.H)continue;
-            Discs.Add({C,E,N,D,FLinearColor::FromSRGBColor(TintColour(Near.Tint,K.Tint))});
-        }
-        Discs.Sort([](const FDisc& A,const FDisc& B){return A.Depth>B.Depth;});
-        const int Sides=FMath::Max(6,L.DiscSides);
-        FBrush Brush(UI.U,Discs.Num()*Sides*2);
-        const FLinearColor Rim=FLinearColor::FromSRGBColor(L.Rim);
-        auto Ellipse=[&](const FDisc& D,float Grow,FLinearColor Tint){
-            // Grow: design units added to both axes, for the rim.
-            const FVector2D A=D.A*(1.f+Grow/FMath::Max(.01f,float(D.A.Size()))),B=D.B*(1.f+Grow/FMath::Max(.01f,float(D.B.Size())));
-            FVector2D Last=D.C+A;
-            for(int K=1;K<=Sides;K++){
-                const double T=2.*UE_DOUBLE_PI*K/Sides;
-                const FVector2D Now=D.C+A*FMath::Cos(T)+B*FMath::Sin(T);
-                Brush.Tri(D.C,Last,Now,Tint,Tint,Tint);Last=Now;
-            }
-        };
-        for(const auto& D:Discs){Ellipse(D,L.RimU,Rim);Ellipse(D,0,D.Tint);}
+    const bool Close=Altitude<=L.LabelAboveM&&Near.Ground.Heights.Num();
+    const bool Chosen=Near.Marks.IsValidIndex(FolkPerson)&&Near.Marks[FolkPerson].Id&&V.Folk[FolkPerson].Alive()&&Near.Marks[FolkPerson].Id==V.Folk[FolkPerson].Life.Id;
+    if(Chosen&&(Near.Kin.Map!=&M||Near.Kin.Village!=FolkVisit||Near.Kin.Slot!=FolkPerson||Near.Kin.Day!=M.Day||Near.Kin.Id!=V.Folk[FolkPerson].Life.Id))
+        FFolkNear::Family(M,FolkVisit,FolkPerson,Near.Kin);
+    Near.Discs.Reset();FolkHover=INDEX_NONE;
+    if(Close&&!FolkCirclesOff){
+        Near.Screen(Eye,Near.Discs);
+        if(FolkPointer.X>=0)FolkHover=FFolkNear::Pick(Near.Discs,FolkPointer);
+        FBrush Brush(UI.U,Near.Discs.Num()*FMath::Max(6,L.DiscSides)*2+4096);
+        PaintFolkNear(Brush,UI.U,FVector2D(UI.W,UI.H),Near,Chosen?&Near.Kin:nullptr,FolkHover);
         Brush.Submit(UI.Hud);
     }
-    // The selected person, ringed on screen where their circle stands (close up only; the overview shows the village label).
-    if(Altitude<=L.LabelAboveM&&Near.Marks.IsValidIndex(FolkPerson)&&Near.Marks[FolkPerson].Id&&V.Folk[FolkPerson].Alive()&&Near.Marks[FolkPerson].Id==V.Folk[FolkPerson].Life.Id&&Near.Ground.Heights.Num()){
-        const auto& K=Near.Marks[FolkPerson];
-        double D,De;
-        const FVector2D C=Project(K.At,D);
-        if(D>0){
-            const float R=FMath::Max(11.f,float((Project(K.At+FVector2D(K.Radius,0),De)-C).Size())*2.f);
-            UI.Arc(C.X,C.Y,R,0,360,Ink,5);UI.Arc(C.X,C.Y,R,0,360,Aqua,2.2f);
-            const FString Tag=FString::Printf(TEXT("#%d"),K.Id);
-            UI.Rect(C.X+R+6,C.Y-12,UI.Measure(Tag,15)+16,24,Ink);
-            UI.Text(Tag,C.X+R+14,C.Y,15,Aqua);
-        }
+    auto DiscOf=[&](int Slot)->const FFolkNearDisc*{return Near.Discs.FindByPredicate([&](const FFolkNearDisc& D){return D.Slot==Slot;});};
+    // The selected person, ringed where their circle stands, with their number.
+    if(Close&&Chosen)if(const auto* D=DiscOf(FolkPerson)){
+        const FVector2D C=D->C/UI.U;
+        const float R=FMath::Max(11.f,float(D->WidthPx()/UI.U)*1.1f);
+        UI.Arc(C.X,C.Y,R,0,360,Ink,5);UI.Arc(C.X,C.Y,R,0,360,Aqua,2.2f);
+        const FString Tag=FString::Printf(TEXT("#%d%s"),Near.Marks[FolkPerson].Id,FolkFollow?TEXT("  following"):TEXT(""));
+        UI.Rect(C.X+R+6,C.Y-12,UI.Measure(Tag,15)+16,24,Ink);
+        UI.Text(Tag,C.X+R+14,C.Y,15,Aqua);
     }
-    // Legend: what one circle is and what its colour shows, in the space it is given.
+    // The hovered person: number, age and what they are doing, beside the pointer.
+    if(Close&&V.Folk.IsValidIndex(FolkHover)&&V.Folk[FolkHover].Alive()){
+        const auto& F=V.Folk[FolkHover];
+        const FString Tag=FString::Printf(TEXT("#%d    %d years    %s"),F.Life.Id,M.Age(F)/FMath::Max(1,M.DaysPerYear),*DoingWord(M,F));
+        const float Wd=UI.Measure(Tag,L.TagU)+20,Hd=26;
+        const float X=FMath::Clamp(float(FolkPointer.X/UI.U)+16,0.f,UI.W-Wd),Y=FMath::Clamp(float(FolkPointer.Y/UI.U)+18,0.f,UI.H-L.DockU-Hd);
+        UI.Rect(X,Y,Wd,Hd,Ink);UI.Line(X,Y+Hd,X+Wd,Y+Hd,Aqua,1.5f);
+        UI.Text(Tag,X+10,Y+Hd*.5f,L.TagU,Ivory);
+    }
+    // Legend: what one circle is, what its colour shows and, with someone selected, what each line and ring is.
     const float Width=FMath::Min(760.f,LegendRight-LegendLeft);
-    if(Width<200)return;
-    const float X=(LegendLeft+LegendRight-Width)*.5f,Y=Theme.Margin;
-    struct FItem{FColor Colour;FString Label;};
-    TArray<FItem> Items;
-    switch(Near.Tint){
-    case EFolkTint::House:
-        for(int G=0;G<Near.Houses.Num();G++)Items.Add({L.House[G],FString::Printf(TEXT("#%d  %d"),Near.Houses[G].Key,Near.Houses[G].Value)});
-        Items.Add({L.House[FFolkNearLaw::Tints-1],TEXT("other houses")});
-        break;
-    case EFolkTint::Doing: for(int G=0;G<FFolkNearLaw::DoingKinds;G++)Items.Add({L.Doing[G],DoingNames[G]});break;
-    case EFolkTint::Hunger: for(int G=0;G<FFolkNearLaw::HungerBands;G++)Items.Add({L.Hunger[G],HungerNames[G]});break;
-    default: Items.Add({L.Plain,TEXT("a person")});break;
-    }
-    constexpr float Pad=14,Row=22,Size=14,Swatch=14;
-    TArray<TArray<int>> Rows;
-    float Run=0;
-    for(int I=0;I<Items.Num();I++){
-        const float Need=Swatch+6+UI.Measure(Items[I].Label,Size)+14;
-        if(Rows.IsEmpty()||Run+Need>Width-Pad*2){Rows.AddDefaulted();Run=0;}
-        Rows.Last().Add(I);Run+=Need;
-    }
-    const float Height=Pad*2+Row*2+Rows.Num()*Row;
-    UI.Card(X,Y,Width,Height,Aqua);FolkCovers.Add(FBox2D(FVector2D(X,Y)*UI.U,FVector2D(X+Width,Y+Height)*UI.U));
-    UI.Text(FString::Printf(TEXT("%d circles, one per living person    /    colour: %s"),Near.Living,TintNames[int(Near.Tint)]),X+Pad,Y+Pad+Row*.5f,Size+1,Ivory,0,Width-Pad*2);
-    UI.Text(FString::Printf(TEXT("%s    /    marker %.0f m wide, larger than a body    /    C next colour"),Near.Night?TEXT("night, everyone at home"):TEXT("day"),L.AdultMarkerM*2),
-        X+Pad,Y+Pad+Row*1.5f,Size,Slate,0,Width-Pad*2);
-    float At=Y+Pad+Row*2.5f;
-    const FLinearColor Rim=FLinearColor::FromSRGBColor(L.Rim);
-    for(const auto& R:Rows){
-        float Cx=X+Pad;
-        for(const int I:R){
-            // The swatch is drawn as a disc is: the same colour inside the same dark rim.
-            FBrush B(UI.U,64);
-            B.Fill(FVector2D(Cx+Swatch*.5f,At),FVector2D(Swatch*.5f+L.RimU),Rim,18);
-            B.Fill(FVector2D(Cx+Swatch*.5f,At),FVector2D(Swatch*.5f),FLinearColor::FromSRGBColor(Items[I].Colour),18);
-            B.Submit(UI.Hud);
-            UI.Text(Items[I].Label,Cx+Swatch+6,At,Size,Ivory);
-            Cx+=Swatch+6+UI.Measure(Items[I].Label,Size)+14;
+    if(Width>=200){
+        const float X=(LegendLeft+LegendRight-Width)*.5f,Y=Theme.Margin;
+        struct FItem{FColor Colour;FString Label;bool Line;};
+        TArray<FItem> Items,Links;
+        switch(Near.Tint){
+        case EFolkTint::House:
+            for(int G=0;G<Near.Houses.Num();G++)Items.Add({L.House[G],FString::Printf(TEXT("#%d  %d"),Near.Houses[G].Key,Near.Houses[G].Value),false});
+            Items.Add({L.House[FFolkNearLaw::Tints-1],TEXT("other houses"),false});
+            break;
+        case EFolkTint::Doing: for(int G=0;G<FFolkNearLaw::DoingKinds;G++)Items.Add({L.Doing[G],DoingNames[G],false});break;
+        case EFolkTint::Hunger: for(int G=0;G<FFolkNearLaw::HungerBands;G++)Items.Add({L.Hunger[G],HungerNames[G],false});break;
+        default: Items.Add({L.Plain,TEXT("a person"),false});break;
         }
-        At+=Row;
+        if(Chosen){
+            for(int K=0;K<FFolkNearLaw::LinkKinds;K++)Links.Add({L.Link[K],FString::Printf(TEXT("%s %d"),LinkNames[K],Near.Kin.Count(EFolkLink(K))),true});
+            Links.Add({L.HouseRing,FString::Printf(TEXT("house %d"),Near.Kin.Members.Num()),false});
+        }
+        constexpr float Pad=14,Row=20,Size=13,Swatch=14;
+        auto Lay=[&](const TArray<FItem>& List,TArray<TArray<int>>& Rows){
+            float Run=0;
+            for(int I=0;I<List.Num();I++){
+                const float Need=Swatch+6+UI.Measure(List[I].Label,Size)+14;
+                if(Rows.IsEmpty()||Run+Need>Width-Pad*2){Rows.AddDefaulted();Run=0;}
+                Rows.Last().Add(I);Run+=Need;
+            }
+        };
+        TArray<TArray<int>> ItemRows,LinkRows;
+        Lay(Items,ItemRows);Lay(Links,LinkRows);
+        const float Height=Pad*2+Row*2+(ItemRows.Num()+LinkRows.Num())*Row;
+        UI.Card(X,Y,Width,Height,Aqua);FolkCovers.Add(FBox2D(FVector2D(X,Y)*UI.U,FVector2D(X+Width,Y+Height)*UI.U));
+        UI.Text(FString::Printf(TEXT("%d circles, one per living person    /    colour: %s"),Near.Living,TintNames[int(Near.Tint)]),X+Pad,Y+Pad+Row*.5f,Size+1,Ivory,0,Width-Pad*2);
+        const FString Second=Chosen?FString::Printf(TEXT("#%d:  %d children living,  %d parents living    /    house #%d:  %d living,  %d of its line dead"),
+                Near.Kin.Id,Near.Kin.Children,Near.Kin.Parents,Near.Kin.House,Near.Kin.Members.Num(),Near.Kin.LineDead)
+            :FString::Printf(TEXT("%s    /    marker %.0f m wide, larger than a body    /    C next colour"),Near.Night?TEXT("night, everyone at home"):TEXT("day"),L.AdultMarkerM*2);
+        UI.Text(Second,X+Pad,Y+Pad+Row*1.5f,Size,Chosen?Ivory:Slate,0,Width-Pad*2);
+        float At=Y+Pad+Row*2.5f;
+        const FLinearColor Rim=FLinearColor::FromSRGBColor(L.Rim);
+        for(int Group=0;Group<2;Group++)for(const auto& R:Group?LinkRows:ItemRows){
+            const auto& List=Group?Links:Items;
+            float Cx=X+Pad;
+            for(const int I:R){
+                // A colour swatch is drawn as a disc is; a link swatch as its line; the house swatch as its ring.
+                FBrush B(UI.U,96);
+                const FLinearColor Tint=FLinearColor::FromSRGBColor(List[I].Colour);
+                const FVector2D C(Cx+Swatch*.5f,At);
+                if(List[I].Line){B.Stroke(C-FVector2D(Swatch*.5f,0),C+FVector2D(Swatch*.5f,0),Rim,L.LinkU+2*L.LinkRimU);B.Stroke(C-FVector2D(Swatch*.5f,0),C+FVector2D(Swatch*.5f,0),Tint,L.LinkU);}
+                else if(Group){B.Ring(C,Swatch*.45f,0,360,Rim,L.HouseRingU+2*L.LinkRimU);B.Ring(C,Swatch*.45f,0,360,Tint,L.HouseRingU);}
+                else{B.Fill(C,FVector2D(Swatch*.5f+L.RimU),Rim,18);B.Fill(C,FVector2D(Swatch*.5f),Tint,18);}
+                B.Submit(UI.Hud);
+                UI.Text(List[I].Label,Cx+Swatch+6,At,Size,Ivory);
+                Cx+=Swatch+6+UI.Measure(List[I].Label,Size)+14;
+            }
+            At+=Row;
+        }
     }
+    FolkDrawMs=(FPlatformTime::Seconds()-T0)*1000.;
 }
 // How the picture reads: circles on screen, circles whose disc reaches under a panel, and circles that overlap another
 // by more than half of the smaller disc's area (on the ground, where overlap is decided).
