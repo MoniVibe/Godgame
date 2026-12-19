@@ -269,9 +269,9 @@ bool FFolkHeredityCheck::RunTest(const FString& Params)
         if(!TestTrue(TEXT("Gene and kind files read"),FFileHelper::LoadFileToString(Genes,*(Seed+TEXT("folk-genes.json")))&&FFileHelper::LoadFileToString(Kinds,*(Seed+TEXT("folk-kinds.json")))))return false;
         struct FCase {const TCHAR* From;const TCHAR* To;bool InKinds;const TCHAR* Expect;};
         const FCase Cases[]={
-            {TEXT("\"frost\": { \"mean\": 115 }"),TEXT("\"frosty\": { \"mean\": 115 }"),true,TEXT("folk-kinds.json: folk: genes.frosty: unknown gene")},
+            {TEXT("\"frost\": { \"mean\": 115, \"spread\": 40 }"),TEXT("\"frosty\": { \"mean\": 115, \"spread\": 40 }"),true,TEXT("folk-kinds.json: folk: genes.frosty: unknown gene")},
             {TEXT("\"strength\": 1.0, \"appetite\": 0.5"),TEXT("\"strengthh\": 1.0, \"appetite\": 0.5"),false,TEXT("folk-genes.json: brawn: weights.strengthh: unknown trait")},
-            {TEXT("\"min\": 0.6, \"max\": 1.4, \"scales\": \"yield\""),TEXT("\"min\": 1.4, \"max\": 0.6, \"scales\": \"yield\""),false,TEXT("folk-genes.json: strength: min/max:")},
+            {TEXT("\"min\": 0.45, \"max\": 1.6, \"scales\": \"yield\""),TEXT("\"min\": 1.6, \"max\": 0.45, \"scales\": \"yield\""),false,TEXT("folk-genes.json: strength: min/max:")},
             {TEXT("\"scales\": \"yield\""),TEXT("\"scales\": \"yields\""),false,TEXT("folk-genes.json: strength: scales: unknown rule yields")},
             {TEXT("\"pairs\": []"),TEXT("\"pairs\": [ { \"a\": \"folk\", \"b\": \"elf\", \"chance\": 1, \"child\": \"folk\" } ]"),true,TEXT("folk-kinds.json: folk+elf: b: unknown kind elf")},
             {TEXT("\"houseFrom\": \"father\""),TEXT("\"houseFrom\": \"uncle\""),true,TEXT("folk-kinds.json: folk: houseFrom:")},

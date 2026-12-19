@@ -652,7 +652,7 @@ Twenty-five years:
 - What limits it: the ±15 per happening and the gates. A person meets only a few drifting events a season, so the mean barely moves while individuals with a repeated story move a lot.
 - Courtship: about 33% of offers are declined in five years (80% by the freshly bereaved, 22% by others). Widows remarry faster than under always-yes (median 34 days against 43), because they are courted more often.
 - Traits: strength 10th/90th percentile 0.81/1.20 (was 0.94/1.06), learning 0.83/1.22. Village strength means span 0.92 to 1.11. Stat points: 10th percentile 7, 90th 14; 3 or fewer 0.5%, 18 or more 0.4%.
-- The weakest strength tenth starves most over 25 years (4.9 per 1,000 against 3.4 for the strongest), and is given the most food by neighbours (57,000 gifts against 33,000). The strongest tenth leads (33 leaders against 8).
+- The weakest strength tenth starves most over 25 years (4.7 per 1,000 against 3.2 for the strongest), and is given the most food by neighbours (57,000 gifts against 32,000). The strongest tenth teaches and leads more (22 leaders against 8). Under `Hardship` the weakest tenth starves at 71 per 1,000 against 38.
 - Callings: 5.3 distinct per village (4.0 before). "Master brewer" still holds 85% of adults with a calling.
 - Cost: a day at 10,000 costs 0.70 ms on every worker (NoChange 0.63; guard 1.5) and 5.38 ms on one worker (NoChange 4.67; guard 6.0). Household beds are most of the added cost: 0.59 of the 0.71 ms on one worker, timed against `SoulsLab/ChangeVillageBeds`.
 

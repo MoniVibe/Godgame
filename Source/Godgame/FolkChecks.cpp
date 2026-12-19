@@ -194,7 +194,7 @@ bool FFolkCheck::RunTest(const FString& Params)
         TestTrue(TEXT("Restored timeline matches uninterrupted folk"),Restored&&Bytes(After)==Bytes(Before)&&Bytes(After)==Reference);
         UE_LOG(LogTemp,Display,TEXT("Folk save file=%s bytes=%lld"),*Before.File,IFileManager::Get().FileSize(*Before.File));
     }
-    // e. Each child born this year carries the parents' mean soul within the mutation bound.
+    // e. Each child born this year carries the parents' mean inborn soul within the mutation bound.
     {
         int Checked=0,Outside=0;
         for(const auto& V:Map.Villages){
@@ -207,8 +207,9 @@ bool FFolkCheck::RunTest(const FString& Params)
                 if(!Mother||!Father)continue;
                 ++Checked;
                 for(int A=0;A<SoulAxes;A++){
-                    const int Mean=((*Mother)->Soul.Q[A]+(*Father)->Soul.Q[A])/2;
-                    Outside+=FMath::Abs(F.Soul.Q[A]-Mean)>FolkLaw.MutationQ;
+                    // Inheritance reads the inborn souls (what life did to the parents is not inherited; upbringing moves the current soul).
+                    const int Mean=((*Mother)->Born.Q[A]+(*Father)->Born.Q[A])/2;
+                    Outside+=FMath::Abs(F.Born.Q[A]-Mean)>FolkLaw.MutationQ;
                 }
             }
         }
