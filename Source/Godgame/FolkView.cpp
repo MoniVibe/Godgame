@@ -21,7 +21,7 @@ namespace Biosphere
 // Camera distance in metres, flight approach per second, panel lengths in lines.
 struct FFolkViewRules
 {
-    double ViewHeightM=4200,MinHeightM=400,FlightRate=2.4;
+    double ViewHeightM=4200,MinHeightM=400,FlightRate=2.4,LookDeg=40; // LookDeg: camera tilt from straight down
     int FeedLines=8,ChildLines=10,SoulAxesShown=3,SkillsShown=3;
 };
 inline constexpr FFolkViewRules FolkView{};
@@ -119,11 +119,17 @@ void AGenesis::NextPerson(int Step)
 void AGenesis::PlaceVillageCamera(double Blend)
 {
     if(!Folk||!Folk->Villages.IsValidIndex(FolkVisit))return;
-    const FVector Target=Folk->Villages[FolkVisit].Direction;
+    // Stand south of the village and look down at it, so it sits mid-screen between the panels.
+    const FVector Village=Folk->Villages[FolkVisit].Direction;
+    Altitude=FMath::Exp(FMath::Lerp(FMath::Loge(Altitude),FMath::Loge(Requested),Blend));
+    const double Look=FMath::DegreesToRadians(Biosphere::FolkView.LookDeg);
+    FVector Up=(FVector::UpVector-Village*Village.Z).GetSafeNormal();
+    if(Up.IsNearlyZero())Up=FVector::ForwardVector;
+    const FVector Target=(Village-Up*(Altitude*FMath::Tan(Look)/Radius())).GetSafeNormal();
     const FQuat Turn=FQuat::FindBetweenNormals(Axis,Target);
     Axis=FQuat::Slerp(FQuat::Identity,Turn,Blend).RotateVector(Axis).GetSafeNormal();
-    Altitude=FMath::Exp(FMath::Lerp(FMath::Loge(Altitude),FMath::Loge(Requested),Blend));
-    Heading*=1.-Blend;PitchOffset*=1.-Blend;
+    Heading*=1.-Blend;
+    PitchOffset=FMath::Lerp(PitchOffset,Biosphere::FolkView.LookDeg-BasePitch(),Blend);
     if(Poses.IsValidIndex(ActiveWorld))Light=Poses[ActiveWorld].LocalSun;
 }
 void AGenesis::TickVillage(float Dt)

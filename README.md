@@ -34,7 +34,38 @@ Run **Godgame.Genesis.RangeContinuity** for the paired control, close-up death, 
 
 Folk are the first people: each one is a stored individual with a mother, a father, an age, a body condition, a ten-axis SoulSketcher soul inherited from both parents, a skill in each trade, the studies they know and the materials they have handled. They live in villages founded on habitable sites of Haven. One step is one local day (Haven turns once every 10 Earth days, so its year is 37 local days). Each day their hunger, tiredness and cold move. A person only decides when a task ends, a need crosses its threshold or something happens at home: the options possible right now (`Content/Seed/Souls/folk-situations.json`) are weighed by how urgent their need is and the person's soul picks, with the same scorer the elk family uses. There are no jobs. Knowledge lives in heads: handling a material reveals its studies, a study spreads only by teaching, and when the last knower dies the village can no longer make that product (`folk-products.json`). Couples form by courting, fed couples have children, and people die of hunger, cold, age or mishap.
 
-This is the far-distance level only. Nothing is drawn, nobody walks a path, there is no HUD, and it is not on the live game clock yet. Only the automation test runs it.
+### Live on the planet
+
+Folk now live on the game clock. Landing on any world that has habitable sites founds one folk map per seed, world, geological age and star (sizes are the **Folk** properties on the Genesis actor: 40 villages of 250). The map advances one local day at a time as system time moves forward and never moves back: rewinding the sky does not undo lives. A large jump advances at most 8 local days per frame (`FFolkLaw::DaysPerFrame`) and catches up over the next frames. The map is saved to `Saved/SaveGames/Folk_<seed>_<world>_<age>_<star>.bin` whenever it catches up; a damaged or incompatible file is left untouched and the session runs unsaved. Automation and offscreen captures use isolated state and never touch these files.
+
+**God acts.** `Content/Seed/Souls/folk-acts.json` lists what a god can give a village: **Meteor gift** lands 150 samples of Nickel iron on the village's exposed ground (what impacts carry here; a thrown asteroid will call the same act later), and **Plenty** puts 2,500 food units in the granary. An act changes a stock and nothing else: nobody is told what to do or what to know. Every act is logged (local day, village, act, amount) and saved; the same seed with the same log replays to identical bytes.
+
+**Visit a village.** On the planet, **Up** flies to the nearest village. Inside a village:
+
+- **Up / Down**: next or previous village.
+- **Tab** opens the person journal; **Tab / Shift Tab** or **Right / Left** step through the living.
+- **1** gives the meteor gift, **2** gives plenty (one key per row of the acts file, in order).
+- **P** pauses, **J** reverses, **, .** and **[ ]** move the clock as elsewhere; **E / R** or the wheel zoom.
+- **Esc** closes the journal, then leaves the village.
+
+The village panel shows the habitat, the living, founders and births, deaths by cause, food in the granary and pantries, standing forage, beds, materials on hand and on the ground, each study with how many heads hold it, the products made, and the most recent events (births, deaths with cause, discoveries, lessons, products, god acts). The journal shows a person's id, age, sex, parents, partner, living children, three strongest soul axes by their pole words, best trades, studies known, what they are doing, and the SoulSketcher receipt of their last decision: what they picked, the runner-up, the margin and the reason. That receipt is stored on the person when they decide, not recomputed. The panel is rebuilt only when the village's day, the visited village, the person or the act log changes, and it walks only the visited village.
+
+On the atlas, the **O** population layer also marks each village with its head-count and totals the folk on the planet.
+
+Nothing is drawn for bodies or huts: what folk look like is not decided, so only real state is shown, as text and map marks.
+
+Run **Godgame.Genesis.FolkLive** (in `Tools/Verify.ps1`). It lands on Haven and checks: founding, forward-only time, bounded catch-up equal to an unbounded advance, save, restore, orbit-and-return and identical continuation, a damaged save left untouched, the meteor gift opening a study (Aether reactive) that the same village never reaches without it, plenty cutting starvation deaths in a starving village, identical bytes for the same act log and different bytes for another, every stored receipt against a fresh SoulSketcher `Evaluate`, and the costs below.
+
+Measured 2026-12-19, same machine and build as below: one local day on the live path at 10,218 folk costs 1.57 ms (worst 1.71 ms); saving the map takes 5.8 ms for 1.25 MB. Rebuilding the panel and a journal costs 0.017 ms on average (worst 0.25 ms); a frame with nothing changed reuses it. All 250,060 decisions of a year matched a fresh `Evaluate`. A meteor gift opened Aether reactive in all 40 villages within two years; in the village checked, 40 people knew it against none in the control. Plenty on local day 49 in a starving woodland village: 0 starvation deaths in the next year against 10 in the control. `sizeof(FFolk)` is now 120 bytes (save format FOL3).
+
+Offscreen stills (headless, `-RenderOffscreen`):
+
+```powershell
+python Tools\capture.py --editor "C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" --world 3 --watch folk --size 1280x720 --output Saved\FolkCapture\take1
+python Tools\capture.py --editor "C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" --world 3 --watch folkatlas --size 1280x720 --output Saved\FolkCapture\atlas1
+```
+
+`folk` visits the first village, lets about 40 local days pass, gives a meteor gift and opens a working adult's journal. `folkatlas` shows the population layer over the villages.
 
 Run **Godgame.Genesis.Folk** (it is in `Tools/Verify.ps1`). It checks SoulSketcher parity, a 10,000-person year, identical bytes for the same seed, save mid-year and continue, inherited souls, that souls change what people do, losing and re-teaching a product, and the cost below.
 
@@ -46,11 +77,11 @@ Measured 2026-12-19, Development editor `-game -nullrhi`, single thread, 13th Ge
 | 10,000 | 40 | 1.52 | 0.16 | 25.7 | 156 |
 | 100,000 | 400 | 15.9 | 0.16 | 25.6 | 158 |
 
-`sizeof(FFolk)` is 112 bytes. The 100,000 run found 400 distinct sites. Twenty years at 10,000 cost 1.53 ms per day. Living at each year's end: 9475, 9573, 9745, 9864, 9962, 10115, 10208, 10307, 10306, 10335, 10337, 10315, 10333, 10368, 10373, 10472, 10253, 10321, 10336, 9951. After 20 years: 6,393 births, 3,089 starved, 612 died of cold, 721 of age, 2,020 by mishap; 17 of 25 studies known somewhere. All balance numbers are a first pass.
+These rows were measured at 112 bytes per person, before the decision receipt; with it the cost is unchanged within noise (1.54 ms per day at 10,000). The 100,000 run found 400 distinct sites. Twenty years at 10,000 cost 1.53 ms per day. Living at each year's end: 9475, 9573, 9745, 9864, 9962, 10115, 10208, 10307, 10306, 10335, 10337, 10315, 10333, 10368, 10373, 10472, 10253, 10321, 10336, 9951. After 20 years: 6,393 births, 3,089 starved, 612 died of cold, 721 of age, 2,020 by mishap; 17 of 25 studies known somewhere. All balance numbers are a first pass.
 
 `Content/Seed/Souls/soul-policy-v1.json`, `soul-policy-v1.cases.json` and `axes.json` are verbatim copies from `C:\dev\SoulSketcher\data\contracts` and `data` (SoulSketcher commit afbf8ce, 2026-11-11). Edit them there and copy again.
 
-Not covered yet: drawing or paths, the live clock, body parts or implants, adversaries or raids, trade between villages, first-pass balance only. The module now builds without unity files, because several existing files share file-scope names.
+Not covered yet: bodies, huts or any drawing beyond text and map marks, paths, travel or trade between villages, body parts or implants, adversaries or raids, first-pass balance only. The module now builds without unity files, because several existing files share file-scope names.
 
 ## Day Zero · Let there be light
 
@@ -689,7 +720,7 @@ Choose **3** in the system and let the transfer to Haven finish. **Y** selects a
 
 **U** frames a corridor and advances a planetary year in 15 seconds. The calendar and solar declination change while the map keeps noon lighting over the middle of the route. Press **U** again to follow the selected herd under live lighting. At animal height the tracking camera slows the clock for a walking pace. The two travel modes change time for the whole system.
 
-**O** cycles routes, herd populations, biomes, mineral exposure and off. The selected trail is gold with a dashed path ahead. The population layer counts migrating elk and wolves only. It includes the far side of the planet in the total and suppresses overlapping labels. Biome and mineral glyphs sample visible land. These are regional surveys, so zoom closer to check individual deposits. There is no society data yet.
+**O** cycles routes, herd populations, biomes, mineral exposure and off. The selected trail is gold with a dashed path ahead. The population layer counts migrating elk and wolves, and folk villages. It includes the far side of the planet in the total and suppresses overlapping labels. Biome and mineral glyphs sample visible land. These are regional surveys, so zoom closer to check individual deposits. The population layer also marks folk villages with their head-count (a rose mark) and adds the planet's folk total to the summary; see **First folk**.
 
 ### How it works
 

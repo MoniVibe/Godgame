@@ -1061,6 +1061,20 @@ public:
                     UE_LOG(LogTemp,Display,TEXT("Passage frame=%d route=%d day=%.8f distance_m=%.2f speed_mpd=%.1f biome=%s"),
                         Frame,World->Follow,World->SystemDays,H.Distance,H.Speed,World->Here.Habitat().Name);
                 }
+            }else if(Watch==TEXT("folkatlas")){
+                // The atlas population layer over the villages of the live folk map.
+                if(Frame==-WarmupFrames){
+                    World->LiveRanges=true;
+                    if(!World->WatchMigration()){Test->AddError(TEXT("No live migration"));return true;}
+                    World->Atlas=Biosphere::EAtlas::Population;
+                    World->Refresh();
+                    if(!World->Folk||World->Folk->Villages.IsEmpty()){Test->AddError(TEXT("No folk villages on this world"));return true;}
+                }
+                World->AdvanceFolk(World->SystemDays);
+                World->Axis=World->Folk->Villages[0].Direction;
+                World->Altitude=World->Requested=World->Radius()*1.5;World->Heading=World->PitchOffset=0;
+                World->Refresh();
+                if(Frame>=0)UE_LOG(LogTemp,Display,TEXT("Folk atlas frame=%d villages=%d living=%d"),Frame,World->Folk->Villages.Num(),World->FolkLiving);
             }else if(Watch==TEXT("folk")){
                 // Live folk with isolated state: visit the first village, let local days pass
                 // on the live path, give a meteor gift through the live act, open the journal.
@@ -1069,8 +1083,19 @@ public:
                     World->LiveRanges=true;World->Refresh();
                     if(!World->VisitVillage(0)){Test->AddError(TEXT("No folk villages on this world"));return true;}
                     World->PlaceVillageCamera(1.);
+                    // Some 40 local days on, at the hour of that day when the sun stands
+                    // nearest 35 degrees over the village, so the still is in daylight.
                     const auto& Map=*World->Folk;
-                    World->SetDay(Map.Epoch+(Map.Day+40.5)*Map.LocalDay);
+                    const FVector Village=Map.Villages[0].Direction;
+                    double Best=.5,Miss=1e9;
+                    for(int K=0;K<48;K++){
+                        const double Hour=(K+.5)/48.;
+                        World->SetDay(Map.Epoch+(Map.Day+40+Hour)*Map.LocalDay);
+                        const double Off=FMath::Abs((World->Poses[World->ActiveWorld].LocalSun|Village)-.57);
+                        if(Off<Miss){Miss=Off;Best=Hour;}
+                    }
+                    World->SetDay(Map.Epoch+(Map.Day+40+Best)*Map.LocalDay);
+                    UE_LOG(LogTemp,Display,TEXT("Folk capture hour_of_local_day=%.3f sun_height_sin=%.2f"),Best,World->Poses[World->ActiveWorld].LocalSun|Village);
                 }
                 World->AdvanceFolk(World->SystemDays);
                 if(Frame==-2){
