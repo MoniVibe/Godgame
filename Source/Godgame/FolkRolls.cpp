@@ -48,10 +48,10 @@ EDegree FFolkChecks::OpposedDegree(int Margin) const
 {
     return Margin>=Critical?EDegree::CritSuccess:Margin>=1?EDegree::Success:Margin<=-Critical?EDegree::CritFail:EDegree::Fail;
 }
-FCheckResult FFolkChecks::Roll(int Mod,int Dc,FRandomStream& Dice) const
+FCheckResult FFolkChecks::Read(int Rolled,int Mod,int Dc) const
 {
     FCheckResult R;
-    R.Die=Dice.RandRange(1,Die);
+    R.Die=Rolled;
     R.Margin=R.Die+Mod-Dc;
     R.Degree=DegreeOf(R.Die,R.Margin);
     return R;

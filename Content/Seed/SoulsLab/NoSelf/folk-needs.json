@@ -11,7 +11,7 @@
     { "id": "asker", "label": "The asker's hunger", "felt": false, "source": "asker" },
     { "id": "care", "label": "Care for a child", "felt": true, "source": "care", "floor": 0, "young": 800 },
     { "id": "mentor", "label": "A teacher's pull", "felt": false, "source": "constant", "level": 450 },
-    { "id": "grudge", "label": "A wrong to answer", "felt": true, "source": "grudge", "full": 12 },
+    { "id": "grudge", "label": "A wrong to answer", "felt": false, "source": "grudge", "full": 12 },
     { "id": "store", "label": "Food to guard", "felt": false, "source": "store", "full": 12 },
     { "id": "curiosity", "label": "Curiosity", "felt": true, "also": [ "knowledge" ], "source": "meter", "rise": 3, "trait": "learning", "traitPower": 2, "axis": "spirit", "scale": -0.6,
       "eases": [ { "on": "discovered", "role": "done", "amount": 120 }, { "on": "lesson", "role": "done", "amount": 90 },

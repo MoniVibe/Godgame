@@ -1,0 +1,73 @@
+{
+  "schemaKind": "GodgameFolkBodiesV1",
+  "schemaVersion": 1,
+  "$comment": "Bodies as data (AGENTS.md, the individual: Body). A healthy body stores nothing; a wound, bleed, scar, loss, wear of age or sickness is a mark on a part. capacities: combine = min (the weakest group) or mean (weighted mean of groups); within a group (parts sharing group, default the part's own id) parts back each other up as a weighted mean, and a group with weight w lowers a min capacity by w times its loss. fatal = the person dies when it reaches zero. scales = rule: factor on that rule at zero capacity, linear to 1 at full. Rules: foraging, gathering, building (yield), making (divides days, multiplies skill), finding (explore chance), tiredness (divides tiredness gained, so below 1 tires more), rations (multiplies food needed, so above 1 needs more), learning (the learner's lesson pace), studying (handling per study day), teaching (the teacher's lesson pace), courting (divides the days a courtship takes), asking (neighbours one can reach when asking), conceiving (chance, both partners). plans: parts with label, optional group and sex (male or female), supplies = capacity: weight 0..1, exposure = weight when an injury picks a part, recoveryDays = local days a wound of full severity takes at the base rate. A kind row in folk-kinds.json names its plan. rules: severity at or over bleedAt bleeds into the bleedsInto part by (s - bleedAt) / (1 - bleedAt) * bleedMax; at or over destroyAt the part is lost; a wound of at least scarFrom leaves scarShare of itself as a scar; severities draw as low + (high - low) * u^skew; healing runs healRest times faster while resting, healUnfed while unfed, and by hardiness; floor = the least a body factor falls to; unable = below these capacities a person cannot do work. injuries: the task (an act from folk-situations.json, child for anyone not grown, any for every other moment) sets injuries per local year and which parts (id, group or *) are at risk, times their exposure; hardiness divides the chance. wear: steps per local year at onset body age (pace of ageing), growing e-fold every scaleYears, divided by hardiness; step = severity added to one matching part. illnesses: cause = cold (cold need over its threshold), spoil (eating from a granary that spoils, scaled by how fast it spoils) or wound (an open wound of at least woundFrom festers); catch = chance per local day while the cause holds; passes = chance per contact per day (household and contacts sampled neighbours); riseDays = local days it worsens to its peak severity (divided by hardiness) before it heals; days = how long the peak takes to heal at the base rate; immuneDays after recovery. First-pass numbers.",
+  "rules": {
+    "bleedsInto": "blood", "bleedAt": 0.55, "bleedMax": 1.5, "destroyAt": 0.9, "scarFrom": 0.3, "scarShare": 0.25,
+    "skew": 3, "healRest": 1.6, "healUnfed": 0.3, "floor": 0.05,
+    "unable": { "moving": 0.3, "handling": 0.3 }
+  },
+  "capacities": [
+    { "id": "sight", "label": "Sight", "combine": "mean", "fatal": false, "scales": { "finding": 0.2, "gathering": 0.5 } },
+    { "id": "hearing", "label": "Hearing", "combine": "mean", "fatal": false, "scales": { "learning": 0.5, "courting": 0.7 } },
+    { "id": "moving", "label": "Moving", "combine": "min", "fatal": false, "scales": { "foraging": 0, "gathering": 0.2, "finding": 0, "building": 0.1 } },
+    { "id": "handling", "label": "Handling", "combine": "min", "fatal": false, "scales": { "making": 0, "building": 0, "gathering": 0.3 } },
+    { "id": "breathing", "label": "Breathing", "combine": "min", "fatal": true, "scales": { "tiredness": 0.3 } },
+    { "id": "blood", "label": "Blood", "combine": "min", "fatal": true, "scales": { "foraging": 0.3, "gathering": 0.3, "building": 0.3, "making": 0.5, "finding": 0.3, "tiredness": 0.5 } },
+    { "id": "digestion", "label": "Digestion", "combine": "min", "fatal": false, "scales": { "rations": 2.5 } },
+    { "id": "thought", "label": "Thought", "combine": "min", "fatal": true, "scales": { "learning": 0.1, "studying": 0.1, "teaching": 0.2 } },
+    { "id": "speech", "label": "Speech", "combine": "min", "fatal": false, "scales": { "teaching": 0.3, "courting": 0.4, "asking": 0.2 } },
+    { "id": "bearing", "label": "Bearing young", "combine": "mean", "fatal": false, "scales": { "conceiving": 0 } }
+  ],
+  "plans": [
+    { "id": "humanoid", "label": "Baseline humanoid", "parts": [
+      { "id": "brain", "label": "Brain", "supplies": { "thought": 1, "speech": 0.5 }, "exposure": 0.12, "recoveryDays": 40 },
+      { "id": "eye-l", "label": "Left eye", "group": "eyes", "supplies": { "sight": 1 }, "exposure": 0.15, "recoveryDays": 20 },
+      { "id": "eye-r", "label": "Right eye", "group": "eyes", "supplies": { "sight": 1 }, "exposure": 0.15, "recoveryDays": 20 },
+      { "id": "ear-l", "label": "Left ear", "group": "ears", "supplies": { "hearing": 1 }, "exposure": 0.15, "recoveryDays": 15 },
+      { "id": "ear-r", "label": "Right ear", "group": "ears", "supplies": { "hearing": 1 }, "exposure": 0.15, "recoveryDays": 15 },
+      { "id": "tongue", "label": "Mouth and tongue", "supplies": { "speech": 1, "digestion": 0.3 }, "exposure": 0.1, "recoveryDays": 10 },
+      { "id": "heart", "label": "Heart", "supplies": { "blood": 1 }, "exposure": 0.06, "recoveryDays": 40 },
+      { "id": "lung-l", "label": "Left lung", "group": "lungs", "supplies": { "breathing": 1, "speech": 0.3 }, "exposure": 0.1, "recoveryDays": 25 },
+      { "id": "lung-r", "label": "Right lung", "group": "lungs", "supplies": { "breathing": 1, "speech": 0.3 }, "exposure": 0.1, "recoveryDays": 25 },
+      { "id": "stomach", "label": "Stomach", "supplies": { "digestion": 1 }, "exposure": 0.15, "recoveryDays": 20 },
+      { "id": "gut", "label": "Gut", "supplies": { "digestion": 1 }, "exposure": 0.15, "recoveryDays": 20 },
+      { "id": "liver", "label": "Liver", "supplies": { "blood": 0.7, "digestion": 0.5 }, "exposure": 0.08, "recoveryDays": 30 },
+      { "id": "kidney-l", "label": "Left kidney", "group": "kidneys", "supplies": { "blood": 0.6 }, "exposure": 0.06, "recoveryDays": 30 },
+      { "id": "kidney-r", "label": "Right kidney", "group": "kidneys", "supplies": { "blood": 0.6 }, "exposure": 0.06, "recoveryDays": 30 },
+      { "id": "womb", "label": "Womb", "sex": "female", "supplies": { "bearing": 1 }, "exposure": 0.05, "recoveryDays": 30 },
+      { "id": "loins", "label": "Loins", "sex": "male", "supplies": { "bearing": 1 }, "exposure": 0.08, "recoveryDays": 20 },
+      { "id": "spine", "label": "Spine", "supplies": { "moving": 1, "handling": 0.4 }, "exposure": 0.25, "recoveryDays": 45 },
+      { "id": "arm-l", "label": "Left arm", "group": "arms", "supplies": { "handling": 0.6 }, "exposure": 0.8, "recoveryDays": 20 },
+      { "id": "arm-r", "label": "Right arm", "group": "arms", "supplies": { "handling": 0.6 }, "exposure": 0.8, "recoveryDays": 20 },
+      { "id": "hand-l", "label": "Left hand", "group": "hands", "supplies": { "handling": 1 }, "exposure": 1, "recoveryDays": 15 },
+      { "id": "hand-r", "label": "Right hand", "group": "hands", "supplies": { "handling": 1 }, "exposure": 1, "recoveryDays": 15 },
+      { "id": "leg-l", "label": "Left leg", "group": "legs", "supplies": { "moving": 1 }, "exposure": 0.9, "recoveryDays": 25 },
+      { "id": "leg-r", "label": "Right leg", "group": "legs", "supplies": { "moving": 1 }, "exposure": 0.9, "recoveryDays": 25 },
+      { "id": "foot-l", "label": "Left foot", "group": "feet", "supplies": { "moving": 0.6 }, "exposure": 0.9, "recoveryDays": 15 },
+      { "id": "foot-r", "label": "Right foot", "group": "feet", "supplies": { "moving": 0.6 }, "exposure": 0.9, "recoveryDays": 15 },
+      { "id": "blood", "label": "Blood", "supplies": { "blood": 1 }, "exposure": 0, "recoveryDays": 12 }
+    ] }
+  ],
+  "injuries": [
+    { "id": "forage", "act": "forage", "perYear": 0.15, "severity": [0.05, 1], "parts": { "legs": 1, "feet": 1, "hands": 0.8, "arms": 0.4, "eyes": 0.3, "spine": 0.2 } },
+    { "id": "gather", "act": "gather", "perYear": 0.18, "severity": [0.05, 1], "parts": { "hands": 1, "arms": 0.8, "spine": 0.6, "feet": 0.5, "legs": 0.4, "eyes": 0.4 } },
+    { "id": "build", "act": "build", "perYear": 0.22, "severity": [0.05, 1], "parts": { "spine": 1, "arms": 1, "hands": 1, "legs": 0.6, "feet": 0.6, "brain": 0.5, "lungs": 0.2 } },
+    { "id": "make", "act": "make", "perYear": 0.09, "severity": [0.05, 0.9], "parts": { "hands": 1.5, "eyes": 0.6, "arms": 0.3 } },
+    { "id": "explore", "act": "explore", "perYear": 0.3, "severity": [0.05, 1], "parts": { "legs": 1, "feet": 1, "arms": 0.6, "hands": 0.6, "brain": 0.3, "lungs": 0.2, "heart": 0.2 } },
+    { "id": "child", "act": "child", "perYear": 0.3, "severity": [0.02, 0.8], "parts": { "legs": 1, "arms": 1, "hands": 0.8, "feet": 0.8, "eyes": 0.2, "brain": 0.1 } },
+    { "id": "any", "act": "any", "perYear": 0.045, "severity": [0.03, 1], "parts": { "*": 1 } }
+  ],
+  "wear": [
+    { "part": "heart", "perYear": 0.03, "onsetYears": 35, "scaleYears": 8, "step": 0.25 },
+    { "part": "lungs", "perYear": 0.03, "onsetYears": 35, "scaleYears": 8, "step": 0.25 },
+    { "part": "legs", "perYear": 0.03, "onsetYears": 30, "scaleYears": 10, "step": 0.15 },
+    { "part": "eyes", "perYear": 0.03, "onsetYears": 35, "scaleYears": 10, "step": 0.15 },
+    { "part": "ears", "perYear": 0.025, "onsetYears": 35, "scaleYears": 10, "step": 0.15 }
+  ],
+  "illnesses": [
+    { "id": "chill", "label": "Lung chill", "part": "lungs", "cause": "cold", "catch": 0.03, "passes": 0.04, "contacts": 4, "days": 8, "severity": 0.85, "riseDays": 3, "immuneDays": 60 },
+    { "id": "flux", "label": "Gut flux", "part": "gut", "cause": "spoil", "catch": 0.02, "passes": 0.05, "contacts": 2, "days": 6, "severity": 0.5, "riseDays": 2, "immuneDays": 40 },
+    { "id": "fever", "label": "Wound fever", "part": "blood", "cause": "wound", "woundFrom": 0.3, "catch": 0.03, "passes": 0, "contacts": 0, "days": 10, "severity": 0.85, "riseDays": 3, "immuneDays": 0 }
+  ]
+}

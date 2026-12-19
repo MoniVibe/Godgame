@@ -60,7 +60,8 @@ struct FFolkChecks
     bool Parse(const FString& Text,TFunctionRef<int(const FString&)> StatOf,TFunctionRef<int(const FString&)> ActOf,
         TFunctionRef<int(const FString&)> OptionOf,TFunctionRef<int(const FString&)> InjuryOf,FString& Error,const TCHAR* File=TEXT("folk-checks.json"));
     // The check, one draw each. Roll: the die plus Mod against Dc. Opposed: Mod against the other's OtherMod.
-    FCheckResult Roll(int Mod,int Dc,FRandomStream& Dice) const;
+    FCheckResult Roll(int Mod,int Dc,FRandomStream& Dice) const{return Read(Dice.RandRange(1,Die),Mod,Dc);}
+    FCheckResult Read(int Rolled,int Mod,int Dc) const; // a die already rolled, read against one difficulty (one roll, several difficulties)
     FCheckResult Opposed(int Mod,int OtherMod,FRandomStream& Dice) const;
     EDegree DegreeOf(int Die,int Margin) const;        // unopposed, with the natural rule
     EDegree OpposedDegree(int Margin) const;

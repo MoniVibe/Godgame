@@ -960,6 +960,9 @@ bool FFolkMindCheck::RunTest(const FString& Params)
                         F.Meter[K]=uint16(Full);F.Food=float(F.Food+50);F.Tired=0;
                         F.Option=Doing?uint8(Option):uint8(255);F.Days=Doing?1:0;F.Target=Doing?int16(B):int16(-1);
                         for(int S=0;S<Matter::SubstanceCount;S++)if(W.Has(S)){F.Subject=uint8(S);break;}
+                        // A day of study is a check now, and a good one can finish a discovery that day, which eases the meter
+                        // again through its own row: knowing every study already keeps the act's own ease alone in view.
+                        if(X.Act==int(EFolkAct::Study))F.Known=MAX_uint32;
                     };
                     Set(M,V,true);Set(Idle,IV,false);
                     M.Advance(M.Day+1);Idle.Advance(Idle.Day+1);

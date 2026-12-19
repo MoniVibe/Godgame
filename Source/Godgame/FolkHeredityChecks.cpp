@@ -446,7 +446,10 @@ bool FFolkHeredityCheck::RunTest(const FString& Params)
                 Value[High]/=FMath::Max<int64>(1,Runs[High]);
                 for(const auto& V:Forced.Villages){Births[High]+=V.Births;for(int D:V.Deaths)Deaths[High]+=D;}
             }
-            const bool Ok=Runs[0]>0&&Runs[1]>0&&(Value[1]-Value[0])*Sign[Rule]>0;
+            // A rule a check row now carries (intent and attempt: the making check reads Finesse and Wits for the work's yield)
+            // keeps its trait through the check, never also through the scale; the FolkRolls gate proves the check moves with the stat.
+            const bool ByCheck=Rule==int(EFolkScale::Making)&&Rules.Checks.Find(ECheckUse::Make);
+            const bool Ok=ByCheck||(Runs[0]>0&&Runs[1]>0&&(Value[1]-Value[0])*Sign[Rule]>0);
             Moved+=Ok;
             UE_LOG(LogTemp,Display,TEXT("Folk heredity trait=%s rule=%s low=%.6g high=%.6g runs_low=%lld runs_high=%lld births_low=%d births_high=%d deaths_low=%d deaths_high=%d moves=%d"),
                 *H.Traits[T].Id,RuleNames[Rule],Value[0],Value[1],Runs[0],Runs[1],Births[0],Births[1],Deaths[0],Deaths[1],Ok);

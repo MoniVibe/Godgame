@@ -306,6 +306,19 @@ void FolkSheet(const FFolkMap& M,const FSettlement& V,const FFolk& F,TArray<FFol
             const double Gain=X.Inborn*Body(S,&Without[K])-X.Now;
             if(Gain>Best+1e-12){Best=Gain;X.Mark=K;}
         }
+        // Marks that only cost together (a capacity held up by either of two parts): no single one restores the stat, so the
+        // reason is the mark that alone would cost the most, and the cost what all of them cost together.
+        if(X.Mark<0&&X.NowPoints<X.InbornPoints&&Marks.Num()>1){
+            FFolkBody Alone,None;
+            FolkEvaluate(R.Body,R.Plan[F.Kind],F.Sex,nullptr,0,None);
+            double Worst=0;
+            for(int K=0;K<Marks.Num();K++){
+                FolkEvaluate(R.Body,R.Plan[F.Kind],F.Sex,&Marks[K],1,Alone);
+                const double Loss=X.Inborn*(Body(S,&None)-Body(S,&Alone));
+                if(Loss>Worst+1e-12){Worst=Loss;X.Mark=K;}
+            }
+            if(X.Mark>=0)Best=FMath::Max(0.,X.Inborn*Body(S,&None)-X.Now);
+        }
         if(X.Mark>=0)X.Costs=Sheet.Points(S,X.Now+Best)-X.NowPoints;
         Out.Add(X);
     }

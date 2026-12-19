@@ -108,7 +108,11 @@ struct FFolkActRow
 // One logged act. The log replays: the same seed with the same log gives the same history.
 struct FGodAct
 {
-    int32 Day=0,Village=0; // local day it lands on, village index
+    int32 Day=0,Village=0; // local day it is logged on (the last day the map lived), village index
+    // When an act takes effect: FFolkMap::Give applies it at once, between days, so the first day lived with it is the next
+    // one (Day+FeltAfterDays); a replay lands it (FFolkMap::Land) at the start of that same day.
+    static constexpr int FeltAfterDays=1;
+    int32 FeltFrom() const{return Day+FeltAfterDays;}
     uint8 Act=0;           // folk-acts.json row
     double Amount=0;       // in the row's unit, as given
     int32 God=1;           // who acted; many gods may share a galaxy
@@ -136,6 +140,7 @@ struct FFolkRules
     TArray<int8> Need; // the need row whose level scales each option's worth, -1 none (full urgency)
     TArray<int> Days,Tired;
     TArray<uint8> Work,Lead; // adults only; strongest tagged axis
+    TArray<uint8> Prompted;  // offered only while a felt memory tilts it (folk-situations.json prompted)
     TArray<FFolkProduct> Products;
     TArray<FFolkActRow> Acts;
     int ProductOf[32]; // study -> product row or -1
@@ -233,6 +238,10 @@ struct FSettlement
     TMap<int32,FFolkBody> Bodies; // what each person with marks can do now, by id; derived from Marks, rebuilt on restore, not saved
     // Household beds: whose roof each slot sleeps under, decided when something changes (a death, a birth, a pairing, an orphan
     // taken in, a first bed, coming of age), not searched every day. Derived, not saved; Stale forces a new search.
+    // The day just lived in this village, counted as it happens (derived, not saved; zeroed when the village's day starts,
+    // read after it for the history panel): requests for food made, takings (by stealth and by force), takings foiled,
+    // confrontations, fights (a confrontation or driving off that came to an opposed check), days spent watching a store.
+    struct FDayCounts{uint16 Asks=0,Takes=0,Foiled=0,Confronts=0,Fights=0,Watches=0;} Today;
     TArray<int16> Roof;int32 RoofGrows=0;bool RoofStale=true; // RoofGrows: the map day the next child here comes of age
     int32 StandingDay=0;     // local day standing was last refreshed
     uint8 TiesMoved=0;       // a tie moved since then
@@ -496,7 +505,8 @@ private:
     // shelter need). They are worked out once while the decision is weighed, a span in which nothing they depend on
     // changes; the scope ends before the pick is acted on. Hunger is keyed by the mood it was read under (a mood
     // row may scale the ration rule), so taking stock cannot leave a stale value.
-    struct FFolkLook{int Body=0;const FFolkBody* Marks=nullptr;int Hunger=-1;int16 HungerMood=0;int Shelter=-1;};
+    struct FFolkLook{int Body=0;const FFolkBody* Marks=nullptr;int Hunger=-1;int16 HungerMood=0;int Shelter=-1;
+        int Wronged=-2,WrongFelt=0;int VictimRow[2]={-1,-1},Victim[2]={-1,-1};}; // -2: not read yet
     // What the worker running this thread is living now: the village, its share of the day, and the look of the one
     // person deciding. Per thread, so villages on different workers never share it; empty outside a day.
     struct FFolkHere{FSettlement* V=nullptr;FFolkDayPart* Part=nullptr;FFolkLook Peek;const FFolk* PeekFor=nullptr;};

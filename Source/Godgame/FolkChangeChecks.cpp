@@ -396,21 +396,29 @@ bool FFolkChangeCheck::RunTest(const FString& Params)
             int Hooked=0;bool HookRight=true;
             M.Drifted=[&](const FSettlement&,const FFolk& H,int R_,int32,int Axis,int Delta,int){if(R_==Row&&H.Life.Id==V.Folk[Holder].Life.Id){Hooked++;HookRight&=FMath::Abs(Delta)<=FMindCaps::DriftMost;}};
             int Gate=1;for(const auto& D:X.Drift)Gate=FMath::Max(Gate,D.From);
+            // With a hold row (folk-checks.json) each landing is the push times its hold degree's drift share: the hook tells the degree.
+            const auto* Hold=M.Catalogue().Checks.Find(ECheckUse::Hold);
+            TArray<EDegree> Holds;
+            M.Checked=[&](const FSettlement&,const FFolk& H,ECheckUse U,EDegree Dg,int){if(U==ECheckUse::Hold&&H.Life.Id==V.Folk[Holder].Life.Id)Holds.Add(Dg);};
+            auto Lands=[&](int Amount,int& Next){return Hold&&Holds.IsValidIndex(Next)?FMath::RoundToInt(Amount*Hold->Of(Holds[Next++]).Drift):Amount;};
+            int Landings=0;
             bool Ok=true;FString Notes;
             for(int Time=1;Time<=Gate+1;Time++){
                 int Before[SoulAxes];for(int Ax=0;Ax<SoulAxes;Ax++)Before[Ax]=V.Folk[Holder].Soul.Q[Ax];
                 if(E==ETieEvent::Act)V.Folk[B].Food=0;
+                Holds.Reset();
                 M.Happen(V,E,Doer,B,1,1.,X.Act>=0?X.Act:0,Detail);
+                int Want_[SoulAxes]{};int Next=0;
+                for(const auto& D:X.Drift)if(Time>=D.From){const int L=Lands(D.Amount,Next);Want_[D.Axis]+=L;Landings+=L!=0;}
                 for(int Ax=0;Ax<SoulAxes;Ax++){
-                    int Want=0;for(const auto& D:X.Drift)if(D.Axis==Ax&&Time>=D.From)Want+=D.Amount;
+                    const int Want=Want_[Ax];
                     const int Got=V.Folk[Holder].Soul.Q[Ax]-Before[Ax];
                     if(Got!=Want){Ok=false;Notes+=FString::Printf(TEXT(" time%d_%s_got%d_want%d"),Time,*FolkPoleWord(Ax,true),Got,Want);}
                 }
                 M.Day++;
             }
-            int Landings=0;for(int Time=1;Time<=Gate+1;Time++)for(const auto& D:X.Drift)Landings+=Time>=D.From;
             Ok&=Hooked==Landings&&HookRight;
-            M.Drifted=nullptr;
+            M.Drifted=nullptr;M.Checked=nullptr;
             Right+=Ok;
             UE_LOG(LogTemp,Display,TEXT("Folk change drift row=%s on=%s holder=%s gate=%d landings=%d hooked=%d ok=%d%s"),*X.Id,FFolkTies::EventName(E),X.Holder==ETieRole::Doer?TEXT("doer"):TEXT("done"),Gate,Landings,Hooked,Ok,*Notes);
         }

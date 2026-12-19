@@ -1,0 +1,60 @@
+{
+  "schemaKind": "GodgameFolkMindV1",
+  "schemaVersion": 1,
+  "$comment": "Mood and memory (RimWorld's mood: a base, minus unmet needs, plus remembered thoughts). Soul drift (SoulSketcher R97: axis_drift |deltaQ| <= 15, a repetition-gated nudge, never a rewrite): a memory row's drift entries (axis, amount -15..15 not 0, from = how many happenings of this row the holder must remember before it applies) move the current soul each time the memory forms or repeats; cause names it in receipts and stories and is required with drift. upbringing: each day of raising one's own child moves the child toward the raiser's current soul by share of the gap per axis, at most most points. Mood is derived, never stored per person as authored: base, minus each need row's mood weight above its from (folk-needs.json), plus the feeling every memory still holds. words: the word for a mood, each band from a mood (points) upward, in rising order (the view and the journal read them; no rule does). scale: the mood points at which a low or high effect applies in full (between, in proportion; beyond, the full value). tilts: worth points an option gains at full low and full high mood. rules: the factor on a body rule (folk-bodies.json rule names) at full low and full high mood. Nothing else reads mood. memory.cap: memories a person keeps; regardUnit: the regard at which a byRegard feeling is as authored. memories: when on happens (folk-ties.json event names), holder (doer or done) remembers it about the other party, the event's detail (the task they were doing, the illness, the study), the god or nothing. feeling: mood points when fresh, x (1 + scale x axis / 1000, at least 0), x regard toward the other / regardUnit with byRegard (losing a loved child weighs more than a distant neighbour; a resented one may weigh the other way), x (low + (1 - low) x need) on act rows. It fades in a straight line to nothing over lasts local days; the memory stays in the person's story until pushed out. keep: how strongly it holds on when the list is full (the weakest, oldest first, leaves; a new memory weaker than all is not kept). A repeat of the same row about the same one refreshes it. kin: bereaved and orphaned rows only, what the dead was to the holder. tilts: while the feeling lasts, worth points on an option, fading with it, x (1 + scale x axis / 1000, at least 0); option same is the task they were doing when they were hurt. text: the words the journal and the life story use ({who}: the one it is about, {what}: the detail); other: the same memory in the words of the one it is about ({holder}: the one who remembers it); no rule reads them. First-pass numbers.",
+  "mood": {
+    "base": 10, "scale": 50, "words": [ { "from": -1000, "word": "miserable" }, { "from": -49, "word": "low" }, { "from": -24, "word": "uneasy" }, { "from": 0, "word": "content" }, { "from": 25, "word": "glad" }, { "from": 50, "word": "joyful" } ],
+    "tilts": [
+      { "option": "rest", "low": 60, "high": 0 },
+      { "option": "visit", "low": 80, "high": 0 },
+      { "option": "teach", "low": -40, "high": 40 },
+      { "option": "court", "low": -40, "high": 30 },
+      { "option": "explore", "low": 0, "high": 30 },
+      { "option": "share-food", "low": 0, "high": 40 },
+      { "option": "give-food", "low": 0, "high": 20 }
+    ],
+    "rules": [
+      { "rule": "foraging", "low": 0.92, "high": 1.05 },
+      { "rule": "gathering", "low": 0.9, "high": 1.05 },
+      { "rule": "building", "low": 0.9, "high": 1.05 },
+      { "rule": "making", "low": 0.9, "high": 1.05 }
+    ]
+  },
+  "memory": { "cap": 8, "regardUnit": 500 },
+  "upbringing": { "share": 0.02, "most": 3 },
+  "memories": [
+    { "id": "lost-partner", "on": "bereaved", "kin": "partner", "holder": "done", "about": "other", "feeling": -20, "byRegard": true, "lasts": 74, "keep": 900, "tilts": [ { "option": "decline-suitor", "amount": 220 }, { "option": "court", "amount": -400 } ], "drift": [ { "axis": "spirit", "amount": 15, "from": 1 } ], "cause": "lost a partner", "text": "lost {who}, their partner", "other": "was mourned by {holder}, their partner" },
+    { "id": "lost-child", "on": "bereaved", "kin": "child", "holder": "done", "about": "other", "feeling": -25, "byRegard": true, "lasts": 74, "keep": 950, "drift": [ { "axis": "spirit", "amount": 15, "from": 1 } ], "cause": "lost a child", "text": "lost {who}, their child", "other": "was mourned by {holder}, their parent" },
+    { "id": "lost-parent", "on": "bereaved", "kin": "parent", "holder": "done", "about": "other", "feeling": -12, "byRegard": true, "lasts": 37, "keep": 700, "text": "lost {who}, their parent", "other": "was mourned by {holder}, their child" },
+    { "id": "lost-sibling", "on": "bereaved", "kin": "sibling", "holder": "done", "about": "other", "feeling": -8, "byRegard": true, "lasts": 25, "keep": 500, "text": "lost {who}, their sibling", "other": "was mourned by {holder}, their sibling" },
+    { "id": "orphaned", "on": "orphaned", "holder": "done", "about": "other", "feeling": -20, "byRegard": true, "lasts": 74, "keep": 950, "text": "was orphaned when {who} died", "other": "left {holder} an orphan" },
+    { "id": "hurt", "on": "injured", "holder": "done", "about": "detail", "feeling": -10, "axis": "bold", "scale": -0.5, "lasts": 8, "keep": 200,
+      "tilts": [ { "option": "same", "amount": -150, "axis": "bold", "scale": -0.8 } ], "drift": [ { "axis": "bold", "amount": -8, "from": 2 } ], "cause": "hurt", "text": "was hurt while {what}" },
+    { "id": "fell-ill", "on": "fellIll", "holder": "done", "about": "detail", "feeling": -8, "lasts": 6, "keep": 150, "text": "fell ill with {what}" },
+    { "id": "recovered", "on": "recovered", "holder": "done", "about": "detail", "feeling": 5, "lasts": 4, "keep": 100, "text": "recovered from {what}" },
+    { "id": "hungry", "on": "unfed", "holder": "done", "about": "none", "feeling": -10, "lasts": 10, "keep": 300,
+      "tilts": [ { "option": "keep-food", "amount": 150 }, { "option": "share-food", "amount": -150 } ], "drift": [ { "axis": "spirit", "amount": -6, "from": 2 } ], "cause": "went hungry", "text": "went hungry" },
+    { "id": "discovered", "on": "discovered", "holder": "done", "about": "detail", "feeling": 8, "lasts": 8, "keep": 200, "text": "worked out which things are {what}" },
+    { "id": "became-parent", "on": "parent", "holder": "done", "about": "other", "feeling": 15, "lasts": 30, "keep": 800, "text": "became a parent of {who}", "other": "was born to {holder}" },
+    { "id": "paired", "on": "partnered", "holder": "doer", "about": "other", "feeling": 15, "lasts": 30, "keep": 850, "text": "paired with {who}", "other": "paired with {holder}" },
+    { "id": "was-courted", "on": "partnered", "holder": "done", "about": "other", "feeling": 15, "lasts": 30, "keep": 850, "text": "paired with {who}", "other": "paired with {holder}" },
+    { "id": "taken-in", "on": "takenIn", "holder": "done", "about": "other", "feeling": 12, "lasts": 50, "keep": 800, "drift": [ { "axis": "good", "amount": 10, "from": 1 }, { "axis": "xeno", "amount": -8, "from": 1 } ], "cause": "taken in", "text": "was taken in by {who}", "other": "took {holder} in" },
+    { "id": "took-in", "on": "takenIn", "holder": "doer", "about": "other", "feeling": 6, "lasts": 20, "keep": 500, "text": "took {who} in", "other": "was taken in by {holder}" },
+    { "id": "robbed", "on": "taken", "holder": "done", "about": "other", "feeling": -10, "lasts": 20, "keep": 600,
+      "tilts": [ { "option": "keep-food", "amount": 80 } ], "drift": [ { "axis": "veng", "amount": 12, "from": 1 }, { "axis": "xeno", "amount": 8, "from": 1 } ], "cause": "robbed", "text": "was robbed by {who}", "other": "robbed {holder}" },
+    { "id": "refused", "on": "refused", "holder": "done", "about": "other", "feeling": -5, "lasts": 6, "keep": 250, "drift": [ { "axis": "veng", "amount": 5, "from": 2 }, { "axis": "xeno", "amount": 5, "from": 2 } ], "cause": "turned away when hungry", "text": "was turned away by {who}", "other": "turned {holder} away" },
+    { "id": "given", "on": "given", "holder": "done", "about": "other", "feeling": 6, "lasts": 8, "keep": 300, "drift": [ { "axis": "good", "amount": 2, "from": 3 }, { "axis": "xeno", "amount": -2, "from": 3 } ], "cause": "fed by others", "text": "was given food by {who}", "other": "fed {holder}" },
+    { "id": "learned", "on": "lesson", "holder": "done", "about": "other", "feeling": 3, "lasts": 6, "keep": 350, "text": "learned from {who}", "other": "taught {holder}" },
+    { "id": "taught", "on": "lesson", "holder": "doer", "about": "other", "feeling": 3, "lasts": 5, "keep": 150, "drift": [ { "axis": "law", "amount": 5, "from": 2 } ], "cause": "taught others", "text": "taught {who}", "other": "learned from {holder}" },
+    { "id": "blessed", "on": "act", "act": "plenty", "need": "food", "low": 0.1, "holder": "done", "about": "god", "feeling": 6, "lasts": 10, "keep": 400, "drift": [ { "axis": "spirit", "amount": 8, "from": 1 } ], "cause": "fed by a god", "text": "was fed by a god's plenty" },
+    { "id": "mended", "on": "act", "act": "mending", "need": "eased", "low": 0, "holder": "done", "about": "god", "feeling": 8, "lasts": 10, "keep": 450, "drift": [ { "axis": "spirit", "amount": 8, "from": 1 } ], "cause": "mended by a god", "text": "was mended by a god" },
+    { "id": "inherited", "on": "inherited", "holder": "done", "about": "other", "feeling": 2, "lasts": 8, "keep": 300, "text": "inherited from {who}", "other": "left an inheritance to {holder}" },
+    { "id": "hosted", "on": "visited", "holder": "done", "about": "other", "feeling": 3, "lasts": 4, "keep": 150, "drift": [ { "axis": "xeno", "amount": -2, "from": 3 } ], "cause": "kept company", "text": "kept company with {who}", "other": "visited {holder}" },
+    { "id": "took", "on": "taken", "holder": "doer", "about": "other", "feeling": 0, "lasts": 1, "keep": 120, "drift": [ { "axis": "law", "amount": -10, "from": 1 }, { "axis": "good", "amount": -8, "from": 1 } ], "cause": "took from others", "text": "took food from {who}", "other": "was robbed by {holder}" },
+    { "id": "gave", "on": "given", "holder": "doer", "about": "other", "feeling": 2, "lasts": 4, "keep": 120, "drift": [ { "axis": "good", "amount": 4, "from": 2 } ], "cause": "gave food", "text": "gave food to {who}", "other": "was fed by {holder}" },
+    { "id": "turned-away", "on": "refused", "holder": "doer", "about": "other", "feeling": 0, "lasts": 1, "keep": 100, "text": "turned {who} away", "other": "was turned away by {holder}" },
+    { "id": "turned-down", "on": "declined", "holder": "done", "about": "other", "feeling": -6, "lasts": 12, "keep": 300, "text": "was turned down by {who}", "other": "turned {holder} down" },
+    { "id": "declined", "on": "declined", "holder": "doer", "about": "other", "feeling": -1, "lasts": 3, "keep": 120, "text": "turned {who} down", "other": "was turned down by {holder}" },
+    { "id": "visited", "on": "visited", "holder": "doer", "about": "other", "feeling": 3, "lasts": 4, "keep": 150, "drift": [ { "axis": "xeno", "amount": -2, "from": 3 } ], "cause": "visited others", "text": "visited {who}", "other": "was visited by {holder}" }
+  ]
+}

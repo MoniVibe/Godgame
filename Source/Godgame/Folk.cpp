@@ -72,8 +72,11 @@ static bool LoadRules(FFolkRules& R,const FString& Folder,FString& Error)
     for(const auto& O:R.Policy.Options){
         int Act=0,Need=INDEX_NONE;
         double Days=0,Tired=0;
-        bool Work=false;
+        bool Work=false,Prompted=false;
         if(const auto* Data=O.Data.Get()){
+            // prompted: on the table only while something the person still feels tilts it (folk-mind.json tilts): no cause, no option.
+            if(Data->HasField(TEXT("prompted"))&&!Data->TryGetBoolField(TEXT("prompted"),Prompted))
+            {Error=FString::Printf(TEXT("folk-situations.json: %s: prompted: needs true or false"),*O.Id);return false;}
             FString Name;
             if(Data->TryGetStringField(TEXT("act"),Name)&&(Act=Named(ActNames,Name))<0){Error=O.Id+TEXT(" act");return false;}
             if(Data->TryGetStringField(TEXT("need"),Name)&&Name!=TEXT("none")&&(Need=R.Mind.Need(Name))<0)
@@ -85,8 +88,8 @@ static bool LoadRules(FFolkRules& R,const FString& Folder,FString& Error)
         const int Index=R.Act.Num();
         if(Act&&X.OptionOf[Act]<0)X.OptionOf[Act]=Index;
         R.Act.Add(EFolkAct(Act));R.Need.Add(int8(Need));R.Days.Add(FMath::RoundToInt(Days));R.Tired.Add(FMath::RoundToInt(Tired));
-        R.Work.Add(Work);R.Lead.Add(uint8(Lead));
-        Ids+=O.Id+TEXT("|");
+        R.Work.Add(Work);R.Lead.Add(uint8(Lead));R.Prompted.Add(Prompted);
+        Ids+=O.Id+(Prompted?TEXT(":prompted|"):TEXT("|"));
     }
     for(int S:{R.Day,R.Surplus,R.Asked,R.Orphan})for(const auto& C:R.Policy.Situations[S].Options)X.Base[C.Option]=C.Worth;
     // An answer names what the neighbour does; the code runs only these acts there.
@@ -1637,6 +1640,7 @@ void FFolkMap::Drift(FSettlement& V,int Slot,int Row,int32 About)
             const int M=Mod(V,F,*Hold)+(Hold->LeanPer&&Lean>0?Lean/Hold->LeanPer:0);
             const auto Got=Rules->Checks.Roll(M,Hold->Dc,Dice);
             Tally().Checks[int(ECheckUse::Hold)][int(Got.Degree)]++;
+            if(Checked)Checked(V,F,ECheckUse::Hold,Got.Degree,Got.Margin);
             Amount=FMath::RoundToInt(D.Amount*Hold->Of(Got.Degree).Drift);
             Tally().Roll[int(Amount==0||FMath::Sign(Amount)==FMath::Sign(D.Amount)&&FMath::Abs(Amount)<FMath::Abs(D.Amount)?EFolkRoll::Held:
                 FMath::Sign(Amount)!=FMath::Sign(D.Amount)?EFolkRoll::Hardened:EFolkRoll::Yielded)]++;
@@ -2005,9 +2009,14 @@ int FFolkMap::Victim(const FSettlement& V,int Slot,EFolkAct Act) const
     const int Row=X.SeekOf[int(Act)]>=0?X.SeekOf[int(Act)]:X.SeekOf[int(EFolkAct::Seize)];
     const auto& F=V.Folk[Slot];
     if(Row<0||!(F.Flags&FFolk::TieFlag))return INDEX_NONE;
+    // Read once per seek row while a decision is weighed (taking and taking by force may share one).
+    const bool Peek=Here.PeekFor==&F;
+    int* Cached=Peek?(Row==Here.Peek.VictimRow[0]?&Here.Peek.Victim[0]:Row==Here.Peek.VictimRow[1]?&Here.Peek.Victim[1]:nullptr):nullptr;
+    if(Cached)return *Cached;
     const auto& S=X.Seeks[Row];
     const double Prestige=S.Standing*StandingWeight(F)*1000./X.StandingUnit;
     int Best=INDEX_NONE,Score=0;
+    const bool Shy=Shuns(V,F,0);
     for(const auto& T:V.TiesOf(F.Life.Id)){
         const int O=T.Slot;
         if(TieKind(T.Target)!=ETieTarget::Person||T.Strength>=0||!Linked(V,int16(O),T.Target))continue;
@@ -2015,9 +2024,10 @@ int FFolkMap::Victim(const FSettlement& V,int Slot,EFolkAct Act) const
         if(!Adult(G)||G.Food<X.TakeFromDays*Daily(G)||O==F.Partner||O==F.Mother||O==F.Sire||O==F.Kept||
            G.Life.Parent==F.Life.Id||G.Father==F.Life.Id||G.Keeper==F.Life.Id)continue;
         const int Q=FMath::RoundToInt(S.Regard*Regard(V,F,G.Life.Id,O)+Prestige*G.Standing);
-        if(Q>S.Least||(Best>=0&&Q>=Score)||Shuns(V,F,G.Life.Id))continue;
+        if(Q>S.Least||(Best>=0&&Q>=Score)||(Shy&&Shuns(V,F,G.Life.Id)))continue;
         Best=O;Score=Q;
     }
+    if(Peek)for(int K=0;K<2;K++)if(Here.Peek.VictimRow[K]<0){Here.Peek.VictimRow[K]=Row;Here.Peek.Victim[K]=Best;break;}
     return Best;
 }
 // ---- Intent and attempt (folk-checks.json): one check, read through these few helpers. ----
@@ -2065,6 +2075,9 @@ int FFolkMap::Wronged(const FSettlement& V,const FFolk& F,int* Felt) const
     // The strongest wrong still felt against a living person one holds a tie toward (a memory row marked wrong).
     const auto& Mind=Catalogue().Mind;
     if(!(F.Flags&FFolk::MemoryFlag)||Day>=F.FeltUntil)return INDEX_NONE;
+    // Read once while a decision is weighed (the look scope): confronting, letting go, driving off and the grudge need ask alike.
+    const bool Peek=Here.PeekFor==&F;
+    if(Peek&&Here.Peek.Wronged!=-2){if(Felt)*Felt=Here.Peek.WrongFelt;return Here.Peek.Wronged;}
     int Best=INDEX_NONE,Most=0;
     for(const auto& M:V.MemoriesOf(F.Life.Id)){
         if(!Mind.Memories[M.Row].Wrong)continue;
@@ -2074,6 +2087,7 @@ int FFolkMap::Wronged(const FSettlement& V,const FFolk& F,int* Felt) const
         if(S<0)continue;
         Best=S;Most=Now;
     }
+    if(Peek){Here.Peek.Wronged=Best;Here.Peek.WrongFelt=Most;}
     if(Felt)*Felt=Most;
     return Best;
 }
@@ -2081,7 +2095,8 @@ bool FFolkMap::Shuns(const FSettlement& V,const FFolk& F,int32 Id) const
 {
     const auto& Mind=Catalogue().Mind;
     if(!Mind.Shuns||!(F.Flags&FFolk::MemoryFlag)||Day>=F.FeltUntil)return false;
-    for(const auto& M:V.MemoriesOf(F.Life.Id))if(M.About==Id&&Mind.Memories[M.Row].Shun&&Felt(F,M))return true;
+    // Id 0: whether they keep away from anyone at all.
+    for(const auto& M:V.MemoriesOf(F.Life.Id))if((!Id||M.About==Id)&&Mind.Memories[M.Row].Shun&&Felt(F,M))return true;
     return false;
 }
 bool FFolkMap::Lesson(FSettlement& V,int Teacher,int Learner,FRandomStream& Dice)
@@ -2135,7 +2150,7 @@ void FFolkMap::Trouble(FSettlement& V,int Slot,int Other,EFolkAct Act,FRandomStr
     case EFolkAct::Confront:{
         // Facing the one who wronged you: they answer through SoulSketcher (make it good, or stand their ground), swayed by the
         // confronter's persuasion. Standing their ground comes to blows: an opposed fight whose losing degrees are injuries.
-        Tally().Roll[int(EFolkRoll::Confronts)]++;
+        Tally().Roll[int(EFolkRoll::Confronts)]++;V.Today.Confronts++;
         const int Pick=Rules->Confronted>=0?Answer(V,Other,Rules->Confronted,Slot,&Dice):INDEX_NONE;
         if(Pick>=0&&Rules->Act[Pick]==EFolkAct::Amends){
             const double Back=FMath::Max(0.,FMath::Min<double>(O.Food-Rules->Ties.TakeLeaveDays*Daily(O),Rules->Ties.TakeDays*Daily(F)));
@@ -2145,7 +2160,7 @@ void FFolkMap::Trouble(FSettlement& V,int Slot,int Other,EFolkAct Act,FRandomStr
             break;
         }
         const auto* C=K.Find(ECheckUse::Fight);
-        const auto Got=Contest(V,F,O,*C,-1,Dice);
+        const auto Got=Contest(V,F,O,*C,-1,Dice);V.Today.Fights++;
         const auto& D=C->Of(Got.Degree);
         const bool Won=Got.Degree>=EDegree::Success;
         if(Won){
@@ -2169,7 +2184,7 @@ void FFolkMap::Trouble(FSettlement& V,int Slot,int Other,EFolkAct Act,FRandomStr
         // Driving someone off: an opposed check; driven off, they keep away (the driven-off row shuns).
         Tally().Roll[int(EFolkRoll::Drives)]++;
         const auto* C=K.Find(ECheckUse::Drive);
-        const auto Got=Contest(V,F,O,*C,-1,Dice);
+        const auto Got=Contest(V,F,O,*C,-1,Dice);V.Today.Fights++;
         const auto& D=C->Of(Got.Degree);
         if(Got.Degree>=EDegree::Success){
             Tally().Roll[int(EFolkRoll::DrivenOff)]++;
@@ -2259,7 +2274,8 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
     }
     case EFolkAct::Court:{
         const int Least=Years(L.CourtYears);
-        auto Fits=[&](const FFolk& C){return C.Sex!=F.Sex&&C.Partner<0&&BodyAge(C)>=Least&&!Busy(C)&&!Kin(V,F,C)&&!Shuns(V,F,C.Life.Id);};
+        const bool Shy=Shuns(V,F,0); // keeps away from anyone at all (one pass; each candidate is checked only then)
+        auto Fits=[&](const FFolk& C){return C.Sex!=F.Sex&&C.Partner<0&&BodyAge(C)>=Least&&!Busy(C)&&!Kin(V,F,C)&&!(Shy&&Shuns(V,F,C.Life.Id));};
         int Other=Seek(V,Slot,EFolkAct::Court,Fits);
         if(Other<0)Other=Search(Fits,TArrayView<const int16>());
         if(Other<0)return false;
@@ -2282,19 +2298,20 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
         // Household first, then a few sampled neighbours with food to spare. An orphan's neighbour
         // first decides whether to take the child in; otherwise, or after leaving it, whether to give.
         // Door to door: each neighbour asked answers for themselves; the walk stops at the first who helps.
-        Tally().Asks++;
+        Tally().Asks++;V.Today.Asks++;
         const bool Orphan=!Adult(F)&&!Provided(V,F);
         const int16 Home[]={F.Partner,F.Mother,F.Sire,F.Kept};
         bool Helped=false;
         const auto& X=Rules->Ties;
         int16 Asked[16];int AskedCount=0; // with ties, nobody is asked twice in one walk
+        const bool Shy=Shuns(V,F,0);
         auto Spare=[&](const FFolk& G){return Adult(G)&&G.Food>=L.AskSpareDays*Daily(G);};
         auto Ask=[&](int Other){
             auto& G=V.Folk[Other];
             if(Other==Slot||!G.Alive()||!Spare(G))return false;
             if(X.Active){
                 for(int K=0;K<AskedCount;K++)if(Asked[K]==Other)return false;
-                if(Regard(V,F,G.Life.Id,Other)<X.AskFloor||Shuns(V,F,G.Life.Id))return false; // nobody asks someone they resent or keep away from
+                if(Regard(V,F,G.Life.Id,Other)<X.AskFloor||(Shy&&Shuns(V,F,G.Life.Id)))return false; // nobody asks someone they resent or keep away from
                 if(AskedCount<int(UE_ARRAY_COUNT(Asked)))Asked[AskedCount++]=int16(Other);
             }
             if(Orphan){
@@ -2342,7 +2359,7 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
             const auto& D=C->Of(R.Degree);
             const bool Watching=G.Days&&G.Option!=NoOption&&Rules->Act[G.Option]==EFolkAct::Watch;
             if(D.Yield<=0){
-                Tally().Roll[int(EFolkRoll::Foiled)]++;
+                Tally().Roll[int(EFolkRoll::Foiled)]++;V.Today.Foiled++;
                 if(Watching)Tally().Roll[int(EFolkRoll::FoiledWatching)]++;
                 G.Flags|=EventFlag;
                 Happen(V,ETieEvent::Foiled,Slot,Best);
@@ -2352,7 +2369,7 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
             Got=FMath::Min(G.Food-X.TakeLeaveDays*Daily(G),X.TakeDays*Daily(F)*D.Yield);
             if(Got<=0)return false;
         }
-        G.Food-=float(Got);F.Food+=float(Got);Tally().Takes++;
+        G.Food-=float(Got);F.Food+=float(Got);Tally().Takes++;V.Today.Takes++;
         G.Flags|=EventFlag; // the one taken from knows who did it
         Note(V,EFolkEvent::Taken,F.Life.Id,0,G.Life.Id,float(Got));
         Happen(V,ETieEvent::Taken,Slot,Best);
@@ -2370,17 +2387,17 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
         const double Got=FMath::Max(0.,FMath::Min(G.Food-X.TakeLeaveDays*Daily(G),X.TakeDays*Daily(F)*D.Yield));
         G.Flags|=EventFlag;
         if(Got>0){
-            G.Food-=float(Got);F.Food+=float(Got);Tally().Roll[int(EFolkRoll::Forced)]++;
+            G.Food-=float(Got);F.Food+=float(Got);Tally().Roll[int(EFolkRoll::Forced)]++;V.Today.Takes++;
             Note(V,EFolkEvent::Taken,F.Life.Id,1,G.Life.Id,float(Got));
             Happen(V,ETieEvent::Forced,Slot,Best);
             Kin(V,Best,Slot,ETieEvent::Forced);
-        }else{Tally().Roll[int(EFolkRoll::ForceFoiled)]++;Happen(V,ETieEvent::Foiled,Slot,Best);}
+        }else{Tally().Roll[int(EFolkRoll::ForceFoiled)]++;V.Today.Foiled++;Happen(V,ETieEvent::Foiled,Slot,Best);}
         F.Option=uint8(Option);F.Days=uint8(FMath::Clamp(Days,1,255));
         if(C->Injury>=0&&D.Hurt>=1&&G.Alive()){Tally().Roll[int(EFolkRoll::FightHurts)]++;Injure(V,Best,Adult(G),Dice,C->Injury,-1);}
         if(C->Injury>=0&&D.Harm>=1&&F.Alive()){Tally().Roll[int(EFolkRoll::FightHurts)]++;Injure(V,Slot,true,Dice,C->Injury,Option);}
         return true;
     }
-    case EFolkAct::Watch: Tally().Roll[int(EFolkRoll::Watches)]++;break;
+    case EFolkAct::Watch: Tally().Roll[int(EFolkRoll::Watches)]++;V.Today.Watches++;break;
     case EFolkAct::Confront: case EFolkAct::Forgive: case EFolkAct::Drive:
         // The deed is done when the day is: the one in mind is who Urgency found.
         if(Subject<0||!V.Folk.IsValidIndex(Subject))return false;
@@ -2390,10 +2407,11 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
         // Whom to keep company with: the ties file's visit row first (those held dear), then a few sampled neighbours
         // outside the household whom the visitor does not resent. The host is not taken from their own day.
         const int16 Home[]={F.Partner,F.Mother,F.Sire,F.Child,F.Kept};
+        const bool Shy=Shuns(V,F,0);
         auto Fits=[&](const FFolk& C){
             const int O=int(&C-V.Folk.GetData());
             for(int16 H:Home)if(H==O)return false;
-            return O!=Slot&&C.Alive()&&!Busy(C)&&!Shuns(V,F,C.Life.Id);
+            return O!=Slot&&C.Alive()&&!Busy(C)&&!(Shy&&Shuns(V,F,C.Life.Id));
         };
         int Other=Seek(V,Slot,EFolkAct::Visit,Fits);
         if(Other<0)Other=Search([&](const FFolk& C){return Fits(C)&&Regard(V,F,C.Life.Id,int(&C-V.Folk.GetData()))>=0;},TArrayView<const int16>());
@@ -2417,27 +2435,31 @@ void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
         FFolkTilts Mem;TakeStock(V,F,Mem); // mood and felt memories, one pass
         const bool Grown=Adult(F)&&!Unable(F); // children and those whose bodies cannot work are offered no work
         // Notice and judge (folk-checks.json): an option reaches SoulSketcher only if the person notices it (a Senses check
-        // against how plain it is, need lowering the bar), at the worth they judge it (a Wits check sets the error). The
-        // modifiers are read once per decision; each check is one draw.
+        // against how plain it is, need lowering the bar), at the worth they judge it (a Wits check sets the error). One
+        // notice roll a decision (one draw: how alert the person is as they weigh the day), read against each option's own
+        // difficulty; each judged option its own roll (one draw each), so misjudgements of different options are independent.
         const auto& K=Rules->Checks;
         const auto* Notice=K.Find(ECheckUse::Notice);
         const auto* Judge=K.Find(ECheckUse::Judge);
-        int Sees=MAX_int32,Weighs=MAX_int32;
+        int Sees=MAX_int32,Weighs=MAX_int32,SeeDie=0;
         for(const auto& C:Rules->Policy.Situations[Rules->Day].Options){
             if(Rules->Work[C.Option]&&!Grown)continue;
             Subjects[C.Option]=INDEX_NONE;
             const int Urge=Urgency(V,F,C.Option,Subjects[C.Option]);
             if(Urge<0)continue;
             // Group ties tilt it; so do the mood and what the person still feels about their past (folk-mind.json).
-            int Worth=FMath::Clamp(Scaled(C.Worth,Urge)+Shift(V,F,C.Option,INDEX_NONE)+Tilt(F,C.Option,Mem),0,1000);
+            // Unnoticed options cost nothing more: noticing comes before the worth is weighed.
             if(Notice&&K.NoticeDc[C.Option]>=0){
-                if(Sees==MAX_int32)Sees=Mod(V,F,*Notice);
-                const auto R=K.Roll(Sees,K.NoticeDc[C.Option]-K.NeedEase*Urge/1000,Dice);
+                if(Sees==MAX_int32){Sees=Mod(V,F,*Notice);SeeDie=Dice.RandRange(1,K.Die);}
+                const auto R=K.Read(SeeDie,Sees,K.NoticeDc[C.Option]-K.NeedEase*Urge/1000);
                 Tally().Checks[int(ECheckUse::Notice)][int(R.Degree)]++;
                 if(Checked)Checked(V,F,ECheckUse::Notice,R.Degree,R.Margin);
                 if(R.Degree<EDegree::Success){Tally().Roll[int(EFolkRoll::Unnoticed)]++;continue;}
                 Tally().Roll[int(EFolkRoll::Noticed)]++;
             }
+            const int Tilted=Tilt(F,C.Option,Mem);
+            if(Rules->Prompted[C.Option]&&!Tilted)continue;
+            int Worth=FMath::Clamp(Scaled(C.Worth,Urge)+Shift(V,F,C.Option,INDEX_NONE)+Tilted,0,1000);
             if(Judge&&K.Judged[C.Option]){
                 if(Weighs==MAX_int32)Weighs=Mod(V,F,*Judge);
                 const auto R=K.Roll(Weighs,Judge->Dc,Dice);
@@ -2708,6 +2730,7 @@ void FFolkMap::Live(FSettlement& V,FFolkDayPart& Part)
     const auto& L=FolkLaw;
     Part.Dice=FRandomStream(int32(V.Key+uint32(Day)*0x9e3779b9u));
     FRandomStream& Dice=Part.Dice;
+    V.Today={};
     const int YearDay=Day%DaysPerYear;
     const double C=V.Climate[YearDay*FFolkLaw::ClimateSamples/DaysPerYear];
     // Standing forage regrows with the logistic shape of range grass while it is warm enough to grow.

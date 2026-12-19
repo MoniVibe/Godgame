@@ -42,6 +42,8 @@ struct FRollsRun
     int Salts=0,Years=0;
     // c. Stats now matter: food a forage day, lessons and discoveries per person-year, by stat tenth.
     double ForageGot[10]{},ForageDays[10]{},Lessons[10]{},Discoveries[10]{},WitsYears[10]{};
+    // c. Callings at the end: per village, how many distinct callings the living hold and the share of the commonest.
+    double Distinct=0,Commonest=0;int Villages=0;FString TopCalling;TMap<FString,int> Tops;
     // d. Notice and judge.
     double Seen[10]{},Missed[10]{},Error[10]{},Judged[10]{};
     int64 Audited=0,Same=0;
@@ -49,7 +51,7 @@ struct FRollsRun
     int64 Picks[4][5][3]{},Decisions[5][3]{}; // confront, drive-off, take-by-force, take-food
     int64 Roll[int(EFolkRoll::Count)]{};
     int64 Checks[int(ECheckUse::Count)][int(EDegree::Count)]{};
-    int64 Wrongs=0,Ended[4]{}; // wrongs formed; ended by payback, made good, let go, driven off
+    int64 Wrongs=0,Refreshed=0,Ended[4]{},Felt=0; // wrongs formed and repeated; endings by payback, made good, let go, driven off; wrongs still felt at the end
     double Turn[4][SoulAxes]{};int64 TurnN[4]{}; // drift landed per axis by how the wrong ended (paid back, made good, justice denied, let go)
     int64 FightDeaths=0,Deaths[int(EDeath::Count)]{};double PersonYears=0;
     // f. Pick shares by axis tercile: decisions and picks per axis, tercile and option.
@@ -110,7 +112,7 @@ void RunRolls(FFolkMap& M,int Days,FRollsRun& R)
         }
         M.Later(V,[&R,K]{R.Ended[K]++;});
     };
-    M.Remembered=[&](const FSettlement& V,const FFolkMemory& Mem,bool Refreshed){if(!Refreshed&&Wrong(Mem.Row))M.Later(V,[&R]{R.Wrongs++;});};
+    M.Remembered=[&](const FSettlement& V,const FFolkMemory& Mem,bool Again){if(Wrong(Mem.Row))M.Later(V,[&R,Again]{(Again?R.Refreshed:R.Wrongs)++;});};
     // How the wronged turn: the drift each ending's memory row lands, by axis.
     const int TurnRow[4]={Rules.Mind.Memories.IndexOfByPredicate([](const FMemoryRow& X){return X.Id==TEXT("paid-back");}),
         Rules.Mind.Memories.IndexOfByPredicate([](const FMemoryRow& X){return X.Id==TEXT("made-good");}),
@@ -145,6 +147,14 @@ void RunRolls(FFolkMap& M,int Days,FRollsRun& R)
             R.PersonYears+=double(RollsLab.Sample)/M.DaysPerYear;
         }
     }
+    for(const auto& V:M.Villages){
+        TMap<FString,int> Count;int Called=0;
+        for(const auto& F:V.Folk)if(F.Alive()){const FString C=FolkCalling(Rules,F);if(!C.IsEmpty()){Count.FindOrAdd(C)++;Called++;}}
+        if(!Called)continue;
+        int Most=0;FString Which;for(const auto& C:Count)if(C.Value>Most){Most=C.Value;Which=C.Key;}
+        R.Distinct+=Count.Num();R.Commonest+=double(Most)/Called;R.Villages++;R.Tops.FindOrAdd(Which)++;
+    }
+    for(const auto& V:M.Villages)for(const auto& F:V.Folk)if(F.Alive()&&(F.Flags&FFolk::MemoryFlag))for(const auto& Mem:V.MemoriesOf(F.Life.Id))R.Felt+=Wrong(Mem.Row)&&M.Felt(F,Mem)<0;
     for(int K=0;K<int(EFolkRoll::Count);K++)R.Roll[K]+=M.Stats.Roll[K]-Before.Roll[K];
     for(int U=0;U<int(ECheckUse::Count);U++)for(int D=0;D<int(EDegree::Count);D++)R.Checks[U][D]+=M.Stats.Checks[U][D]-Before.Checks[U][D];
     M.Worked=nullptr;M.Checked=nullptr;M.Marked=nullptr;M.Dying=nullptr;M.Happened=nullptr;M.Remembered=nullptr;M.Drifted=nullptr;M.Audit=nullptr;
@@ -156,6 +166,11 @@ void LogRolls(const FString& Label,const FRollsRun& R,const FFolkRules& Rules)
     UE_LOG(LogTemp,Display,TEXT("Folk rolls %s c_forage_per_day_by_senses_might_tenth%s"),*Label,*Row(R.ForageGot,R.ForageDays));
     UE_LOG(LogTemp,Display,TEXT("Folk rolls %s c_lessons_per_person_year_by_wits_tenth%s"),*Label,*Row(R.Lessons,R.WitsYears));
     UE_LOG(LogTemp,Display,TEXT("Folk rolls %s c_discoveries_per_100_person_years_by_wits_tenth%s"),*Label,*Row(R.Discoveries,R.WitsYears,100.));
+    {
+        FString Tops;for(const auto& T:R.Tops)Tops+=FString::Printf(TEXT(" %s=%d"),*T.Key,T.Value);
+        UE_LOG(LogTemp,Display,TEXT("Folk rolls %s c_callings villages=%d distinct_per_village=%.2f commonest_share=%.3f commonest_by_village:%s"),*Label,R.Villages,
+            R.Villages?R.Distinct/R.Villages:0.,R.Villages?R.Commonest/R.Villages:0.,*Tops);
+    }
     double Offered[10];for(int T=0;T<10;T++)Offered[T]=R.Seen[T]+R.Missed[T];
     UE_LOG(LogTemp,Display,TEXT("Folk rolls %s d_unnoticed_share_by_senses_tenth%s"),*Label,*Row(R.Missed,Offered));
     UE_LOG(LogTemp,Display,TEXT("Folk rolls %s d_judging_error_points_by_wits_tenth%s"),*Label,*Row(R.Error,R.Judged));
@@ -183,8 +198,8 @@ void LogRolls(const FString& Label,const FRollsRun& R,const FFolkRules& Rules)
         }
         UE_LOG(LogTemp,Display,TEXT("Folk rolls %s e_picks_by_starter_tercile %s:%s"),*Label,TroubleNames[O],*S);
     }
-    UE_LOG(LogTemp,Display,TEXT("Folk rolls %s e_wrongs formed=%lld ended_by_payback=%lld made_good=%lld let_go=%lld driven_off=%lld left=%lld"),*Label,R.Wrongs,
-        R.Ended[0],R.Ended[1],R.Ended[2],R.Ended[3],R.Wrongs-R.Ended[0]-R.Ended[1]-R.Ended[2]-R.Ended[3]);
+    UE_LOG(LogTemp,Display,TEXT("Folk rolls %s e_wrongs formed=%lld repeated=%lld endings_by_payback=%lld made_good=%lld let_go=%lld driven_off=%lld still_felt_at_end=%lld"),*Label,R.Wrongs,
+        R.Refreshed,R.Ended[0],R.Ended[1],R.Ended[2],R.Ended[3],R.Felt);
     const TCHAR* TurnNames[]={TEXT("paid_back"),TEXT("made_good"),TEXT("justice_denied"),TEXT("let_go")};
     for(int K=0;K<4;K++){
         FString S;for(int A=0;A<SoulAxes;A++)if(R.Turn[K][A])S+=FString::Printf(TEXT(" %s=%+.0f"),*FolkPoleWord(A,R.Turn[K][A]>0),FMath::Abs(R.Turn[K][A]));
@@ -283,7 +298,7 @@ bool FFolkRollsCheck::RunTest(const FString& Params)
             {0,TEXT("\"against\": \"guard\""),TEXT("\"against\": \"guards\""),TEXT("folk-checks.json: take: against: unknown check guards")},
             {0,TEXT("{ \"option\": \"study\", \"dc\": 8 }"),TEXT("{ \"option\": \"studying\", \"dc\": 8 }"),TEXT("folk-checks.json: notice 0: option: unknown option studying")},
             {0,TEXT("\"criticalSuccess\": { \"drift\": -0.5 }"),TEXT("\"criticalSuccess\": { \"drift\": -1.5 }"),TEXT("folk-checks.json: hold criticalSuccess: drift:")},
-            {0,TEXT("\"failure\": { \"yield\": 0.6 }, \"success\": { \"yield\": 1.3, \"harm\": 0.4 }"),TEXT("\"failure\": { \"yield\": 0.6 }, \"succes\": { \"yield\": 1.3, \"harm\": 0.4 }"),TEXT("folk-checks.json: forage: degrees: unknown degree succes")},
+            {0,TEXT("\"success\": { \"yield\": 1.6, \"harm\": 0.4 }"),TEXT("\"succes\": { \"yield\": 1.6, \"harm\": 0.4 }"),TEXT("folk-checks.json: forage: degrees: unknown degree succes")},
             {0,TEXT("\"injury\": \"fight\","),TEXT("\"injury\": \"brawl\","),TEXT("folk-checks.json: force: injury: unknown injury row brawl")},
             {0,TEXT("\"dice\": { \"die\": 20"),TEXT("\"dice\": { \"die\": 1"),TEXT("folk-checks.json: dice: die:")},
             {1,TEXT("\"source\": \"grudge\", \"full\": 12"),TEXT("\"source\": \"grudge\", \"full\": 0"),TEXT("folk-needs.json: grudge: full:")},
@@ -363,6 +378,18 @@ bool FFolkRollsCheck::RunTest(const FString& Params)
         bool Ordered=true;
         for(const auto& R:K.Rows){if(R.Use==ECheckUse::Hold)continue;for(int D=1;D<4;D++)Ordered&=R.Degree[D].Yield>=R.Degree[D-1].Yield;}
         TestTrue(TEXT("Every row's yield never falls as the degree rises"),Ordered);
+        // The day's per-village counts (for the history panel) add up to the map's own tallies, day by day.
+        const FFolkStats Was=M.Stats;
+        int64 Asks=0,Takes=0,Watches=0,Confronts=0;
+        for(int D=0;D<Year/2;D++){
+            M.Advance(M.Day+1);
+            for(const auto& V:M.Villages){Asks+=V.Today.Asks;Takes+=V.Today.Takes;Watches+=V.Today.Watches;Confronts+=V.Today.Confronts;}
+        }
+        const int64 WantTakes=(M.Stats.Takes-Was.Takes)+(M.Stats.Roll[int(EFolkRoll::Forced)]-Was.Roll[int(EFolkRoll::Forced)]);
+        UE_LOG(LogTemp,Display,TEXT("Folk rolls day_counts asks=%lld/%lld takes=%lld/%lld watches=%lld/%lld confronts=%lld/%lld"),Asks,int64(M.Stats.Asks-Was.Asks),Takes,WantTakes,
+            Watches,int64(M.Stats.Roll[int(EFolkRoll::Watches)]-Was.Roll[int(EFolkRoll::Watches)]),Confronts,int64(M.Stats.Roll[int(EFolkRoll::Confronts)]-Was.Roll[int(EFolkRoll::Confronts)]));
+        TestTrue(TEXT("Each village's day counts add up to the map's tallies"),Asks==M.Stats.Asks-Was.Asks&&Takes==WantTakes&&
+            Watches==M.Stats.Roll[int(EFolkRoll::Watches)]-Was.Roll[int(EFolkRoll::Watches)]&&Confronts==M.Stats.Roll[int(EFolkRoll::Confronts)]-Was.Roll[int(EFolkRoll::Confronts)]);
     }
 
     // j. Cost per part (-FolkRollsCost): a day at 10,000, best of three, one worker and every worker, against NoRolls.
@@ -377,15 +404,27 @@ bool FFolkRollsCheck::RunTest(const FString& Params)
         const int CostDays=Maps[0].DaysPerYear;
         for(const int Threads:{1,0}){
             double Best[UE_ARRAY_COUNT(Parts)];for(double& B:Best)B=1e9;
+            FFolkStats Work[UE_ARRAY_COUNT(Parts)];int Alive[UE_ARRAY_COUNT(Parts)]{},Memories[UE_ARRAY_COUNT(Parts)]{},Happened[UE_ARRAY_COUNT(Parts)]{};
             for(int Run=0;Run<3;Run++)for(int I=0;I<Maps.Num();I++){
                 FFolkMap Timed=Maps[I];
                 if(Threads)Timed.Threads=Threads;
                 const double T0=FPlatformTime::Seconds();
                 Timed.Advance(CostDays);
                 Best[I]=FMath::Min(Best[I],(FPlatformTime::Seconds()-T0)*1000./CostDays);
+                if(!Run){
+                    Work[I]=Timed.Stats;Alive[I]=Timed.Living();
+                    for(const auto& V:Timed.Villages)Memories[I]+=V.Memories.Num();
+                    for(int64 H:Timed.Stats.Happened)Happened[I]+=int(H);
+                }
             }
             for(int I=0;I<Maps.Num();I++)UE_LOG(LogTemp,Display,TEXT("Folk rolls cost %s %s best_ms_per_day=%.4f added_over_previous=%+.4f guard=%.2f folk=%d"),
                 Threads?TEXT("one_worker"):TEXT("every_worker"),Parts[I],Best[I],I?Best[I]-Best[I-1]:0.,Threads?FolkLaw.DayWorkBudgetMs:FolkLaw.DayBudgetMs,Maps[I].Living());
+            // What the year did in each part (the work a timed day does depends on it).
+            if(Threads)for(int I=0;I<Maps.Num();I++){
+                int64 Checks=0;for(const auto& U:Work[I].Checks)for(int64 X:U)Checks+=X;
+                UE_LOG(LogTemp,Display,TEXT("Folk rolls cost year %s living_at_end=%d decisions=%lld offers=%lld checks=%lld events=%d remembered=%lld memories_at_end=%d visits=%lld asks=%lld"),
+                    Parts[I],Alive[I],Work[I].Decisions,Work[I].Offers,Checks,Happened[I],Work[I].Remembered,Memories[I],Work[I].Visits,Work[I].Asks);
+            }
         }
     }
 

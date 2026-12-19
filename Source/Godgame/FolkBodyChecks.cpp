@@ -428,6 +428,9 @@ bool FFolkBodyCheck::RunTest(const FString& Params)
             bool Ok=true;FString Line;
             for(int S=0;S<int(EFolkScale::Count);S++)if(Expect[S]){
                 const double X=Recorded(Plain,EFolkScale(S)),Y=Recorded(Forced,EFolkScale(S));
+                // Making with a make check row (folk-checks.json) reads the body through the check's stats (Finesse from
+                // handling), never also through the scale: the FolkRolls gate proves the check moves with the stat.
+                if(S==int(EFolkScale::Making)&&FFolkRules::Shared().Checks.Find(ECheckUse::Make)){Line+=TEXT(" record7 by_check");continue;}
                 Ok&=Expect[S]>0?Y>X:Y<X;
                 Line+=FString::Printf(TEXT(" record%d %.5g>%.5g"),S,X,Y);
             }

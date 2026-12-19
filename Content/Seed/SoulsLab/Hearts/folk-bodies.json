@@ -85,6 +85,7 @@
     { "id": "make", "act": "make", "perYear": 0.06, "severity": [0.05, 0.9], "parts": { "hands": 1.5, "eyes": 0.6, "arms": 0.3 } },
     { "id": "explore", "act": "explore", "perYear": 0.2, "severity": [0.05, 1], "parts": { "legs": 1, "feet": 1, "arms": 0.6, "hands": 0.6, "brain": 0.3, "lungs": 0.2, "heart": 0.2 } },
     { "id": "child", "act": "child", "perYear": 0.2, "severity": [0.03, 1], "parts": { "*": 1 } },
+    { "id": "fight", "act": "force", "perYear": 0, "severity": [0.05, 0.8], "parts": { "arms": 1, "hands": 1, "legs": 0.5, "spine": 0.4, "eyes": 0.3, "brain": 0.3 } },
     { "id": "any", "act": "any", "perYear": 0.03, "severity": [0.03, 1], "parts": { "*": 1 } }
   ],
   "wear": [
