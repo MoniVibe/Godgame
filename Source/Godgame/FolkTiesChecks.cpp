@@ -269,7 +269,8 @@ void Tell(FVillageBook& C,const FFolkMap& M,const FSettlement& V,const FFolkEven
     case EFolkEvent::Refused:{
         const int S=SlotOf(V,E.Who),A=SlotOf(V,E.Whom);
         const int R=S>=0?M.Regard(V,V.Folk[S],E.Whom,A):0;
-        C.Line(FString::Printf(TEXT("  Day %d: %s refused %s food (regard %d)."),E.Day,*Who(M,V,E.Who),*Who(M,V,E.Whom),R));
+        const FString How=R==X.Base[int(ETieKin::Village)]?FString(TEXT("no more than neighbours")):FString::Printf(TEXT("regard %d"),R);
+        C.Line(FString::Printf(TEXT("  Day %d: %s refused %s food (%s)."),E.Day,*Who(M,V,E.Who),*Who(M,V,E.Whom),*How));
         break;
     }
     case EFolkEvent::Taken:{
