@@ -50,7 +50,7 @@ Build order, one step per brief (do only the step your brief names): lives that 
 ## Build and prove
 
 ```powershell
-& 'C:\Program Files\Epic Games\UE_5.8\Engine\Build\BatchFiles\Build.bat' GodgameEditor Win64 Development '-Project=C:\Users\shonh\Documents\Codex\2026-12-15\do-you-see-godgame-its-a\outputs\Godgame\Godgame.uproject' -WaitMutex
+& 'C:\Program Files\Epic Games\UE_5.8\Engine\Build\BatchFiles\Build.bat' GodgameEditor Win64 Development '-Project=C:\dev\Godgame\Godgame\Godgame.uproject' -WaitMutex
 ```
 
 Tests are Unreal automation tests named `Godgame.Genesis.*` and run headless on the Genesis map with `UnrealEditor-Cmd.exe ... /Game/Hearth/Genesis -game -unattended -nullrhi -nosound -nop4 "-ExecCmds=Automation RunTests <names joined by +>" "-TestExit=Automation Test Queue Empty"`. `Tools\Verify.ps1` runs the standing set; add a new standing test to its list. A new system is done when it has such a test, is in `Verify.ps1`, and has a README section with how to run it and what was measured.
@@ -58,7 +58,9 @@ Tests are Unreal automation tests named `Godgame.Genesis.*` and run headless on 
 ## Working rules
 
 - Headless only. Never open a visible editor or game window, never send real mouse or key input, never capture the desktop. Tests use `-nullrhi`; films use `Tools\capture.py`, which renders offscreen.
-- One Unreal process at a time on this PC, and one writer in this checkout at a time. Do not clone the project or its `Intermediate`, `Binaries` or `Saved` folders.
+- Where things live: the game's home is `C:\dev\Godgame\`. `Godgame\` inside it is this repository, the main checkout. `FirstLight\` (the packaged Windows player), `Tide\` and `Radiation\` (films, stills and measurements) sit beside it; the README and `Tools\capture.py` reach them with `../`, so they must stay beside every checkout.
+- One writer per checkout. A second builder lane, when one runs, is a git worktree beside the main checkout (`C:\dev\Godgame\Godgame-view\`) with its own `Intermediate`, `Binaries` and `Saved`; only the main Claude session creates or removes it. Never copy those folders between checkouts.
+- Always build with `-WaitMutex`, so two lanes never compile at once. Before starting an Unreal process, check that at least 4 GB of memory is free and wait if not.
 - Literal absolute paths in every command that writes, moves or deletes. No `~`, `%TEMP%`, `$env:`, relative paths or globs as write targets.
 - Git: the main Claude session merges, pushes and cleans up. A worker commits on the branch it was given and does nothing else in git.
 - Match the code already here: plain structs in `namespace Biosphere`, law structs with units in comments, no new frameworks or plugins.
