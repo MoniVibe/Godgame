@@ -755,6 +755,347 @@ bool FFolkNearCheck::RunTest(const FString& Params)
             FolkNearLaw.DayRates[0],Frames[0],FolkNearLaw.DayRates[FFolkNearLaw::Rates-1],Frames[1],Lines,Marks,Heard,Same,Result[0].Num());
         TestTrue(TEXT("Same days at the slowest and fastest rate, with everything on, give identical saved bytes"),Same&&Frames[1]>0&&Frames[1]*8<Frames[0]&&Lines>0&&Heard>0);
     }
+    // o. Houses. A village a few weeks old has shallow houses, so two villages are aged HouseYears local years headless and
+    // every living person's house is drawn as the game draws it, then checked against an independent walk of the records,
+    // the ledger and the tie list.
+    {
+        constexpr int HouseYears=80;   // local years the two villages live before the houses are read
+        constexpr int ClickTrees=12;   // trees, deepest first, whose every node is clicked through the game's click path
+        const int Year=P.Folk->DaysPerYear;
+        FFolkMap Aged;Aged.Found(P,2,Members);
+        const double A0=FPlatformTime::Seconds();
+        Aged.Advance(HouseYears*Year);
+        const double AgeSeconds=FPlatformTime::Seconds()-A0;
+        const auto& X=Aged.Catalogue().Ties;
+        // a. The tree against the records and the ledger; b. the card against the simulation and the tie list.
+        int Trees=0,WrongMember=0,Missing=0,Twice=0,WrongJoin=0,MissingJoin=0,WrongPartner=0,MissingPartner=0,WrongOutside=0,WrongGen=0,DescentWrong=0;
+        int CardWrong=0,RankWrong=0,TieWrong=0,HeirWrong=0,HeirsNamed=0,TopWrong=0,OrderWrong=0;
+        int Deepest=0,Largest=0,LargestDead=0,HiddenMost=0,Ledger=0,Partners=0,Outsiders=0;
+        struct FDeep{int Village,Slot,Gens,Members;};
+        TArray<FDeep> Deep;
+        double TreeMs=0;
+        for(int Vi=0;Vi<Aged.Villages.Num();Vi++){
+            const auto& V=Aged.Villages[Vi];
+            Ledger+=V.Dead.Num();
+            // The houses list: an independent ranking by the simulation's house standing.
+            TArray<FFolkHouseRow> Ranked;FFolkNear::RankHouses(Aged,V,Ranked);
+            {
+                TMap<int32,int> Living;TMap<int32,int16> Top;
+                for(int S=0;S<V.Folk.Num();S++){
+                    const auto& F=V.Folk[S];
+                    if(!F.Alive())continue;
+                    Living.FindOrAdd(F.House)++;
+                    int16& T=Top.FindOrAdd(F.House,int16(S));
+                    if(F.Standing>V.Folk[T].Standing)T=int16(S);
+                }
+                TArray<int32> Order;Living.GenerateKeyArray(Order);
+                Order.Sort([&](int32 A,int32 B){const int64 Sa=Aged.HouseStanding(V,A),Sb=Aged.HouseStanding(V,B);
+                    return Sa!=Sb?Sa>Sb:Living[A]!=Living[B]?Living[A]>Living[B]:A<B;});
+                OrderWrong+=Order.Num()!=Ranked.Num();
+                for(int K=0;K<Ranked.Num()&&K<Order.Num();K++){
+                    OrderWrong+=Ranked[K].House!=Order[K]||Ranked[K].Standing!=Aged.HouseStanding(V,Order[K])||Ranked[K].Living!=Living[Order[K]];
+                    TopWrong+=Ranked[K].Top!=Top[Order[K]];
+                }
+            }
+            for(int Slot=0;Slot<V.Folk.Num();Slot++){
+                if(!V.Folk[Slot].Alive())continue;
+                FFolkTree T;FFolkNear::Trees(Aged,Vi,Slot,T);
+                TreeMs=FMath::Max(TreeMs,T.Ms);
+                ++Trees;
+                const int32 H=V.Folk[Slot].House;
+                // The members by an independent walk.
+                TMap<int32,int> Member; // id -> slot (>= 0) or -(ledger row) - 1
+                for(int S=0;S<V.Folk.Num();S++)if(V.Folk[S].Alive()&&V.Folk[S].House==H)Member.Add(V.Folk[S].Life.Id,S);
+                for(int R=0;R<V.Dead.Num();R++)if(V.Dead[R].House==H)Member.Add(V.Dead[R].Id,-R-1);
+                auto Parents=[&](int32 Id,int32& Mo,int32& Fa){
+                    const int* W=Member.Find(Id);Mo=Fa=0;
+                    if(!W)return false;
+                    if(*W>=0){Mo=V.Folk[*W].Life.Parent;Fa=V.Folk[*W].Father;}else{Mo=V.Dead[-*W-1].Mother;Fa=V.Dead[-*W-1].Father;}
+                    return true;
+                };
+                TSet<int32> Seen;TMap<int32,int> NodeOf;
+                int Own=0;
+                for(int K=0;K<T.Nodes.Num();K++){
+                    const auto& N=T.Nodes[K];
+                    if(N.Outside){
+                        ++Outsiders;
+                        const bool Ok=V.Folk.IsValidIndex(N.Slot)&&V.Folk[N.Slot].Alive()&&V.Folk[N.Slot].Life.Id==N.Id&&V.Folk[N.Slot].House!=H&&N.House==V.Folk[N.Slot].House&&
+                            T.Nodes.IsValidIndex(N.Beside)&&FFolkNear::Stored(Aged,V,EFolkLink::Partner,T.Nodes[N.Beside].Slot,N.Slot);
+                        WrongOutside+=!Ok;
+                        continue;
+                    }
+                    ++Own;
+                    Twice+=Seen.Contains(N.Id);Seen.Add(N.Id);NodeOf.Add(N.Id,K);
+                    const int* W=Member.Find(N.Id);
+                    int32 Mo,Fa;Parents(N.Id,Mo,Fa);
+                    bool Ok=W&&N.House==H&&N.Mother==Mo&&N.Father==Fa;
+                    if(Ok&&*W>=0)Ok=N.Slot==*W&&N.Row<0;
+                    if(Ok&&*W<0)Ok=N.Slot<0&&N.Row==-*W-1&&V.Dead[N.Row].Id==N.Id&&V.Dead[N.Row].House==H;
+                    WrongMember+=!Ok;
+                }
+                Missing+=Own+T.Hidden!=Member.Num()||T.Members!=Member.Num()||(Member.Num()<=FolkNearLaw.TreeNodes&&T.Hidden);
+                // Joins: every parent join is a stored parent; every stored parent among the drawn is joined. Partners likewise.
+                TSet<uint64> Joined;
+                for(const auto& J:T.Joins){
+                    if(!T.Nodes.IsValidIndex(J.A)||!T.Nodes.IsValidIndex(J.B)){++WrongJoin;continue;}
+                    const auto& A=T.Nodes[J.A];const auto& B=T.Nodes[J.B];
+                    if(J.Partner){
+                        ++Partners;
+                        WrongPartner+=!FFolkNear::Stored(Aged,V,EFolkLink::Partner,A.Slot,B.Slot);
+                        Joined.Add(uint64(uint32(FMath::Min(A.Id,B.Id)))<<32|uint32(FMath::Max(A.Id,B.Id))|(1ull<<63));
+                    }else{
+                        WrongJoin+=A.Outside||B.Outside||(B.Mother!=A.Id&&B.Father!=A.Id);
+                        Joined.Add(uint64(uint32(A.Id))<<32|uint32(B.Id));
+                    }
+                }
+                for(const auto& N:T.Nodes){
+                    if(N.Outside)continue;
+                    for(const int32 Pa:{N.Mother,N.Father})if(Pa&&NodeOf.Contains(Pa))MissingJoin+=!Joined.Contains(uint64(uint32(Pa))<<32|uint32(N.Id));
+                    // Generation: one below the tree parent (the mother if of the house, else the father), when that parent is drawn.
+                    const int32 Up=N.Mother&&Member.Contains(N.Mother)?N.Mother:N.Father&&Member.Contains(N.Father)?N.Father:0;
+                    if(Up&&NodeOf.Contains(Up))WrongGen+=N.Gen!=T.Nodes[NodeOf[Up]].Gen+1;
+                    else if(!Up)WrongGen+=N.Gen!=0;
+                    if(N.Slot<0)continue;
+                    const int16 Pt=V.Folk[N.Slot].Partner;
+                    if(!FFolkNear::Stored(Aged,V,EFolkLink::Partner,N.Slot,Pt))continue;
+                    const int32 Other=V.Folk[Pt].Life.Id;
+                    if(V.Folk[Pt].House==H&&!NodeOf.Contains(Other))continue; // the partner is a member not drawn
+                    MissingPartner+=!Joined.Contains(uint64(uint32(FMath::Min(N.Id,Other)))<<32|uint32(FMath::Max(N.Id,Other))|(1ull<<63));
+                }
+                // The ground's lines: every living parent and child of the house.
+                {
+                    TSet<uint64> Want,Got;
+                    for(const auto& E:Member)if(E.Value>=0){
+                        const auto& F=V.Folk[E.Value];
+                        for(const int32 Pa:{F.Life.Parent,F.Father})if(const int* W=Pa?Member.Find(Pa):nullptr;W&&*W>=0)Want.Add(uint64(uint32(*W))<<32|uint32(E.Value));
+                    }
+                    for(const auto& D:T.Descent)Got.Add(uint64(uint32(D.Key))<<32|uint32(D.Value));
+                    DescentWrong+=Want.Num()!=Got.Num()||Want.Num()!=T.Descent.Num()||Want.Difference(Got).Num();
+                }
+                // b. The card.
+                CardWrong+=T.Standing!=Aged.HouseStanding(V,H)||T.Living+T.Dead!=Member.Num()||T.Founder!=H;
+                {
+                    const int Pos=Ranked.IndexOfByPredicate([&](const FFolkHouseRow& R){return R.House==H;});
+                    RankWrong+=T.Rank!=Pos+1||T.Houses!=Ranked.Num()||Pos<0;
+                }
+                {
+                    // Per holder through the village's tie list by holder, a walk apart from the one the view makes.
+                    int Warm=0,Cold=0;TMap<int32,int> Res,By;
+                    for(int S=0;S<V.Folk.Num();S++){
+                        const auto& F=V.Folk[S];
+                        if(!F.Alive())continue;
+                        for(const auto& Tie:V.TiesOf(F.Life.Id)){
+                            if(TieKind(Tie.Target)!=ETieTarget::House)continue;
+                            const int R=Aged.Regard(V,F,Tie.Target);
+                            const int32 Of=TieId(Tie.Target);
+                            if(Of==H){Warm+=R>0;Cold+=R<0;}
+                            if(R<=X.Resent&&F.House==H&&Of!=H)Res.FindOrAdd(Of)++;
+                            if(R<=X.Resent&&Of==H&&F.House!=H)By.FindOrAdd(F.House)++;
+                        }
+                    }
+                    bool Ok=Warm==T.Warm&&Cold==T.Cold&&Res.Num()==T.Resents.Num()&&By.Num()==T.ResentedBy.Num();
+                    for(const auto& E:T.Resents)Ok&=Res.FindRef(E.Key)==E.Value;
+                    for(const auto& E:T.ResentedBy)Ok&=By.FindRef(E.Key)==E.Value;
+                    TieWrong+=!Ok;
+                }
+                {
+                    TArray<int16,TInlineAllocator<16>> Heirs;
+                    if(!X.Heirs.IsEmpty())Aged.Heirs(V,Slot,Heirs);
+                    HeirWrong+=T.HeirRows==X.Heirs.IsEmpty()||Heirs!=T.Heirs;
+                    HeirsNamed+=!T.Heirs.IsEmpty();
+                }
+                Deep.Add({Vi,Slot,T.Generations,T.Members});
+                if(T.Generations>Deepest||(T.Generations==Deepest&&T.Members>Largest)){Deepest=T.Generations;}
+                if(T.Members>Largest){Largest=T.Members;LargestDead=T.Dead;}
+                HiddenMost=FMath::Max(HiddenMost,T.Hidden);
+            }
+        }
+        UE_LOG(LogTemp,Display,TEXT("Folk near houses aged years=%d seconds=%.2f villages=%d living=%d ledger=%d trees=%d deepest_generations=%d largest_house=%d its_dead=%d most_not_shown=%d partner_joins=%d outside_partners=%d slowest_tree_ms=%.3f"),
+            HouseYears,AgeSeconds,Aged.Villages.Num(),Aged.Living(),Ledger,Trees,Deepest,Largest,LargestDead,HiddenMost,Partners,Outsiders,TreeMs);
+        UE_LOG(LogTemp,Display,TEXT("Folk near houses tree wrong_member=%d missing=%d twice=%d wrong_parent_join=%d missing_parent_join=%d wrong_partner=%d missing_partner=%d wrong_outside=%d wrong_generation=%d descent_wrong=%d"),
+            WrongMember,Missing,Twice,WrongJoin,MissingJoin,WrongPartner,MissingPartner,WrongOutside,WrongGen,DescentWrong);
+        UE_LOG(LogTemp,Display,TEXT("Folk near houses card card_wrong=%d rank_wrong=%d ties_wrong=%d heir_wrong=%d heirs_named=%d heir_rows=%d list_order_wrong=%d list_top_wrong=%d"),
+            CardWrong,RankWrong,TieWrong,HeirWrong,HeirsNamed,X.Heirs.Num(),OrderWrong,TopWrong);
+        TestTrue(TEXT("Aged villages have deep houses: at least three generations and many ledger rows"),Deepest>=3&&Ledger>=200&&Largest>=20);
+        TestTrue(TEXT("Every tree equals the records and the ledger: members, parent and partner joins, partners from other houses, generations, ground lines"),
+            Trees>0&&!WrongMember&&!Missing&&!Twice&&!WrongJoin&&!MissingJoin&&!WrongPartner&&!MissingPartner&&!WrongOutside&&!WrongGen&&!DescentWrong);
+        TestTrue(TEXT("Every card matches: house standing, rank, warm and cold toward the house, resent lists, heirs by the simulation's rule"),!CardWrong&&!RankWrong&&!TieWrong&&!HeirWrong&&HeirsNamed>0);
+        TestTrue(TEXT("The leading houses list is ranked by house standing and names each house's most regarded"),!OrderWrong&&!TopWrong);
+        // c. Clicks through the game's click path on the panels as placed: every living node selects that person, the dead select
+        // nobody and their words are their ledger row; a point clear of every node does nothing; each leading houses row selects
+        // its most regarded. Deepest trees first.
+        Deep.Sort([](const FDeep& A,const FDeep& B){return A.Gens!=B.Gens?A.Gens>B.Gens:A.Members>B.Members;});
+        {
+            const auto Kept=P.Folk;
+            P.Folk=MakeShared<FFolkMap>(Aged);
+            const bool House0=P.FolkHouse;
+            ON_SCOPE_EXIT{P.Folk=Kept;P.FolkVisit=-1;P.FolkNear.Reset();P.FolkHouse=House0;P.FolkPerson=-1;};
+            P.FolkNear=MakeShared<FFolkNear>();P.FolkHouse=true;
+            int Clicks=0,ClickWrong=0,Dead=0,DeadWrong=0,Empty=0,EmptyWrong=0,Rows=0,RowWrong=0,Overlaps=0;
+            const FBox2D Box(FVector2D(24+FolkNearLaw.TreeCardU+14,810-FolkNearLaw.DockU-8-FolkNearLaw.TreeU+FolkNearLaw.TreeHeadU),FVector2D(1440-24-14,810-FolkNearLaw.DockU-8-14));
+            constexpr float Unit=720.f/810.f; // pixels per design unit at 1280 x 720
+            TSet<int32> Done;
+            for(int K=0,Used=0;K<Deep.Num()&&Used<ClickTrees;K++){
+                const auto& D=Deep[K];
+                auto& N=*P.FolkNear;
+                FFolkNear::Trees(*P.Folk,D.Village,D.Slot,N.Tree);
+                if(Done.Contains(D.Village*100000000+N.Tree.House))continue;
+                Done.Add(D.Village*100000000+N.Tree.House);++Used;
+                P.FolkVisit=D.Village;N.Map=P.Folk.Get();N.Village=D.Village;
+                FFolkNear::PlaceTree(N.Tree,Box,N.TreeAt,N.TreeRadius);N.TreeBox=Box;N.TreeUnit=Unit;N.HouseRows.Reset();
+                const auto& V=P.Folk->Villages[D.Village];
+                for(int I=0;I<N.TreeAt.Num();I++)for(int J=I+1;J<N.TreeAt.Num();J++)Overlaps+=FVector2D::Distance(N.TreeAt[I],N.TreeAt[J])<N.TreeRadius;
+                for(int I=0;I<N.Tree.Nodes.Num();I++){
+                    const auto& Q=N.Tree.Nodes[I];
+                    P.FolkPerson=-1;
+                    const bool Took=P.FolkPanelClick(N.TreeAt[I]*Unit);
+                    if(Q.Slot>=0){++Clicks;ClickWrong+=!Took||P.FolkPerson!=Q.Slot;}
+                    else{
+                        ++Dead;
+                        const auto& R=V.Dead[Q.Row];
+                        const FString Words=FFolkNear::TreeWords(*P.Folk,V,N.Tree,FFolkNear::PickTree(N.TreeAt,N.TreeRadius,N.TreeAt[I]));
+                        const FString Want=FString::Printf(TEXT("#%d    born day %d (year %d),  died day %d (year %d),  aged %d:  "),R.Id,R.Born,R.Born/Year,R.Died,R.Died/Year,(R.Died-R.Born)/Year);
+                        DeadWrong+=!Took||P.FolkPerson!=-1||R.Id!=Q.Id||!Words.StartsWith(Want);
+                    }
+                }
+                // Clear ground in the panel: the corners, far from every node.
+                for(const FVector2D C:{Box.Min,FVector2D(Box.Max.X,Box.Min.Y),Box.Max,FVector2D(Box.Min.X,Box.Max.Y)}){
+                    bool Clear=true;for(const auto& A:N.TreeAt)Clear&=FVector2D::Distance(A,C)>N.TreeRadius+3;
+                    if(!Clear)continue;
+                    ++Empty;P.FolkPerson=-1;P.FolkPanelClick(C*Unit);EmptyWrong+=P.FolkPerson!=-1;
+                }
+                // The leading houses rows, as the legend lays them out (one per row here).
+                TArray<FFolkHouseRow> Ranked;FFolkNear::RankHouses(*P.Folk,V,Ranked);
+                for(int G=0;G<FMath::Min(9,Ranked.Num());G++)N.HouseRows.Add({FBox2D(FVector2D(400,40+G*20),FVector2D(700,58+G*20)),Ranked[G].House});
+                for(int G=0;G<FMath::Min(9,Ranked.Num());G++){
+                    ++Rows;P.FolkPerson=-1;
+                    const bool Took=P.FolkPanelClick(FVector2D(550,49+G*20)*Unit);
+                    int16 Best=-1;
+                    for(int S=0;S<V.Folk.Num();S++)if(V.Folk[S].Alive()&&V.Folk[S].House==Ranked[G].House&&(Best<0||V.Folk[S].Standing>V.Folk[Best].Standing))Best=int16(S);
+                    RowWrong+=!Took||P.FolkPerson!=Best;
+                }
+            }
+            UE_LOG(LogTemp,Display,TEXT("Folk near houses clicks trees=%d living_clicked=%d wrong=%d dead_pointed=%d wrong=%d empty_points=%d wrong=%d house_rows=%d wrong=%d nodes_closer_than_a_radius=%d"),
+                FMath::Min(ClickTrees,Done.Num()),Clicks,ClickWrong,Dead,DeadWrong,Empty,EmptyWrong,Rows,RowWrong,Overlaps);
+            TestTrue(TEXT("Clicks in the tree select the right person; pointing at the dead shows their ledger row; clear points and house rows behave"),
+                Clicks>0&&Dead>0&&!ClickWrong&&!DeadWrong&&!EmptyWrong&&Rows>0&&!RowWrong);
+        }
+        // Leftovers: event words keep clear of the selected person's label; a leader's pip on the selected person stands above the
+        // selection ring. The ground picture of the deepest house: descent lines and founder mark as drawn.
+        {
+            const FBox2D Tag(FVector2D(600,300),FVector2D(700,324));
+            int Wrong=0;
+            for(int K=0;K<200;K++){
+                const FVector2D C(560+K%20*10,280+K/20*6);
+                const FBox2D Box=FFolkNear::Clear(MakeArrayView(&Tag,1),FBox2D(C-FVector2D(50,11),C+FVector2D(50,11)),24);
+                Wrong+=Box.Intersect(Tag);
+            }
+            const auto Kept=P.Folk;
+            P.Folk=MakeShared<FFolkMap>(Aged);
+            ON_SCOPE_EXIT{P.Folk=Kept;P.FolkVisit=-1;P.FolkNear.Reset();P.FolkPerson=-1;};
+            int Leaders=0,PipWrong=0,DescentShown=0,DescentWrongPaint=0,Founders=0;
+            constexpr float Unit=720.f/810.f; // pixels per design unit at 1280 x 720
+            for(int Vi=0;Vi<P.Folk->Villages.Num();Vi++)if(Visit(Vi)){
+                auto& N=*P.FolkNear;
+                const auto& V=P.Folk->Villages[Vi];
+                N.Tick(*P.Folk,Vi,false,EFolkTint::Standing,0);N.Shade(*P.Folk,EFolkTint::Standing,-1);
+                const auto E=P.FolkEye(P.FolkFitHeight,P.FolkAim);
+                N.Screen(E,N.Discs);
+                for(const int16 S:V.Leaders){
+                    const auto* D=N.Discs.FindByPredicate([&](const FFolkNearDisc& Q){return Q.Slot==S;});
+                    if(!D||!OnScreen(D->C))continue;
+                    FFolkFamily Fam;FFolkNear::Family(*P.Folk,Vi,S,Fam);
+                    FFolkTree T;FFolkNear::Trees(*P.Folk,Vi,S,T);
+                    Illumination::FBrush Brush(Unit,1<<15);
+                    FFolkNearPainted Out;
+                    PaintFolkNear(Brush,Unit,FVector2D(1440,810),N,&Fam,-1,EFolkLines::Family,nullptr,&Out,&T);
+                    ++Leaders;
+                    PipWrong+=!Out.SelectedLeads||Out.SelectedPip.Y>=D->C.Y/Unit-FolkNearLaw.SelectRingU(float(D->WidthPx()/Unit));
+                    int Want=0;
+                    auto Has=[&](int16 Q){return N.Discs.ContainsByPredicate([&](const FFolkNearDisc& X){return X.Slot==Q;});};
+                    for(const auto& Pr:T.Descent)Want+=Has(Pr.Key)&&Has(Pr.Value);
+                    DescentShown+=Out.Descent;DescentWrongPaint+=Out.Descent!=Want;
+                    Founders+=Out.Founder;DescentWrongPaint+=Out.Founder!=int(T.FounderSlot>=0&&Has(T.FounderSlot)&&OnScreen(N.Discs.FindByPredicate([&](const FFolkNearDisc& X){return X.Slot==T.FounderSlot;})->C));
+                }
+            }
+            UE_LOG(LogTemp,Display,TEXT("Folk near houses leftovers words_over_label=%d of=200 selected_leaders=%d pip_under_ring=%d descent_lines_painted=%d paint_wrong=%d founders_marked=%d"),Wrong,Leaders,PipWrong,DescentShown,DescentWrongPaint,Founders);
+            TestTrue(TEXT("Event words never cover the selected person's label"),!Wrong);
+            TestTrue(TEXT("A selected leader's pip stands above the selection ring; the house's descent lines and founder mark are painted as stored"),Leaders>0&&!PipWrong&&!DescentWrongPaint);
+        }
+        // d. Read-only: three local days on the live map with the house shown every frame (tree, card, ground lines, the tree
+        // panel, clicks in it, colour by regard toward the house) leave the saved bytes identical to the map advanced alone.
+        {
+            auto& Live2=*P.Folk;
+            FFolkMap Control=Live2;
+            const bool House0=P.FolkHouse;const uint8 Tint0=P.FolkTint;
+            ON_SCOPE_EXIT{P.FolkHouse=House0;P.FolkTint=Tint0;P.FolkVisit=-1;P.FolkNear.Reset();P.FolkFollow=false;};
+            int Frames=0,Painted=0,Nodes=0;
+            if(TestTrue(TEXT("Visit the first village with the house shown"),Visit(0))){
+                P.FolkHouse=true;P.FolkTint=uint8(EFolkTint::HouseRegard);
+                const int Goal=Live2.Day+3;
+                for(int K=1;Live2.Day<Goal&&K<=3*20+40;K++){
+                    P.SetDay(Live2.Epoch+(Goal-3+K/20.)*Live2.LocalDay);
+                    P.AdvanceFolk(P.SystemDays);
+                    if(P.FolkPerson<0||!Live2.Villages[0].Folk[P.FolkPerson].Alive())P.NextPerson(1);
+                    P.TickFolkNear(1.f/30.f);P.RenderFolkNear();P.PlaceVillageCamera(1.);
+                    if(!P.FolkNear)continue;
+                    auto& N=*P.FolkNear;
+                    N.Screen(P.FolkEye(P.Altitude,P.FolkAim),N.Discs);
+                    FFolkNear::Family(Live2,0,P.FolkPerson,N.Kin);FFolkNear::Trees(Live2,0,P.FolkPerson,N.Tree);
+                    Illumination::FBrush Brush(1.f,1<<15);
+                    FFolkNearPainted Out;
+                    PaintFolkNear(Brush,1.f,FVector2D(1280,720),N,&N.Kin,-1,EFolkLines::Both,nullptr,&Out,&N.Tree);
+                    const FBox2D Box(FVector2D(400,560),FVector2D(1400,700));
+                    FFolkNear::PlaceTree(N.Tree,Box,N.TreeAt,N.TreeRadius);N.TreeBox=Box;N.TreeUnit=1;
+                    Nodes+=PaintFolkTree(Brush,N,N.Tree,N.TreeAt,N.TreeRadius,0);
+                    if(N.TreeAt.Num())P.FolkPanelClick(N.TreeAt[K%N.TreeAt.Num()]);
+                    Painted+=Out.Rings;++Frames;
+                }
+                Control.Advance(Live2.Day);
+                const bool Same=Bytes(Control)==Bytes(Live2);
+                UE_LOG(LogTemp,Display,TEXT("Folk near houses read_only days=3 frames=%d rings_painted=%d tree_nodes_painted=%d identical_bytes=%d"),Frames,Painted,Nodes,Same);
+                TestTrue(TEXT("The house view leaves the folk map byte-identical"),Live2.Day==Goal&&Same&&Frames>0&&Nodes>0);
+            }
+        }
+        // e. Cost on the aged villages: building the tree of the largest house, best of three, and a frame with the house's
+        // ground lines and the tree panel through the fitted camera.
+        {
+            const auto Kept=P.Folk;
+            P.Folk=MakeShared<FFolkMap>(Aged);
+            ON_SCOPE_EXIT{P.Folk=Kept;P.FolkVisit=-1;P.FolkNear.Reset();P.FolkPerson=-1;};
+            int BigV=0,BigS=-1,BigN=0;
+            for(const auto& D:Deep)if(D.Members>BigN){BigN=D.Members;BigV=D.Village;BigS=D.Slot;}
+            double Build=1e9,Frame=1e9;int Nodes=0,Lines=0;
+            if(BigS>=0&&Visit(BigV)){
+                auto& N=*P.FolkNear;
+                for(int Run=0;Run<3;Run++){
+                    const double T0=FPlatformTime::Seconds();
+                    FFolkNear::Trees(*P.Folk,BigV,BigS,N.Tree);
+                    Build=FMath::Min(Build,(FPlatformTime::Seconds()-T0)*1000.);
+                }
+                FFolkNear::Family(*P.Folk,BigV,BigS,N.Kin);
+                const auto E=P.FolkEye(P.FolkFitHeight,P.FolkAim);
+                const FBox2D Box(FVector2D(418,532),FVector2D(1402,714));
+                for(int Run=0;Run<3;Run++){
+                    const int Frames=30;
+                    const double T0=FPlatformTime::Seconds();
+                    for(int F=0;F<Frames;F++){
+                        N.Screen(E,N.Discs);
+                        Illumination::FBrush Brush(1.f,N.Discs.Num()*FMath::Max(6,L.DiscSides)*2+N.Tree.Nodes.Num()*40+8192);
+                        FFolkNearPainted Out;
+                        PaintFolkNear(Brush,1.f,FVector2D(1280,720),N,&N.Kin,FFolkNear::Pick(N.Discs,Open),EFolkLines::Family,nullptr,&Out,&N.Tree);
+                        FFolkNear::PlaceTree(N.Tree,Box,N.TreeAt,N.TreeRadius);
+                        Nodes=PaintFolkTree(Brush,N,N.Tree,N.TreeAt,N.TreeRadius,FFolkNear::PickTree(N.TreeAt,N.TreeRadius,Box.GetCenter()));
+                        Lines=Out.Descent;
+                    }
+                    Frame=FMath::Min(Frame,(FPlatformTime::Seconds()-T0)*1000./Frames);
+                }
+                UE_LOG(LogTemp,Display,TEXT("Folk near houses cost village_living=%d largest_house=%d tree_build_ms=%.4f frame_with_house_ms=%.4f tree_nodes=%d descent_lines=%d"),
+                    N.Living,BigN,Build,Frame,Nodes,Lines);
+            }
+            TestTrue(TEXT("House cost measured"),Build<1e9&&Frame<1e9);
+        }
+    }
     P.FolkVisit=-1;P.FolkNear.Reset();P.FolkScreen=FIntPoint(0,0);
     // f. CPU cost: positions per frame, the replan when a night falls and when a day turns, and the picture (discs,
     // house rings, family lines, the hover pick) through the fitted camera, for a village of 250 and one of 2,000.
