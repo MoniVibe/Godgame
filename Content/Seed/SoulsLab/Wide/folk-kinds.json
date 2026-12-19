@@ -1,0 +1,11 @@
+{
+  "schemaKind": "GodgameFolkKindsV1",
+  "schemaVersion": 1,
+  "$comment": "Lab-only what-if (run with -FolkData=SoulsLab/Wide): production folk with a wider founder spread (64 against 40), so individuals differ more and selection has more to work on. High-wins and low-wins genes sit 21 off 128 so their expressed mean stays near 128. Every other file is read from Souls.",
+  "kinds": [
+    { "id": "folk", "label": "Folk", "founders": 1, "houseFrom": "father", "kinBar": 2, "poolSpread": 8,
+      "default": { "mean": 128, "spread": 64 },
+      "genes": { "frost": { "mean": 107 }, "hand": { "mean": 107 }, "vigour": { "mean": 149 }, "eye": { "mean": 149 } } }
+  ],
+  "pairs": []
+}

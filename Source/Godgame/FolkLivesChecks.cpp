@@ -24,6 +24,12 @@ const TCHAR* Id(int Option){
 int Find(const TCHAR* Name){return FFolkRules::Shared().Policy.Find(Name);}
 TArray<uint8> Bytes(FFolkMap& Map){TArray<uint8> Out;FMemoryWriter W(Out);Map.Write(W);return Out;}
 }
+const FFolkRules& FolkLabRules()
+{
+    FString Folder=TEXT("Souls");
+    FParse::Value(FCommandLine::Get(),TEXT("FolkData="),Folder);
+    return FFolkRules::From(Folder);
+}
 int FolkSituationOf(int Option)
 {
     const auto& R=FFolkRules::Shared();
@@ -71,7 +77,7 @@ double FFolkCohort::Share(int Option) const
 }
 void FolkLabAttach(FFolkMap& Map,FFolkCohort& C)
 {
-    const auto& R=FFolkRules::Shared();
+    const auto& R=Map.Catalogue();
     const int Options=R.Policy.Options.Num();
     C.Decisions.SetNumZeroed(R.Policy.Situations.Num());C.Picked.SetNumZeroed(Options);
     C.StarvePick.SetNumZeroed(Options+1);C.StarveRunner.SetNumZeroed(Options+1);
@@ -260,13 +266,16 @@ bool FFolkLivesCheck::RunTest(const FString& Params)
     TArray<FString> Parts;List.ParseIntoArray(Parts,TEXT(","));
     TArray<int> Salts;for(const auto& S:Parts)Salts.Add(FCString::Atoi(*S));
     const int Villages=40,Members=250;
+    const auto& Rules=FolkLabRules();
+    UE_LOG(LogTemp,Display,TEXT("Folk lab data=%s valid=%d kinds=%d error=\"%s\""),*Rules.Folder,Rules.Valid,Rules.Heredity.Kinds.Num(),*Rules.Error);
+    if(!TestTrue(TEXT("Lab data folder loads"),Rules.Valid))return false;
     TArray<FFolkCohort> Runs;Runs.SetNum(Salts.Num());
     bool Ok=true;
     for(int K=0;K<Salts.Num();K++){
         auto& C=Runs[K];
         C.Salt=Salts[K];
         FFolkMap Map;
-        Map.Found(P,Villages,Members,C.Salt);
+        Map.Found(P,Villages,Members,C.Salt,&Rules);
         const FFolkMap Fresh=Map;
         const int Days=Years*Map.DaysPerYear;
         FolkLabAttach(Map,C);

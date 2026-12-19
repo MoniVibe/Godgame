@@ -1,0 +1,10 @@
+{
+  "schemaKind": "GodgameFolkKindsV1",
+  "schemaVersion": 1,
+  "$comment": "Lab-only control (run with -FolkData=SoulsLab/Flat): every founder copy is 128 with no spread and no village offset, and folk-genes.json here has no mutation, so every trait multiplier is exactly 1.0. kinBar 1 is the courting rule from before heredity. This folder should reproduce the pre-heredity history byte for byte.",
+  "kinds": [
+    { "id": "folk", "label": "Folk", "founders": 1, "houseFrom": "father", "kinBar": 1, "poolSpread": 0,
+      "default": { "mean": 128, "spread": 0 } }
+  ],
+  "pairs": []
+}

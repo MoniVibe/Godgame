@@ -1,0 +1,11 @@
+{
+  "schemaKind": "GodgameFolkKindsV1",
+  "schemaVersion": 1,
+  "$comment": "Deliberately malformed (Godgame.Genesis.FolkHeredity, check j): the pair names a kind that does not exist, so loading SoulsLab/Bad must fail with a message naming the file, the pair and the field.",
+  "kinds": [
+    { "id": "folk", "label": "Folk", "founders": 1, "houseFrom": "father", "kinBar": 2, "poolSpread": 8, "default": { "mean": 128, "spread": 40 } }
+  ],
+  "pairs": [
+    { "a": "folk", "b": "orc", "chance": 0.5, "child": "folk" }
+  ]
+}

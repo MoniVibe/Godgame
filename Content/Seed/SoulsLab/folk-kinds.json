@@ -1,0 +1,24 @@
+{
+  "schemaKind": "GodgameFolkKindsV1",
+  "schemaVersion": 1,
+  "$comment": "Lab-only what-if folder (run with -FolkData=SoulsLab). Every other file is read from Souls. Three founding kinds share each village: folk as in production, stout (strong, hardy, hungry, quick-ageing) and fey (slight, delicate, spare, slow-ageing, apt). mixed founds nobody; it is the child of folk and stout. stout and fey cannot conceive; folk and fey are unlisted, so they cannot either.",
+  "kinds": [
+    { "id": "folk", "label": "Folk", "founders": 1, "houseFrom": "father", "kinBar": 2, "poolSpread": 8,
+      "default": { "mean": 128, "spread": 40 },
+      "genes": { "frost": { "mean": 115 }, "hand": { "mean": 115 }, "vigour": { "mean": 141 }, "eye": { "mean": 141 } } },
+    { "id": "stout", "label": "Stout", "founders": 1, "houseFrom": "father", "kinBar": 1, "poolSpread": 8,
+      "default": { "mean": 128, "spread": 30 },
+      "genes": { "brawn": { "mean": 210 }, "wind": { "mean": 180 }, "thrift": { "mean": 70 }, "frost": { "mean": 200 }, "vigour": { "mean": 190 },
+                 "span": { "mean": 40 }, "hand": { "mean": 115 }, "eye": { "mean": 141 } } },
+    { "id": "fey", "label": "Fey", "founders": 1, "houseFrom": "mother", "kinBar": 2, "poolSpread": 8,
+      "default": { "mean": 128, "spread": 30 },
+      "genes": { "brawn": { "mean": 50 }, "wind": { "mean": 90 }, "thrift": { "mean": 190 }, "frost": { "mean": 50 }, "vigour": { "mean": 80 },
+                 "span": { "mean": 215 }, "wit": { "mean": 200 }, "hand": { "mean": 115 }, "eye": { "mean": 141 } } },
+    { "id": "mixed", "label": "Mixed", "founders": 0, "houseFrom": "father", "kinBar": 2, "poolSpread": 0,
+      "default": { "mean": 128, "spread": 40 } }
+  ],
+  "pairs": [
+    { "a": "folk", "b": "stout", "chance": 0.8, "child": "mixed" },
+    { "a": "stout", "b": "fey", "chance": 0 }
+  ]
+}

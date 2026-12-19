@@ -44,6 +44,8 @@ struct FFolkCohort
     double Share(int Option) const; // picks over decisions in the option's situation
 };
 int FolkSituationOf(int Option); // first folk situation that offers the option, -1 if none
+// The rules a lab run uses: Souls, or the folder under Content/Seed named by -FolkData=<folder> (a what-if with no rebuild).
+const FFolkRules& FolkLabRules();
 void FolkLabAttach(FFolkMap& Map,FFolkCohort& C);
 void FolkLabAdvance(FFolkMap& Map,int Goal,FFolkCohort& C);
 void FolkLabClose(FFolkMap& Map,FFolkCohort& C);
