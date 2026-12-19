@@ -1555,7 +1555,7 @@ bool FFolkNearCheck::RunTest(const FString& Params)
         FFolkMap AgedMap;AgedMap.Found(P,2,Members);AgedMap.Advance(CircleYears*P.Folk->DaysPerYear);
         const auto& Lw=FolkNearLaw;
         int64 Checked=0,CircleWrong=0,OfWrong=0,EdgeWrong=0,EdgeMissing=0,Twice=0,SumWrong=0,Again=0,OrderWrong=0;
-        int64 PanelWrong=0,HubWrong=0,LeanWrong=0,HungryWrong=0,LinkWrong=0,Panels=0,Linked=0;
+        int64 PanelWrong=0,HubWrong=0,LeanWrong=0,HungryWrong=0,LinkWrong=0,Panels=0,Linked=0,CallingWrong=0,StatWrong=0,Callings=0;
         int64 Keeps=0,KeepWrong=0,EventsSeen=0,EventWrong=0,EventMissing=0;int EventKinds[int(ECircleEvent::Count)]{};
         bool BytesSame=true;
         // e. What circles look like.
@@ -1705,6 +1705,24 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                         TMap<int32,int> Unfed;for(const int32 Id:X.Ids){const int16 Q=SlotOf[Id];Unfed.FindOrAdd(Homes[Vi].IsValidIndex(Q)&&Homes[Vi][Q]?Homes[Vi][Q]:-1-Q)+=S.Folk[Q].Life.Lean;}
                         int Top=0;for(const auto& U:Unfed)Top=FMath::Max(Top,U.Value);
                         HungryWrong+=X.Unfed!=Top||(Top>0)!=(X.Hungry>=0);
+                        // The commonest calling (members with one; of equals the lowest trade) and the stat furthest from the village.
+                        {
+                            const auto& Sh=Map.Catalogue().Sheet;
+                            TMap<int,int> Trades;
+                            for(const int32 Id:X.Ids){const auto& F=S.Folk[SlotOf[Id]];int Top2=-1;for(int T2=0;T2<Matter::TradeCount;T2++)if(F.Skill[T2]>0&&(Top2<0||F.Skill[T2]>F.Skill[Top2]))Top2=T2;
+                                if(Top2>=0&&Sh.Ranks.Num()&&F.Skill[Top2]>=Sh.Ranks[0].From)++Trades.FindOrAdd(Top2);}
+                            int WantT=-1,WantN=0;for(const auto& Tr:Trades)if(Tr.Value>WantN||(Tr.Value==WantN&&Tr.Key<WantT)){WantT=Tr.Key;WantN=Tr.Value;}
+                            CallingWrong+=X.Calling!=WantT||X.CallingCount!=WantN;
+                            const int Rows=Sh.Stats.Num();
+                            TArray<double> Vill,Inside;Vill.Init(0,Rows);Inside.Init(0,Rows);int Lv2=0;
+                            TArray<FFolkStat> One;
+                            for(const auto& F:S.Folk)if(F.Alive()){++Lv2;FolkSheet(Map,S,F,One);for(int K=0;K<Rows;K++)Vill[K]+=One[K].NowPoints;}
+                            for(const int32 Id:X.Ids){FolkSheet(Map,S,S.Folk[SlotOf[Id]],One);for(int K=0;K<Rows;K++)Inside[K]+=One[K].NowPoints;}
+                            int Far=-1;double FarBy=0;
+                            for(int K=0;K<Rows;K++){const double D=Inside[K]/X.Ids.Num()-Vill[K]/FMath::Max(1,Lv2);if(Far<0||FMath::Abs(D)>FMath::Abs(FarBy)){Far=K;FarBy=D;}}
+                            StatWrong+=X.Stat!=Far||!FMath::IsNearlyEqual(X.StatBy,FarBy,1e-6);
+                            Callings+=WantT>=0;
+                        }
                     }
                     // Warm and cold across pairs of circles, from every directed pair of the living.
                     {
@@ -1759,13 +1777,209 @@ bool FFolkNearCheck::RunTest(const FString& Params)
             Checked,CircleWrong,EdgeWrong,EdgeMissing,Twice,OfWrong,SumWrong,Again,OrderWrong,BytesSame);
         UE_LOG(LogTemp,Display,TEXT("Folk near circles_identity kept=%lld keep_wrong=%lld events=%lld (split %d, merged %d, new %d, ended %d) wrong=%lld missing=%lld"),
             Keeps,KeepWrong,EventsSeen,EventKinds[0],EventKinds[1],EventKinds[2],EventKinds[3],EventWrong,EventMissing);
-        UE_LOG(LogTemp,Display,TEXT("Folk near circles_panel circles=%lld wrong=%lld hub_wrong=%lld lean_wrong=%lld hungry_wrong=%lld circle_pairs=%lld link_wrong=%lld"),
-            Panels,PanelWrong,HubWrong,LeanWrong,HungryWrong,Linked,LinkWrong);
+        UE_LOG(LogTemp,Display,TEXT("Folk near circles_panel circles=%lld wrong=%lld hub_wrong=%lld lean_wrong=%lld hungry_wrong=%lld circle_pairs=%lld link_wrong=%lld with_a_calling=%lld calling_wrong=%lld stat_wrong=%lld"),
+            Panels,PanelWrong,HubWrong,LeanWrong,HungryWrong,Linked,LinkWrong,Callings,CallingWrong,StatWrong);
         TestTrue(TEXT("Circles equal the recomputation from every pair's regard, on a second build and in any village order"),Checked>=40&&!CircleWrong&&!EdgeMissing&&!Again&&!OrderWrong);
         TestTrue(TEXT("Every edge is close both ways; nobody is in two circles; circles and loners sum to the living"),!EdgeWrong&&!Twice&&!OfWrong&&!SumWrong);
         TestTrue(TEXT("A circle keeping most of its members keeps its id; every reported split, merge, new and ended circle is true by membership"),Keeps>0&&!KeepWrong&&!EventWrong&&!EventMissing);
-        TestTrue(TEXT("Circle panel numbers equal recomputation"),Panels>0&&!PanelWrong&&!HubWrong&&!LeanWrong&&!HungryWrong&&!LinkWrong);
+        TestTrue(TEXT("Circle panel numbers equal recomputation"),Panels>0&&!PanelWrong&&!HubWrong&&!LeanWrong&&!HungryWrong&&!LinkWrong&&!CallingWrong&&!StatWrong);
         TestTrue(TEXT("Building circles leaves the saved bytes identical"),BytesSame);
+    }
+    // s. The self on the circles: the sheet and calling on the card, felt needs and the mood word, esteem in lines, cores and
+    // the card's esteemers, colour by a stat, the view's stat reads, visits in the day's accounting; two villages aged
+    // SelfYears local years and the live map's first eight.
+    {
+        constexpr int SelfYears=20;
+        const auto Kept=P.Folk;
+        ON_SCOPE_EXIT{P.Folk=Kept;P.FolkVisit=-1;P.FolkNear.Reset();};
+        FFolkMap AgedSelf;AgedSelf.Found(P,2,Members);AgedSelf.Advance(SelfYears*P.Folk->DaysPerYear);
+        int64 Persons2=0,SheetWrong=0,WhyWrong=0,CallingWrong=0,Lowered=0,Called=0,MoodWordWrong=0,NeedLabelWrong=0;
+        int64 WebLines=0,EsteemLines=0,EsteemWrong=0,EsteemersWrong=0,Esteemers=0,Deeds=0,DeedWrong=0,StandingWrong=0;
+        int64 CoresPainted=0,CoresWrong=0,CoresMissing=0,CoreViews=0;
+        int64 StatValues=0,StatValueWrong=0,StatBandWrong=0,StatColourWrong=0;int StatSteps[FFolkNearLaw::ScaleStops]{};int StatLo=1000,StatHi=-1000;
+        int64 Visits=0,VisitsInHeadline=0,VisitsLogged=0,VisitNamedWrong=0;
+        bool SelfBytes=true;
+        const FString FarWords=TEXT("fed ");int64 FarSides=0;
+        for(int Set=0;Set<2;Set++){
+            P.Folk=MakeShared<FFolkMap>(Set==0?AgedSelf:*Kept);
+            const auto& Map=*P.Folk;
+            const auto& R=Map.Catalogue();
+            const TArray<uint8> Before=Bytes(*P.Folk);
+            const int Count=FMath::Min(Set==0?2:8,Map.Villages.Num());
+            for(int Vi=0;Vi<Count;Vi++){
+                if(!Visit(Vi))continue;
+                auto& Near=*P.FolkNear;
+                const auto& S=Map.Villages[Vi];
+                TMap<int32,int16> SlotOf;for(int A=0;A<S.Folk.Num();A++)if(S.Folk[A].Alive())SlotOf.Add(S.Folk[A].Life.Id,int16(A));
+                for(int A=0;A<S.Folk.Num();A++){
+                    const auto& F=S.Folk[A];
+                    if(!F.Alive())continue;
+                    ++Persons2;
+                    // a. The card's sheet, reasons and calling against the simulation's functions; b. the mood word, need labels.
+                    FFolkRecall Rc;FFolkNear::Recalls(Map,Vi,A,Rc);
+                    TArray<FFolkStat> Want;FolkSheet(Map,S,F,Want);
+                    SheetWrong+=Rc.Sheet.Num()!=Want.Num()||Rc.Why.Num()!=Want.Num();
+                    for(int K=0;K<Want.Num()&&K<Rc.Sheet.Num()&&K<Rc.Why.Num();K++){
+                        const auto& G=Rc.Sheet[K];const auto& W=Want[K];
+                        SheetWrong+=G.Row!=W.Row||G.InbornPoints!=W.InbornPoints||G.NowPoints!=W.NowPoints||G.Mark!=W.Mark||G.Costs!=W.Costs;
+                        const bool Low=W.NowPoints<W.InbornPoints;Lowered+=Low;
+                        WhyWrong+=Rc.Why[K]!=(Low?FolkStatWhy(Map,S,F,W):FString())||(Low&&Rc.Why[K].IsEmpty());
+                    }
+                    const FString Calling=FolkCalling(R,F);
+                    CallingWrong+=Rc.Calling!=Calling;Called+=!Calling.IsEmpty();
+                    MoodWordWrong+=Rc.Mood!=Map.MoodOf(S,F)||Rc.MoodWord!=FolkMoodWord(R,Map.MoodOf(S,F));
+                    for(const auto& N:Rc.Needs)NeedLabelWrong+=N.Shown!=R.Mind.Needs[N.Row].Felt||(N.Shown&&R.Mind.Needs[N.Row].Label.IsEmpty());
+                    // d. Esteem: every line's esteem part against the tie's, by a walk of the tie list here; the three who esteem them most.
+                    if(A%3)continue; // a third of the people for the web (the walk below is over every tie)
+                    FFolkWeb Wb;FFolkNear::Webs(Map,Vi,A,Wb);
+                    StandingWrong+=Wb.Standing!=F.Standing;
+                    const int32 Me=F.Life.Id,Toward=TieTarget(ETieTarget::Person,Me);
+                    TArray<TPair<int,int16>> Toward3; // esteem, slot
+                    int Expected=0;
+                    for(const auto& T:S.Ties){
+                        const int16* H=SlotOf.Find(T.Who);
+                        if(!H)continue;
+                        if(T.Who==Me&&TieKind(T.Target)==ETieTarget::Person){
+                            const int16* To=SlotOf.Find(TieId(T.Target));if(!To||*To==A)continue;
+                            ++Expected;
+                            const auto* L1=Wb.Lines.FindByPredicate([&](const FFolkWeb::FLine& Ln){return !Ln.Theirs&&Ln.To==*To;});
+                            EsteemWrong+=!L1||L1->Esteem!=TieEsteem(Map.Stored(F,T),T.Share);EsteemLines+=L1&&L1->Esteem>0;
+                        }else if(T.Target==Toward&&*H!=A){
+                            ++Expected;
+                            const int E=TieEsteem(Map.Stored(S.Folk[*H],T),T.Share);
+                            const auto* L1=Wb.Lines.FindByPredicate([&](const FFolkWeb::FLine& Ln){return Ln.Theirs&&Ln.To==*H;});
+                            EsteemWrong+=!L1||L1->Esteem!=E;EsteemLines+=L1&&L1->Esteem>0;
+                            if(E>0)Toward3.Add({E,*H});
+                        }
+                    }
+                    WebLines+=Wb.Lines.Num();EsteemWrong+=Wb.Lines.Num()!=Expected;
+                    Toward3.Sort([](const TPair<int,int16>& X,const TPair<int,int16>& Y){return X.Key!=Y.Key?X.Key>Y.Key:X.Value<Y.Value;});
+                    const int Top=FMath::Min(Toward3.Num(),FolkNearLaw.CardEsteemers);
+                    EsteemersWrong+=Wb.Esteemers.Num()!=Top;
+                    for(int K=0;K<Top&&K<Wb.Esteemers.Num();K++){
+                        ++Esteemers;
+                        EsteemersWrong+=Wb.Esteemers[K].Slot!=Toward3[K].Value||Wb.Esteemers[K].Esteem!=Toward3[K].Key;
+                        // The deed: the esteemer's strongest felt memory about them from a row with an esteem tie row; latest of equals.
+                        const auto& By=S.Folk[Toward3[K].Value];
+                        const FFolkMemory* Deed=nullptr;int Strong=0;
+                        for(const auto& Mm:S.MemoriesOf(By.Life.Id)){
+                            if(Mm.About!=Me||!R.Mind.Memories.IsValidIndex(Mm.Row))continue;
+                            const auto& Row=R.Mind.Memories[Mm.Row];
+                            bool Esteem=false;
+                            for(const auto& Ev:R.Ties.Events)Esteem|=Ev.On==Row.On&&Ev.Holder==Row.Holder&&Ev.Toward==ETieToward::Other&&Ev.Esteem>0;
+                            if(!Esteem||Row.About!=EMemoryAbout::Other)continue;
+                            const int Fl=FMath::Abs(Map.Felt(By,Mm));
+                            if(!Deed||Fl>Strong||(Fl==Strong&&Mm.Day>Deed->Day)){Deed=&Mm;Strong=Fl;}
+                        }
+                        const FString WantDeed=Deed?FolkRememberedBy(R,S,*Deed,*FolkName(R,S,By.Life.Id,false)):FString();
+                        DeedWrong+=Wb.Esteemers[K].Deed!=WantDeed;Deeds+=!WantDeed.IsEmpty();
+                    }
+                    // Cores: with regard lines drawn, each painted core is a warm line with esteem, as wide as its share; every such
+                    // line with both ends in view has one.
+                    if(A%30==0){
+                        P.FolkPerson=A;
+                        Near.Web=Wb;FFolkNear::Family(Map,Vi,A,Near.Kin);
+                        Near.Screen(P.FolkEye(P.FolkFitHeight,P.FolkAim),Near.Discs);
+                        Illumination::FBrush Brush(1.f,1<<16);
+                        FFolkNearPainted Out;
+                        PaintFolkNear(Brush,1.f,FVector2D(1280,720),Near,&Near.Kin,-1,EFolkLines::Regard,&Near.Web,&Out);
+                        ++CoreViews;
+                        TSet<int> Seen;
+                        for(const auto& C:Out.Cores){
+                            ++CoresPainted;
+                            if(!Wb.Lines.IsValidIndex(C.Key)){++CoresWrong;continue;}
+                            const auto& Ln=Wb.Lines[C.Key];
+                            const float T1=float(FMath::Min(1.,FMath::Abs(Ln.Regard)/double(R.Ties.Max)));
+                            const float Width=FMath::Lerp(FolkNearLaw.WebMinU,FolkNearLaw.WebU,T1);
+                            CoresWrong+=Ln.Regard<=0||Ln.Esteem<=0||!FMath::IsNearlyEqual(C.Value,FMath::Clamp(Width*float(Ln.Esteem)/Ln.Regard,FolkNearLaw.EsteemMinU,Width),1e-4f);
+                            Seen.Add(C.Key);
+                        }
+                        TSet<int32> InView;for(const auto& D:Near.Discs)InView.Add(D.Slot);
+                        for(int I=0;I<Wb.Lines.Num();I++)if(Wb.Lines[I].Regard>0&&Wb.Lines[I].Esteem>0&&InView.Contains(A)&&InView.Contains(Wb.Lines[I].To))CoresMissing+=!Seen.Contains(I);
+                        P.FolkPerson=-1;
+                    }
+                }
+                // f. Colour by each stat: values are the sheet's points now, each band holds its values, the colour is its step's.
+                {
+                    const auto& Sh=R.Sheet;
+                    Near.Tint=EFolkTint::Stat;
+                    for(int K=0;K<Sh.Stats.Num();K++){
+                        Near.StatPick=K;Near.ShadedTint=EFolkTint::None;
+                        Near.Shade(Map,EFolkTint::Stat,-1);
+                        const int Mid=FMath::RoundToInt(Sh.Stats[K].Points);
+                        for(int A=0;A<S.Folk.Num()&&A<Near.Value.Num();A++){
+                            if(!S.Folk[A].Alive())continue;
+                            TArray<FFolkStat> One;FolkSheet(Map,S,S.Folk[A],One);
+                            const int X=One[K].NowPoints;
+                            ++StatValues;StatValueWrong+=Near.Value[A]!=X||!Near.Holds[A];
+                            int Band=0;while(Band+1<FFolkNearLaw::ScaleStops&&X>=Mid+FolkNearLaw.StatCuts[Band])++Band;
+                            StatBandWrong+=Near.Band(Near.Value[A])!=Band;++StatSteps[Band];
+                            StatColourWrong+=FolkDiscColour(Near,A)!=FolkNearLaw.StatScale[Band];
+                            StatLo=FMath::Min(StatLo,X);StatHi=FMath::Max(StatHi,X);
+                        }
+                    }
+                    Near.Tint=EFolkTint::House;
+                }
+                // c. Visits: today's visit events count in the headline, name both people (marks) and reach both people's logs.
+                {
+                    const auto Today=S.LatestDayEvents();
+                    FFolkHeadline H;FFolkNear::Headlines(Map,Vi,0,H);
+                    int Day=0;
+                    for(const auto& E:Today)if(E.Kind==EFolkEvent::Visited){
+                        ++Day;
+                        int32 Ids[2];const int Nm=FFolkNear::Named(E,Ids);
+                        VisitNamedWrong+=Nm!=2||Ids[0]!=E.Who||Ids[1]!=E.Whom;
+                        if(const int16* Sl=SlotOf.Find(E.Who)){
+                            FFolkLog Lg;Lg.Map=nullptr;FFolkNear::Logs(Map,Vi,*Sl,Lg);
+                            VisitsLogged+=Lg.Events.ContainsByPredicate([&](const FFolkEvent& X){return X.Kind==EFolkEvent::Visited&&X.Who==E.Who&&X.Whom==E.Whom;});
+                        }
+                    }
+                    Visits+=Day;VisitsInHeadline+=H.Count[int(EFolkEvent::Visited)];
+                    VisitNamedWrong+=H.Count[int(EFolkEvent::Visited)]!=Day;
+                }
+            }
+            SelfBytes&=Before==Bytes(*P.Folk);
+        }
+        // a. Source scan: in the view's files, stat reads (the sheet, its points, the picked stat) stand only in the functions
+        // that read for drawing: the card, the stories, the circles, the colour by a stat, the legend and the panel.
+        int StatReads=0;FString StatOutside;
+        {
+            const TCHAR* Tokens[]={TEXT("FolkSheet("),TEXT("NowPoints"),TEXT("InbornPoints"),TEXT("Sheet.Stats"),TEXT("FolkCalling"),TEXT("FolkStatWhy")};
+            const TCHAR* Allowed[]={TEXT("Recalls"),TEXT("Shade"),TEXT("Story"),TEXT("Circle"),TEXT("DrawFolkNear"),TEXT("TickFolkNear"),TEXT("TickVillage"),TEXT("BuildVillagePanel"),TEXT("FolkCallingTrade"),TEXT("FolkCalling")};
+            for(const TCHAR* File:{TEXT("Godgame/FolkNear.cpp"),TEXT("Godgame/FolkView.cpp")}){
+                FString Source;FFileHelper::LoadFileToString(Source,*FPaths::Combine(FPaths::GameSourceDir(),File));
+                TArray<FString> Rows;Source.ParseIntoArrayLines(Rows,false);
+                FString Function;
+                for(const auto& Row:Rows){
+                    if(Row.Len()&&FChar::IsAlpha(Row[0])&&Row.Contains(TEXT("("))&&!Row.TrimEnd().EndsWith(TEXT(";"))){
+                        FString Head=Row.Left(Row.Find(TEXT("(")));
+                        int32 Cut;if(Head.FindLastChar(TEXT(':'),Cut))Head=Head.Mid(Cut+1);
+                        if(Head.FindLastChar(TEXT(' '),Cut))Head=Head.Mid(Cut+1);
+                        Function=Head;
+                    }
+                    bool Hit=false;for(const TCHAR* Tk:Tokens)Hit|=Row.Contains(Tk);
+                    if(!Hit||Row.TrimStart().StartsWith(TEXT("//")))continue;
+                    ++StatReads;
+                    bool Ok=false;for(const TCHAR* Al:Allowed)Ok|=Function==Al;
+                    if(!Ok)StatOutside+=FString::Printf(TEXT(" %s:%s"),File,*Function);
+                }
+            }
+        }
+        // The memory lines' far end reads the other end's wording: count felt memories of the live map whose row has it.
+        UE_LOG(LogTemp,Display,TEXT("Folk near self people=%lld sheet_wrong=%lld stats_lowered=%lld why_wrong=%lld with_calling=%lld calling_wrong=%lld mood_word_wrong=%lld need_label_wrong=%lld stat_reads=%d outside_drawing=[%s] identical_bytes=%d"),
+            Persons2,SheetWrong,Lowered,WhyWrong,Called,CallingWrong,MoodWordWrong,NeedLabelWrong,StatReads,*StatOutside,SelfBytes);
+        UE_LOG(LogTemp,Display,TEXT("Folk near esteem web_lines=%lld with_esteem=%lld esteem_wrong=%lld standing_wrong=%lld esteemers=%lld wrong=%lld deeds_named=%lld deed_wrong=%lld core_views=%lld cores=%lld cores_wrong=%lld cores_missing=%lld"),
+            WebLines,EsteemLines,EsteemWrong,StandingWrong,Esteemers,EsteemersWrong,Deeds,DeedWrong,CoreViews,CoresPainted,CoresWrong,CoresMissing);
+        UE_LOG(LogTemp,Display,TEXT("Folk near stat_colour values=%lld wrong=%lld band_wrong=%lld colour_wrong=%lld steps=%d/%d/%d/%d/%d points_range=%d..%d"),
+            StatValues,StatValueWrong,StatBandWrong,StatColourWrong,StatSteps[0],StatSteps[1],StatSteps[2],StatSteps[3],StatSteps[4],StatLo,StatHi);
+        UE_LOG(LogTemp,Display,TEXT("Folk near visits today=%lld in_headline=%lld logged=%lld named_or_count_wrong=%lld"),Visits,VisitsInHeadline,VisitsLogged,VisitNamedWrong);
+        TestTrue(TEXT("The card's sheet, reasons and calling equal the simulation's functions; the view reads stats only to draw"),Persons2>=1000&&!SheetWrong&&!WhyWrong&&!CallingWrong&&StatReads>0&&StatOutside.IsEmpty());
+        TestTrue(TEXT("The card's mood word is FolkMoodWord; need rows shown are the felt rows, with their labels"),!MoodWordWrong&&!NeedLabelWrong);
+        TestTrue(TEXT("Esteem: each line's esteem part is the tie's, the card's standing is the stored standing, the three who esteem them most and their deeds are right, every core is a warm line's esteem share"),
+            WebLines>0&&EsteemLines>0&&!EsteemWrong&&!StandingWrong&&Esteemers>0&&!EsteemersWrong&&!DeedWrong&&CoresPainted>0&&!CoresWrong&&!CoresMissing);
+        TestTrue(TEXT("Colour by each stat: values are the sheet's points now, bands and colours right"),StatValues>0&&!StatValueWrong&&!StatBandWrong&&!StatColourWrong);
+        TestTrue(TEXT("Visits are counted in the headline, name both people and reach the visitor's log"),Visits>0&&!VisitNamedWrong&&VisitsLogged==Visits);
+        TestTrue(TEXT("Reading the self leaves the saved bytes identical"),SelfBytes);
     }
     P.FolkVisit=-1;P.FolkNear.Reset();P.FolkScreen=FIntPoint(0,0);
     // f. CPU cost: positions per frame, the replan when a night falls and when a day turns, and the picture (discs,
@@ -2011,6 +2225,39 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                     UE_LOG(LogTemp,Display,TEXT("Folk near draw_cost_circles living=%d circles=%d edges=%d candidates=%d rounds=%d circle_build_ms=%.4f frame_coloured_by_circle_with_ties_and_halos_ms=%.4f edges_painted=%d"),
                         N.Living,N.Circles.List.Num(),N.Circles.Edges.Num(),N.Circles.Candidates,N.Circles.Rounds,BestCircle,BestCircleFrame,CircleEdges);
                     UE_LOG(LogTemp,Display,TEXT("Folk near draw_cost_stories living=%d stories=%d story_build_ms=%.4f headline_and_log_check_per_frame_ms=%.5f"),N.Living,N.Stories.List.Num(),BestStory,BestCheck);
+                    // The self: the card's read (sheet, calling, needs, memories) and the web with esteemers, once per selection and
+                    // day; colour by a stat, once per stat and day; a frame coloured by a stat with regard lines and esteem cores.
+                    {
+                        double BestSheet=1e9,BestEsteem=1e9,BestStat=1e9,BestSelf=1e9;int Cores=0;
+                        for(int Run=0;Run<3;Run++){
+                            double T4=FPlatformTime::Seconds();
+                            FFolkNear::Recalls(Map,0,Mindful,N.Recall);
+                            BestSheet=FMath::Min(BestSheet,(FPlatformTime::Seconds()-T4)*1000.);
+                            T4=FPlatformTime::Seconds();
+                            FFolkNear::Webs(Map,0,Mindful,N.Web);
+                            BestEsteem=FMath::Min(BestEsteem,(FPlatformTime::Seconds()-T4)*1000.);
+                            N.ShadedTint=EFolkTint::None;N.StatPick=Run%FMath::Max(1,Map.Catalogue().Sheet.Stats.Num());
+                            T4=FPlatformTime::Seconds();
+                            N.Shade(Map,EFolkTint::Stat,Mindful);
+                            BestStat=FMath::Min(BestStat,(FPlatformTime::Seconds()-T4)*1000.);
+                        }
+                        const EFolkTint WasTint=N.Tint;N.Tint=EFolkTint::Stat;
+                        for(int Run=0;Run<3;Run++){
+                            const double T5=FPlatformTime::Seconds();
+                            for(int F=0;F<30;F++){
+                                N.Screen(E,N.Discs);
+                                N.Shade(Map,EFolkTint::Stat,Mindful);
+                                Illumination::FBrush Brush(1.f,N.Discs.Num()*FMath::Max(6,L.DiscSides)*2+8192);
+                                FFolkNearPainted Out;
+                                PaintFolkNear(Brush,1.f,FVector2D(1280,720),N,&N.Kin,-1,EFolkLines::Regard,&N.Web,&Out);
+                                Cores=Out.Cores.Num();
+                            }
+                            BestSelf=FMath::Min(BestSelf,(FPlatformTime::Seconds()-T5)*1000./30);
+                        }
+                        N.Tint=WasTint;
+                        UE_LOG(LogTemp,Display,TEXT("Folk near draw_cost_self living=%d card_read_with_sheet_ms=%.4f web_with_esteemers_ms=%.4f esteemers=%d stat_colour_rebuild_ms=%.4f frame_coloured_by_stat_with_regard_lines_and_esteem_cores_ms=%.4f cores=%d"),
+                            N.Living,BestSheet,BestEsteem,N.Web.Esteemers.Num(),BestStat,BestSelf,Cores);
+                    }
                 }
                 UE_LOG(LogTemp,Display,TEXT("Folk near draw_cost_mind living=%d card_read_ms=%.4f remembered=%d mood_colour_rebuild_ms=%.4f frame_with_mood_colour_memory_lines_and_marks_at_cap_ms=%.4f memory_lines=%d marks=%d"),
                     N.Living,BestRecall,Remembered,BestMood,BestMind,MemoryLines,Marked);

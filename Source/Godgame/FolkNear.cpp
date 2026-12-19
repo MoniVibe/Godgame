@@ -1255,7 +1255,8 @@ void FFolkNear::Listen(const FFolkMap& M,int InVillage,TFunctionRef<bool(FVector
         }else{LastHeard.Add({H.E,Placed?EHeard::Unseen:EHeard::Nobody});++(Placed?Unseen:Nobody);}
         Queue.RemoveAt(0,1,EAllowShrinking::No);
     }
-}void FFolkNear::Recalls(const FFolkMap& M,int InVillage,int Slot,FFolkRecall& Out)
+}
+void FFolkNear::Recalls(const FFolkMap& M,int InVillage,int Slot,FFolkRecall& Out)
 {
     const double T0=FPlatformTime::Seconds();
     Out=FFolkRecall();
@@ -1298,6 +1299,7 @@ void FFolkNear::Listen(const FFolkMap& M,int InVillage,TFunctionRef<bool(FVector
     FolkSheet(M,V,F,Out.Sheet);
     for(const auto& S:Out.Sheet)Out.Why.Add(S.NowPoints<S.InbornPoints?FolkStatWhy(M,V,F,S):FString());
     Out.Calling=FolkCalling(M.Catalogue(),F);
+    Out.MoodWord=FolkMoodWord(M.Catalogue(),Out.Mood);
     Out.Ms=(FPlatformTime::Seconds()-T0)*1000.;
 }
 void FFolkNear::RankHouses(const FFolkMap&,const FSettlement& V,TArray<FFolkHouseRow>& Out)
@@ -2444,7 +2446,7 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
             const float CW=L.CardU,CX=UI.W-Theme.Margin-CW,CY=Theme.Margin+L.BandU+8,Pad=12,Line=17,BarW=96;
             const float Floor=Housed&&Tree.Id?UI.H-L.DockU-8-L.TreeU-8:UI.H-L.DockU-8;
             // The mood in the mind file's words (FolkMoodWord) with the number.
-            const FString Mood=FString::Printf(TEXT("%s %d"),*FolkMoodWord(R,Recall.Mood),Recall.Mood);
+            const FString Mood=FString::Printf(TEXT("%s %d"),*Recall.MoodWord,Recall.Mood);
             // The stats a mark holds below inborn, the costliest first (display only: no rule reads a stat).
             TArray<int> Lowered;
             for(int K=0;K<Recall.Sheet.Num();K++)if(Recall.Sheet[K].NowPoints<Recall.Sheet[K].InbornPoints)Lowered.Add(K);

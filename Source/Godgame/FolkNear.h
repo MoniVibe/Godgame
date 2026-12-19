@@ -255,6 +255,7 @@ struct FFolkRecall
     TArray<FFolkStat> Sheet; // the stat sheet (FolkSheet), in folk-stats.json order
     TArray<FString> Why;     // per stat: the costly mark in the simulation's words (FolkStatWhy), "" when now equals inborn
     FString Calling;         // FolkCalling, "" before the first rank
+    FString MoodWord;        // FolkMoodWord of Mood
     double Ms=0;
 };
 // Circles read from stored ties (FolkNearLaw: CircleMinPeople and the rest). Built when the village, its day, its tie list, a
