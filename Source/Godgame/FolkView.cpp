@@ -22,7 +22,7 @@ namespace Biosphere
 struct FFolkViewRules
 {
     double ViewHeightM=4200,MinHeightM=400,FlightRate=2.4,LookDeg=40; // LookDeg: camera tilt from straight down
-    int FeedLines=8,ChildLines=10,SoulAxesShown=3,SkillsShown=3;
+    int FeedLines=8,ChildLines=10,SoulAxesShown=3,SkillsShown=3,TraitsShown=3,HousesShown=3;
 };
 inline constexpr FFolkViewRules FolkView{};
 }
@@ -178,7 +178,8 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
     Out=FFolkPanel{};
     Out.Map=&M;Out.Day=M.Day;Out.Village=FolkVisit;Out.Person=Person;Out.Acts=M.Applied;
     Out.Rows.Reserve(16);Out.Journal.Reserve(16); // rows are filled through references
-    const auto& R=FFolkRules::Shared();
+    const auto& R=M.Catalogue();
+    const auto& Her=R.Heredity;
     const auto& V=M.Villages[FolkVisit];
     const int Year=FMath::Max(1,M.DaysPerYear);
     Out.Title=FString::Printf(TEXT("%s    /    VILLAGE %02d OF %d"),SolarWorlds.IsValidIndex(M.World)?*SolarWorlds[M.World].Name.ToUpper():TEXT(""),FolkVisit+1,M.Villages.Num());
@@ -187,12 +188,19 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
     // One walk over this village only.
     double Pantries=0;
     int Known[Matter::StudyCount]{};
+    TMap<int32,int> Houses; // living members of each house
     for(const auto& F:V.Folk)if(F.Alive()){
         Pantries+=F.Food;
+        Houses.FindOrAdd(F.House)++;
         for(uint32 Bits=F.Known;Bits;Bits&=Bits-1)Known[FMath::CountTrailingZeros(Bits)]++;
     }
     auto Row=[&](const TCHAR* Label)->TArray<FString>&{return Out.Rows.Add_GetRef({Label,{}}).Items;};
     Row(TEXT("Living"))={Whole(V.Living),FString::Printf(TEXT("%d founders"),V.Founders),FString::Printf(TEXT("%d born"),V.Births)};
+    auto& Lines=Row(TEXT("Houses"));
+    Lines.Add(FString::Printf(TEXT("%d houses"),Houses.Num()));
+    Houses.ValueSort([](int A,int B){return A>B;});
+    int Shown=0;
+    for(const auto& House:Houses){if(Shown++==FolkView.HousesShown)break;Lines.Add(FString::Printf(TEXT("#%d %d"),House.Key,House.Value));}
     auto& Deaths=Row(TEXT("Deaths"));
     for(int D=0;D<int(EDeath::Count);D++)Deaths.Add(FString::Printf(TEXT("%s %d"),DeathNames[D],V.Deaths[D]));
     Row(TEXT("Food"))={FString::Printf(TEXT("granary %s"),*Whole(V.Granary)),FString::Printf(TEXT("pantries %s"),*Whole(Pantries)),
@@ -227,6 +235,18 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
         Out.Name=FString::Printf(TEXT("PERSON #%d"),F.Life.Id);
         Out.Who=FString::Printf(TEXT("%s, %d years"),F.Sex?(Grown?TEXT("Woman"):TEXT("Girl")):(Grown?TEXT("Man"):TEXT("Boy")),Lived/Year);
         auto Line=[&](const TCHAR* Label)->TArray<FString>&{return Out.Journal.Add_GetRef({Label,{}}).Items;};
+        Line(TEXT("Kind")).Add(Her.Kinds.IsValidIndex(F.Kind)?Her.Kinds[F.Kind].Label:FString(TEXT("?")));
+        const int* Members=Houses.Find(F.House);
+        Line(TEXT("House"))={FString::Printf(TEXT("founder #%d"),F.House),FString::Printf(TEXT("%d living"),Members?*Members:0)};
+        // The most extreme traits by their words: distance of the stored byte from the centre.
+        TArray<int,TInlineAllocator<FFolkCaps::Traits>> Order;
+        for(int T=0;T<Her.Traits.Num();T++)Order.Add(T);
+        Order.Sort([&](int A,int B){const int X=FMath::Abs(F.Trait[A]-128),Y=FMath::Abs(F.Trait[B]-128);return X!=Y?X>Y:A<B;});
+        auto& Traits=Line(TEXT("Traits"));
+        for(int K=0;K<FMath::Min(FolkView.TraitsShown,Order.Num());K++){
+            const auto& T=Her.Traits[Order[K]];
+            Traits.Add(FString::Printf(TEXT("%s %.2f"),F.Trait[Order[K]]>=128?*T.High:*T.Low,M.Trait(F,Order[K])));
+        }
         auto& Parents=Line(TEXT("Parents"));
         if(F.Life.Parent||F.Father)Parents={FString::Printf(TEXT("mother #%d"),F.Life.Parent),FString::Printf(TEXT("father #%d"),F.Father)};
         else Parents.Add(TEXT("founder"));
