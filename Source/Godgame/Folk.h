@@ -3,6 +3,7 @@
 #include "Migration.h"
 #include "Habitats.h"
 #include "Soul.h"
+#include "FolkGenes.h"
 
 class AGenesis;
 namespace Biosphere
@@ -92,10 +93,12 @@ struct FGodAct
     double Amount=0;       // in the row's unit, as given
     friend FArchive& operator<<(FArchive& Ar,FGodAct& A){return Ar<<A.Day<<A.Village<<A.Act<<A.Amount;}
 };
-// Loaded once: the shared SoulSketcher contract plus the folk catalogue, products and god acts.
+// Loaded once per data folder: the shared SoulSketcher contract plus the folk catalogue, products,
+// god acts, genes, traits and kinds.
 struct FFolkRules
 {
     FSoulPolicy Policy;
+    FFolkHeredity Heredity;
     int Day=-1,Surplus=-1,Asked=-1,Orphan=-1; // situations
     TArray<EFolkAct> Act;
     TArray<EFolkNeed> Need;
@@ -107,9 +110,14 @@ struct FFolkRules
     int OptionOf[32]; // first option running each EFolkAct
     int Base[256]; // authored worth of each option in its situation, -1 if none
     double Bonus[4]; // strongest authored amount of each EFolkEffect
-    uint32 Catalog=0; // CRC of the option ids, stored in saves
+    uint32 Catalog=0; // CRC of the option, act, gene, trait and kind ids, stored in saves
     bool Valid=false;
-    static const FFolkRules& Shared();
+    FString Folder,Error; // data folder under Content/Seed, and why it failed to load
+    static const FFolkRules& Shared(); // Content/Seed/Souls
+    // Any folder under Content/Seed, loaded once and kept. A file the folder lacks is read from Souls,
+    // so a what-if folder holds only the files it changes.
+    static const FFolkRules& From(const FString& Folder);
+    static bool Load(const FString& Folder,FFolkRules& Out);
 };
 // FResident is the far-level individual. Folk keep its meaning: Id, mother
 // (Parent), Born (local day), Lean (unfed days) and Damage.
@@ -121,15 +129,26 @@ struct FFolk
     FSoul Soul;
     uint32 Known=0; // bit per Matter::Studies index
     int32 Keeper=0; // id of the adult who took this orphan in, 0 for none
+    int32 House=0;  // a line of descent: the id of its founder
     int16 Partner=-1,Target=-1,Mother=-1,Sire=-1,Child=-1,Kept=-1; // village slots, checked against ids; Kept is the keeper's
     int16 Margin=0; // receipt of the last SoulSketcher decision: margin in thousandths
+    uint8 Trait[FFolkCaps::Traits]{};      // expressed trait bytes, derived from Genes at birth and read every day; not saved
     uint8 Skill[Matter::TradeCount]{};
     uint8 Handled[Matter::SubstanceCount]{};
     uint8 Sex=0,Option=255,Days=0,Subject=0,Tired=0,Cold=0,Tools=0,Baskets=0,Care=0,Flags=0,Wait=0;
     uint8 Pick=255,Runner=255,Reason=uint8(ESoulReason::NoOptions); // receipt: option ids (255 none) and ESoulReason
     uint8 Mouths=0,Feeding=0; // dependants' rations drawn on this pantry yesterday and today, in tenths of a ration
+    uint8 Kind=0;                          // folk-kinds.json row
+    uint8 Genes[FFolkCaps::Genes][2]{};    // copy 0 from the mother, copy 1 from the father; read only at conception
     bool Alive() const{return Life.Alive();}
     friend FArchive& operator<<(FArchive& Ar,FFolk& F);
+};
+// One death in a village's ledger, kept so a line can be traced past the living.
+struct FFolkDeath
+{
+    int32 Id=0,Mother=0,Father=0,House=0,Born=0,Died=0; // ids and local days
+    uint8 Kind=0,Cause=0;
+    friend FArchive& operator<<(FArchive& Ar,FFolkDeath& D){return Ar<<D.Id<<D.Mother<<D.Father<<D.House<<D.Born<<D.Died<<D.Kind<<D.Cause;}
 };
 // A village's recent history for the panel; a small ring, saved with the village.
 enum class EFolkEvent:uint8 { Birth,Death,Discovery,Lesson,Made,Act,Given,Refused,TakenIn };
@@ -156,6 +175,8 @@ struct FSettlement
     float Goods[Matter::SubstanceCount]{};  // gathered, ready to use
     TArray<FFolk> Folk;
     TArray<int16> Vacant;
+    TArray<FFolkDeath> Dead; // ledger of everyone who died here, sorted by id
+    const FFolkDeath* Buried(int32 Id) const;
     int Founders=0,Living=0,Births=0;
     int Deaths[int(EDeath::Count)]{};
     float Hungry=0,Stored=0; // yesterday's unfed share and food held
@@ -173,6 +194,10 @@ struct FFolkStats
     int64 Decisions=0,Offers=0,Lessons=0,Discoveries=0,Shares=0,Keeps=0,Courtships=0,Finds=0,Days=0,Asks=0,Gifts=0,Refusals=0,TakenIn=0;
     int64 Made[FFolkLaw::MaxProducts]{};
     TArray<int64> Chosen; // option * 3 + band of the option's lead axis (low, middle, high third)
+    // What each trait-scaled rule gave each time it ran, by the person's kind: yield factor, tiredness
+    // gained, ration, mishap chance, age risk, conceiving chance, handling per study, days per product, find chance.
+    double Rule[int(EFolkScale::Count)][FFolkCaps::Kinds]{};
+    int64 Ran[int(EFolkScale::Count)][FFolkCaps::Kinds]{};
 };
 struct FFolkMap
 {
@@ -194,10 +219,27 @@ struct FFolkMap
     // Dying sees a death before it is applied.
     TFunction<void(const FSettlement&,const FFolk&,TConstArrayView<FSoulChoice>,int Standing,int Situation)> Audit;
     TFunction<void(const FSettlement&,int Slot,EDeath Cause)> Dying;
+    TFunction<void(const FSettlement&,int Slot)> Born; // a child placed in its slot
     // Founds Count villages of Members on habitable sites of the active world. Salt picks another
-    // founding draw on the same planet; 0 is the canonical one.
+    // founding draw on the same planet; 0 is the canonical one. With picks another data folder's rules.
     // Returns how many distinct sites were found; the rest reuse them with new keys.
-    int Found(const AGenesis& P,int Count,int Members,int Salt=0);
+    int Found(const AGenesis& P,int Count,int Members,int Salt=0,const FFolkRules* With=nullptr);
+    const FFolkRules& Catalogue() const{return Rules?*Rules:FFolkRules::Shared();}
+    // Trait multiplier: the one read every rule makes. Scale is the product of the traits that feed a rule.
+    double Trait(const FFolk& F,int Index) const{return Catalogue().Heredity.Traits[Index].Factor[F.Trait[Index]];}
+    double Scale(const FFolk& F,EFolkScale Rule) const{
+        const auto& H=Catalogue().Heredity;
+        const int Only=H.Only[int(Rule)];
+        if(Only>=0)return H.Traits[Only].Factor[F.Trait[Only]];
+        double M=1;
+        for(uint32 Bits=H.Rules[int(Rule)];Bits;Bits&=Bits-1)M*=Trait(F,FMath::CountTrailingZeros(Bits));
+        return M;
+    }
+    // A child of these parents: genes, kind, traits and house. The one birth path, used by Live.
+    void Conceive(const FFolk& Mother,const FFolk& Father,int MotherHouse,int FatherHouse,FFolk& Child,FRandomStream& Genes) const;
+    // Self, parents and grandparents by id (0 unknown), from living slots and the ledger; bounded lookups.
+    void Lineage(const FSettlement& V,const FFolk& F,int32 (&Out)[FFolkCaps::Lineage]) const;
+    bool Kin(const FSettlement& V,const FFolk& A,const FFolk& B) const; // within the stricter kind's kin bar
     void Advance(int Goal);
     bool Valid() const;
     int Living() const;
@@ -209,7 +251,9 @@ struct FFolkMap
     bool Restore();
     friend FArchive& operator<<(FArchive& Ar,FFolkMap& M);
     int Age(const FFolk& F) const{return Day-F.Life.Born;}
-    bool Adult(const FFolk& F) const{return Age(F)>=Years(FolkLaw.AdultYears);}
+    // Age of the body in local days: lived days at the person's pace of ageing. Life stages and age risk read it.
+    int BodyAge(const FFolk& F) const{return FMath::FloorToInt(Age(F)*Scale(F,EFolkScale::Ageing));}
+    bool Adult(const FFolk& F) const{return BodyAge(F)>=Years(FolkLaw.AdultYears);}
     int Years(double Y) const{return FMath::RoundToInt(Y*DaysPerYear);}
     static bool Linked(const FSettlement& V,int16 Other,int Id){
         return Other>=0&&Other<V.Folk.Num()&&V.Folk[Other].Alive()&&V.Folk[Other].Life.Id==Id;
@@ -235,7 +279,8 @@ private:
     void Reveal(FSettlement& V,FFolk& F,int Substance);
     void Decided(const FSettlement& V,FFolk& F,const FSoulVerdict& Verdict,TConstArrayView<FSoulChoice> Choices,int Standing,int Situation) const;
     double Output(const FFolk& F,int Trade) const;
-    void Practice(FFolk& F,int Trade) const;
+    void Practice(FFolk& F,int Trade,double Gain=1) const;
+    void Ran(const FFolk& F,EFolkScale Rule,double Value){Stats.Rule[int(Rule)][F.Kind]+=Value;Stats.Ran[int(Rule)][F.Kind]++;}
     bool Busy(const FFolk& F) const;
     double AgeRiskAt(int Lived) const;
     TArray<double> AgeRisk; // derived from the law, not saved
