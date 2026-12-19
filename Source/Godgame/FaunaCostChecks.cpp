@@ -60,6 +60,19 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
     }
     FString Line;
     for(int Y=0;Y<=Years;Y++)Line+=FString::Printf(TEXT(" y%d=%d/%d"),Y,Control[Y],Removed[Y]);
+    // A century of the same ranges: elk and wolves alive per decade, and ranges with wolves left.
+    {
+        auto Long=Fresh;
+        FString Century;
+        for(int Y=0;Y<=100;Y++){
+            if(Y)Long.Graze(Long.Epoch+Long.Year*Y);
+            if(Y%10)continue;
+            int Packs=0;
+            for(const auto& C:Long.Tracks)Packs+=C.WolvesAlive()>0;
+            Century+=FString::Printf(TEXT(" y%d=%d/%d/%d"),Y,Count(Long,false),Count(Long,true),Packs);
+        }
+        UE_LOG(LogTemp,Display,TEXT("FaunaCost century elk/wolves/rangesWithWolves%s"),*Century);
+    }
     UE_LOG(LogTemp,Display,TEXT("FaunaCost ranges=%d elk=%d wolves=%d years=%d bestMs=%.2f msPerRangeYear=%.4f usPerAnimalYear=%.3f"),
         Fresh.Tracks.Num(),Count(Fresh,false),Count(Fresh,true),Years,Best*1000.,Best*1000./(Years*Fresh.Tracks.Num()),Best*1.e6/FMath::Max<int64>(1,AnimalYears));
     UE_LOG(LogTemp,Display,TEXT("FaunaCost experiment control/removed%s"),*Line);

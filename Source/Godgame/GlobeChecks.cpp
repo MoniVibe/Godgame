@@ -17,6 +17,9 @@
 #include "ProceduralMeshComponent.h"
 
 // Keep measurements on the same execution paths as the migration and crossing.
+// The staged mother of the Surface challenge checks: the body of the founding
+// mother they were written against (scale, food 0..1).
+static constexpr double StagedDamScale=.915,StagedDamFood=.703;
 static int64 PlotStorage(const Biosphere::FPlot& Plot)
 {
     auto StateBytes=[](const Biosphere::FCommunity& State){
@@ -1918,11 +1921,12 @@ bool FGenesisCheck::RunTest(const FString& Params)
                 for(int J=2;J<4;J++)Challenge.Life[J].Food=DayRule.Hungry;
                 Challenge.Life[0].Soul=Biosphere::FaunaTest::DaySoul(-1000,1000,0);
                 Challenge.Life[1].Soul=Biosphere::FaunaTest::DaySoul(1000,0,1000);
-                for(int J=0;J<4;J++){
-                    const auto& X=Challenge.Life[J];
-                    UE_LOG(LogTemp,Display,TEXT("ChallengeCast %d slot=%d scale=%.3f crown=%.2f food=%.3f young=%d walk=%.3f mother=%d jaw=%.2f at=%.2f,%.2f blood=%.2f"),
-                        J,X.Slot,X.Scale,X.Crown,X.Food,X.Young,X.Body.Walk,X.Mother,X.Jaw,X.At.X,X.At.Y,X.Trauma.Blood);
-                }
+                // The checks below were written against the founding mother's body.
+                // The mother is now the first adult cow of the founders (sex is stored),
+                // a bigger, hungrier cow; the stage keeps the body the checks assume:
+                // a mid-size mother (a big one is poor prey and outranks the calf less)
+                // with food to spare.
+                Challenge.Life[1].Scale=StagedDamScale;Challenge.Life[1].Food=StagedDamFood;
                 for(int J=2;J<4;J++){
                     Challenge.Life[J].At={-DayRule.ReachM, double(J-2)};
                     Challenge.Life[J].Facing={1,0};
@@ -2121,7 +2125,6 @@ bool FGenesisCheck::RunTest(const FString& Params)
                     Alert.Life[K].Food=DayRule.Full;
                 }
                 Alert.Step(1.);
-                UE_LOG(LogTemp,Display,TEXT("AlertCase vigil=%.3f grazed=%.3f pursuit=%.3f motherAct=%d alarm=%.2f"),Alert.Vigil,Alert.Grazed,Alert.Pursuit,int(Alert.Life[1].Act),Alert.Life[1].Alarm);
                 TestTrue(TEXT("Watching wolves interrupt grazing before pursuit"),Alert.Vigil>0&&Alert.Grazed==0&&Alert.Pursuit==0);
                 for(int K=2;K<4;K++)Alert.Life[K].At={DayRule.RoamM,0};
                 Alert.Step(1.);
