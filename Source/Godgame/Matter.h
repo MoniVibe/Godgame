@@ -79,6 +79,31 @@ inline constexpr FSubstance
     Cinder{TEXT("Cinderfruit"),ESource::Plant,50,0,Ember,Scent,{.42f,.96f,.39f,.32f,.86f}},
     Star{TEXT("Starberries"),ESource::Plant,50,0,Lumen,Aura,{.98f,.54f,.12f,.65f,.72f}};
 
+// The one ordered list of every study and every substance. Stored knowledge
+// and stocks index these lists, so append only.
+inline constexpr const FStudy* Studies[]={&Forge,&Magnet,&Wire,&Leaf,&Prism,&Resonance,&Pigment,&Pickle,&Crystals,
+    &Glaze,&Fired,&Brick,&Polish,&Structure,&Joinery,&Char,&Sweet,&Pulp,&Flour,&Straw,&Scent,&Ember,&Lumen,&Aura,&Mordant};
+inline constexpr const FSubstance* Substances[]={&Iron,&Quartz,&Sulfur,&Salt,&Clay,&GoldSand,&Copper,&Obsidian,&NickelIron,
+    &Stone,&Wood,&SeaBerries,&Grain,&Bramble,&Cloud,&Rice,&Cinder,&Star};
+inline constexpr int StudyCount=UE_ARRAY_COUNT(Studies),SubstanceCount=UE_ARRAY_COUNT(Substances);
+constexpr bool SameText(const TCHAR* A,const TCHAR* B){while(*A&&*A==*B){++A;++B;}return *A==*B;}
+constexpr int StudyIndex(const FStudy* S){for(int I=0;I<StudyCount;I++)if(Studies[I]==S)return I;return -1;}
+constexpr int SubstanceIndex(const FSubstance* S){for(int I=0;I<SubstanceCount;I++)if(Substances[I]==S)return I;return -1;}
+// Trades are the distinct FStudy::Trade names, numbered by first appearance.
+constexpr int TradeIndex(int Study)
+{
+    int Trade=0;
+    for(int I=0;I<StudyCount;I++){
+        int First=I;
+        for(int J=0;J<I;J++)if(SameText(Studies[I]->Trade,Studies[J]->Trade)){First=J;break;}
+        if(I==Study)return First==I?Trade:TradeIndex(First);
+        Trade+=First==I;
+    }
+    return -1;
+}
+constexpr int CountTrades(){int N=0;for(int I=0;I<StudyCount;I++)if(TradeIndex(I)+1>N)N=TradeIndex(I)+1;return N;}
+inline constexpr int TradeCount=CountTrades();
+static_assert(StudyCount<=32&&SubstanceCount<=32&&TradeCount==21);
 inline constexpr float FoodUnitsPerSample=.25f;
 inline constexpr float MinimumExposure=.35f;
 bool Validate(const FSubstance& Item,ESource Expected,FString& Error);

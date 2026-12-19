@@ -1,0 +1,177 @@
+#pragma once
+#include "CoreMinimal.h"
+#include "Migration.h"
+#include "Habitats.h"
+#include "Soul.h"
+
+class AGenesis;
+namespace Biosphere
+{
+// Far-distance village life. One step is one local day (one turn of the
+// planet). Food is in food units (one adult ration a day is RationUnits),
+// materials in samples, needs in ticks of 0..255, ages and chances per local
+// year unless a name says otherwise. First-pass balance.
+struct FFolkLaw
+{
+    static constexpr int ClimateSamples=12,NearbySources=4,MaxProducts=16;
+    // Founding sites: kilometres, metres, attempts.
+    double SpacingKm=160,MinHeightM=1,ExploreRadiusKm=45;
+    int SiteAttempts=60000;
+    // Founders: shares, years, soul spread in thousandths, handling counts.
+    double FounderChildShare=.34,FounderMaxYears=55,FounderPairShare=.72;
+    int VillageSoulSpread=300,FounderSoulSpread=650,FounderHandling=12,FounderSkill=60;
+    double FounderPantryDays=8,FounderBedsPerHead=.55;
+    // Ages in local years.
+    double AdultYears=14,CourtYears=16,FertileYears=17,FertileEndYears=42,CareYears=6;
+    // Food.
+    double RationUnits=1,ChildRation=.6,SpoilPerDay=.035,ComfortPantryDays=8,SurplusPantryDays=14,KeepPantryDays=6;
+    int StarveDays=4; // consecutive unfed local days
+    // Forage: capacity in food units at the reference habitat rate, logistic regrowth per growing day.
+    double ForageUnits=16000,ReferenceForageRate=.05,MinForageScale=.45,MaxForageScale=1.8,RainReference=.5;
+    double ForageRegrowth=.11,SeedBank=.025,ForagePerDay=3.2,DepletionCover=.5;
+    // Materials: exposed samples per authored FSubstance::SamplesPerSite, gathering per day.
+    double StockPerSample=30,GatherPerDay=1.2,StudyHandling=3;
+    int HandlingPerLevel=8; // handled samples per FSubstance::Study level
+    // Skill (0..255): points per practised day at zero skill, output bonus at full skill.
+    double PracticePerDay=8,SkillBonus=1,SkillSpeed=.5;
+    int ToolHold=2; // items of one kind a person keeps
+    double ToolLifeDays=45;
+    // Needs (0..255 ticks).
+    int TiredAt=150,ColdAt=110,ColdLimit=255;
+    double TiredRecovery=18,TiredDrag=.45,ComfortC=12,ColdPerDegree=3,WarmRecovery=26,Insulation=.85,CareWarmth=.5;
+    // Shelter.
+    double HutBeds=3,HutSamples=2,ShelterDecayPerYear=.08;
+    // Family.
+    double BirthsPerYear=.38,BirthSpacingYears=1.6;
+    int MutationQ=60,CareDays=3;
+    // Death, per local year.
+    double MishapPerYear=.004,AgeRiskPerYear=.0025,OldAgeYears=45,AgeScaleYears=8,ChildRiskPerYear=.025,CaredChildRisk=.3,ExhaustedRisk=3;
+    // Decisions: urgency floor and constant urges in thousandths, sampled candidates per search.
+    int UrgencyFloorQ=300,CuriosityQ=450,KinUrgeQ=650,CareUrgeQ=600,Candidates=6;
+    double NeighbourGain=3,ExploreFind=.4;
+};
+inline constexpr FFolkLaw FolkLaw{};
+enum class EFolkAct:uint8 { None,Forage,Gather,Study,Make,Build,Teach,Learn,Rest,Court,Raise,Explore,Share,Keep };
+enum class EFolkNeed:uint8 { None,Food,Rest,Warmth,Kin,Care,Craft,Knowledge,Neighbours };
+enum class EFolkEffect:uint8 { Tools,Baskets,Keep,Shelter };
+enum class EDeath:uint8 { Starved,Exposure,Age,Mishap,Taken,Count };
+struct FFolkProduct
+{
+    int Study=-1; // Matter::Studies index
+    EFolkEffect Effect=EFolkEffect::Tools;
+    double Amount=0,Samples=0;
+    int Days=1;
+    uint32 Materials=0; // bit per substance whose study list holds Study
+};
+// Loaded once: the shared SoulSketcher contract plus the folk catalogue and products.
+struct FFolkRules
+{
+    FSoulPolicy Policy;
+    int Day=-1,Surplus=-1;
+    TArray<EFolkAct> Act;
+    TArray<EFolkNeed> Need;
+    TArray<int> Days,Tired;
+    TArray<uint8> Work,Lead; // adults only; strongest tagged axis
+    TArray<FFolkProduct> Products;
+    int ProductOf[32]; // study -> product row or -1
+    int OptionOf[16]; // first option running each EFolkAct
+    int Base[256]; // authored worth of each option in its situation, -1 if none
+    double Bonus[4]; // strongest authored amount of each EFolkEffect
+    uint32 Catalog=0; // CRC of the option ids, stored in saves
+    bool Valid=false;
+    static const FFolkRules& Shared();
+};
+// FResident is the far-level individual. Folk keep its meaning: Id, mother
+// (Parent), Born (local day), Lean (unfed days) and Damage.
+struct FFolk
+{
+    FResident Life;
+    int32 Father=0;
+    float Food=0; // own pantry
+    FSoul Soul;
+    uint32 Known=0; // bit per Matter::Studies index
+    int16 Partner=-1,Target=-1,Mother=-1,Sire=-1,Child=-1; // village slots, checked against ids
+    uint8 Skill[Matter::TradeCount]{};
+    uint8 Handled[Matter::SubstanceCount]{};
+    uint8 Sex=0,Option=255,Days=0,Subject=0,Tired=0,Cold=0,Tools=0,Baskets=0,Care=0,Flags=0;
+    bool Alive() const{return Life.Alive();}
+    friend FArchive& operator<<(FArchive& Ar,FFolk& F);
+};
+struct FSettlement
+{
+    uint32 Key=0;
+    FVector Direction=FVector::ZeroVector;
+    EZone Zone=EZone::Barren;
+    float Rain=0,Vein=0,HeightM=0;
+    float Climate[FFolkLaw::ClimateSamples]{}; // Celsius through the local year
+    uint8 Plant=255; // the site's food plant
+    uint8 Sources[FFolkLaw::NearbySources]{255,255,255,255}; // substances an explorer can find, 255 for none
+    float SourceSamples[FFolkLaw::NearbySources]{};
+    uint8 Found=0;
+    // Stocks: standing forage and stores in food units, materials in samples.
+    double ForageCap=0,Forage=0,Granary=0,Beds=0,Keep=0;
+    float Ground[Matter::SubstanceCount]{}; // exposed and finite
+    float Goods[Matter::SubstanceCount]{};  // gathered, ready to use
+    TArray<FFolk> Folk;
+    TArray<int16> Vacant;
+    int Founders=0,Living=0,Births=0;
+    int Deaths[int(EDeath::Count)]{};
+    float Hungry=0,Stored=0; // yesterday's unfed share and food held
+    bool Has(int Substance) const;
+    double Supply(int Substance) const; // samples available at the site
+    friend FArchive& operator<<(FArchive& Ar,FSettlement& S);
+};
+// Counters the test and README read. Not part of the saved state.
+struct FFolkStats
+{
+    int64 Decisions=0,Offers=0,Lessons=0,Discoveries=0,Shares=0,Keeps=0,Courtships=0,Finds=0,Days=0;
+    int64 Made[FFolkLaw::MaxProducts]{};
+    TArray<int64> Chosen; // option * 3 + band of the option's lead axis (low, middle, high third)
+};
+struct FFolkMap
+{
+    int Seed=0,World=-1,DaysPerYear=0,Day=0,Next=1;
+    double Epoch=0,LocalDay=1,Radius=1;
+    TArray<FSettlement> Villages;
+    FFolkStats Stats;
+    FString File;
+    // Founds Count villages of Members on habitable sites of the active world.
+    // Returns how many distinct sites were found; the rest reuse them with new keys.
+    int Found(const AGenesis& P,int Count,int Members);
+    void Advance(int Goal);
+    bool Valid() const;
+    int Living() const;
+    bool CanMake(const FSettlement& V,int Product) const;
+    static bool Learn(FFolk& F,int Study); // true when the study is new to this head
+    void Remove(FSettlement& V,int Slot,EDeath Cause);
+    void Write(FArchive& Ar);
+    bool Save();
+    bool Restore();
+    friend FArchive& operator<<(FArchive& Ar,FFolkMap& M);
+private:
+    void Live(FSettlement& V,FRandomStream& Dice);
+    void Decide(FSettlement& V,int Slot,FRandomStream& Dice);
+    bool Start(FSettlement& V,int Slot,int Option,FRandomStream& Dice);
+    bool Offer(FSettlement& V,int Slot,int Option);
+    void Work(FSettlement& V,int Slot,FRandomStream& Dice);
+    void Finish(FSettlement& V,int Slot,FRandomStream& Dice);
+    void Surplus(FSettlement& V,int Slot);
+    int Urgency(const FSettlement& V,const FFolk& F,int Option) const;
+    int Need(const FSettlement& V,const FFolk& F,EFolkNeed Need) const;
+    int EffectNeed(const FSettlement& V,const FFolk& F,EFolkEffect Effect) const;
+    int ChooseGather(const FSettlement& V,const FFolk& F,int& Urge) const;
+    int ChooseStudy(const FSettlement& V,const FFolk& F) const;
+    int ChooseMake(const FSettlement& V,const FFolk& F,int& Urge) const;
+    void Reveal(FSettlement& V,FFolk& F,int Substance);
+    double Output(const FFolk& F,int Trade) const;
+    void Practice(FFolk& F,int Trade) const;
+    int Age(const FFolk& F) const{return Day-F.Life.Born;}
+    bool Adult(const FFolk& F) const{return Age(F)>=Years(FolkLaw.AdultYears);}
+    int Years(double Y) const{return FMath::RoundToInt(Y*DaysPerYear);}
+    static bool Linked(const FSettlement& V,int16 Other,int Id){
+        return Other>=0&&Other<V.Folk.Num()&&V.Folk[Other].Alive()&&V.Folk[Other].Life.Id==Id;
+    }
+    bool Busy(const FFolk& F) const;
+    const FFolkRules* Rules=nullptr;
+};
+}

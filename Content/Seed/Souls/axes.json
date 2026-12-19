@@ -1,0 +1,16 @@
+{
+  "$comment": "The 10 bipolar soul disposition axes. Value range -1..+1; +1 = the 'pos' pole, -1 = the 'neg' pole. This is the design schema the Soul Sketcher visualizes. Grounded subset maps to PureDOTS PersonalityAxes + AlignmentTriplet (see docs/SOUL_MODEL.md); the rest are proposed disposition axes.",
+  "version": 1,
+  "axes": [
+    { "id": "war",    "pos": "Warlike",       "neg": "Peaceful",     "group": "Outlooks",  "substrate": null,               "drives": "chases & attacks vs flees & gathers the isolated" },
+    { "id": "auth",   "pos": "Authoritarian", "neg": "Egalitarian",  "group": "Outlooks",  "substrate": null,               "drives": "leader particles emerge, others rank behind vs flat distributed motion" },
+    { "id": "spirit", "pos": "Spiritualist",  "neg": "Materialist",  "group": "Outlooks",  "substrate": null,               "drives": "senses/reacts at a distance vs heavy momentum, overshoots" },
+    { "id": "xeno",   "pos": "Xenophobic",    "neg": "Xenophilic",   "group": "Outlooks",  "substrate": null,               "drives": "factions form hard territories vs merge & blend" },
+    { "id": "law",    "pos": "Lawful",        "neg": "Chaotic",      "group": "Alignment", "substrate": "alignment.order",  "drives": "rings & lattices vs turbulence; META-axis: chaotic acts OUTSIDE its own axes (wildcard)" },
+    { "id": "good",   "pos": "Good",          "neg": "Evil",         "group": "Alignment", "substrate": "alignment.moral",  "drives": "heals & protects the weak vs drains them" },
+    { "id": "pure",   "pos": "Pure",          "neg": "Corrupt",      "group": "Alignment", "substrate": "alignment.purity", "drives": "stable hue vs spreading chromatic contamination" },
+    { "id": "bold",   "pos": "Bold",          "neg": "Cautious",     "group": "Behaviour", "substrate": "personality.boldness",      "drives": "close, tight orbits vs early evasion, wide threat radius" },
+    { "id": "might",  "pos": "Might",         "neg": "Magic",        "group": "Behaviour", "substrate": null,               "drives": "blunt knockback & collisions vs blink/teleport & shimmer" },
+    { "id": "veng",   "pos": "Vengeful",      "neg": "Forgiving",    "group": "Behaviour", "substrate": "personality.vengefulness", "drives": "remembers & retaliates (grudge) vs forgets & reintegrates" }
+  ]
+}

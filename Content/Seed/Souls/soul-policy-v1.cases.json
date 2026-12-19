@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "lawful-bold-waits", "situation": "A fleeting opening under hold fire", "axesQ": { "bold": 850, "law": 850 }, "standingId": "break-hold-fire",
+      "options": [{ "id": "break-hold-fire", "worthQ": 792 }, { "id": "hold-for-commander", "worthQ": 680 }],
+      "expected": { "pick": { "id": "hold-for-commander", "worthQ": 680, "scoreQ": 624, "axisTermsQ": { "bold": -81 }, "orderCostQ": 0 }, "runnerUp": null, "marginQ": null, "reason": "only-option", "blockedByOrder": ["break-hold-fire"] }
+    },
+    {
+      "id": "chaotic-bold-breaks", "situation": "The same fleeting opening under hold fire", "axesQ": { "bold": 850, "law": -850 },
+      "options": [{ "id": "hold-for-commander", "worthQ": 680 }, { "id": "break-hold-fire", "worthQ": 792 }],
+      "expected": { "pick": { "id": "break-hold-fire", "worthQ": 792, "scoreQ": 721, "axisTermsQ": { "bold": 204 }, "orderCostQ": 232 }, "runnerUp": { "id": "hold-for-commander", "worthQ": 680, "scoreQ": 624, "axisTermsQ": { "bold": -81 }, "orderCostQ": 0 }, "marginQ": 97, "reason": "utility", "blockedByOrder": [] }
+    },
+    {
+      "id": "chaotic-without-a-good-shot", "situation": "A weak opening under hold fire", "axesQ": { "bold": 850, "law": -850 },
+      "options": [{ "id": "hold-for-commander", "worthQ": 680 }, { "id": "break-hold-fire", "worthQ": 520 }],
+      "expected": { "pick": { "id": "hold-for-commander", "worthQ": 680, "scoreQ": 624, "axisTermsQ": { "bold": -81 }, "orderCostQ": 0 }, "runnerUp": { "id": "break-hold-fire", "worthQ": 520, "scoreQ": 394, "axisTermsQ": { "bold": 204 }, "orderCostQ": 232 }, "marginQ": 230, "reason": "utility", "blockedByOrder": [] }
+    },
+    {
+      "id": "solo-cautious-stalks", "situation": "A solo hunter considers a fleeting opening", "axesQ": { "bold": -850, "law": 850 },
+      "options": [{ "id": "stay-hidden", "worthQ": 680 }, { "id": "take-opening", "worthQ": 792 }],
+      "expected": { "pick": { "id": "stay-hidden", "worthQ": 680, "scoreQ": 735, "axisTermsQ": { "bold": 81 }, "orderCostQ": 0 }, "runnerUp": { "id": "take-opening", "worthQ": 792, "scoreQ": 630, "axisTermsQ": { "bold": -204 }, "orderCostQ": 0 }, "marginQ": 105, "reason": "utility", "blockedByOrder": [] }
+    },
+    {
+      "id": "lawful-cautious-formation", "situation": "Danger reaches the formation", "axesQ": { "bold": -700, "law": 800 },
+      "options": [{ "id": "scatter", "worthQ": 630 }, { "id": "hold-formation", "worthQ": 610 }],
+      "expected": { "pick": { "id": "hold-formation", "worthQ": 610, "scoreQ": 649, "axisTermsQ": { "bold": -50, "law": 115 }, "orderCostQ": 0 }, "runnerUp": { "id": "scatter", "worthQ": 630, "scoreQ": 644, "axisTermsQ": { "bold": 109, "law": -86 }, "orderCostQ": 0 }, "marginQ": 5, "reason": "utility", "blockedByOrder": [] }
+    },
+    {
+      "id": "gather-for-heal", "situation": "An ally offers an area heal", "axesQ": { "bold": -200, "law": 400, "good": 900, "spirit": 600 },
+      "options": [{ "id": "keep-spacing", "worthQ": 610 }, { "id": "gather-for-heal", "worthQ": 560 }],
+      "expected": { "pick": { "id": "gather-for-heal", "worthQ": 560, "scoreQ": 652, "axisTermsQ": { "bold": 16, "good": 112, "law": 25, "spirit": 13 }, "orderCostQ": 0 }, "runnerUp": { "id": "keep-spacing", "worthQ": 610, "scoreQ": 544, "axisTermsQ": { "bold": -19, "good": -56, "law": -21, "spirit": -11 }, "orderCostQ": 0 }, "marginQ": 108, "reason": "utility", "blockedByOrder": [] }
+    },
+    {
+      "id": "tie-by-id", "situation": "Two options have equal worth", "axesQ": {},
+      "options": [{ "id": "keep-spacing", "worthQ": 500 }, { "id": "gather-for-heal", "worthQ": 500 }],
+      "expected": { "pick": { "id": "gather-for-heal", "worthQ": 500, "scoreQ": 500, "axisTermsQ": {}, "orderCostQ": 0 }, "runnerUp": { "id": "keep-spacing", "worthQ": 500, "scoreQ": 500, "axisTermsQ": {}, "orderCostQ": 0 }, "marginQ": 0, "reason": "tie", "blockedByOrder": [] }
+    },
+    {
+      "id": "exact-switch-margin-retains", "situation": "A challenger reaches the commitment margin", "axesQ": {}, "standingId": "stay-hidden",
+      "options": [{ "id": "take-opening", "worthQ": 535 }, { "id": "stay-hidden", "worthQ": 500 }],
+      "expected": { "pick": { "id": "stay-hidden", "worthQ": 500, "scoreQ": 500, "axisTermsQ": {}, "orderCostQ": 0 }, "runnerUp": { "id": "take-opening", "worthQ": 535, "scoreQ": 535, "axisTermsQ": {}, "orderCostQ": 0 }, "marginQ": -35, "reason": "commitment", "blockedByOrder": [] }
+    },
+    {
+      "id": "clears-switch-margin", "situation": "A challenger clears the commitment margin", "axesQ": {}, "standingId": "stay-hidden",
+      "options": [{ "id": "take-opening", "worthQ": 536 }, { "id": "stay-hidden", "worthQ": 500 }],
+      "expected": { "pick": { "id": "take-opening", "worthQ": 536, "scoreQ": 536, "axisTermsQ": {}, "orderCostQ": 0 }, "runnerUp": { "id": "stay-hidden", "worthQ": 500, "scoreQ": 500, "axisTermsQ": {}, "orderCostQ": 0 }, "marginQ": 36, "reason": "utility", "blockedByOrder": [] }
+    },
+    {
+      "id": "no-feasible-options", "situation": "The world offers no feasible actions", "axesQ": {}, "standingId": "stay-hidden", "options": [],
+      "expected": { "pick": null, "runnerUp": null, "marginQ": null, "reason": "no-options", "blockedByOrder": [] }
+    }
+  ]
+}

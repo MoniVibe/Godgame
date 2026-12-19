@@ -1,0 +1,26 @@
+{
+  "schemaKind": "SoulPolicyV1",
+  "schemaVersion": 1,
+  "scaleQ": 1000,
+  "commitmentMarginQ": 35,
+  "orderBreak": { "minimumCostQ": 150, "resistanceCostQ": 550 },
+  "axisWeightsQ": { "war": 90, "auth": 75, "spirit": 55, "xeno": 45, "law": 180, "good": 125, "pure": 45, "bold": 240, "might": 45, "veng": 55 },
+  "options": [
+    { "id": "stay-hidden", "label": "Hold in the bushes", "obeysOrder": true, "tagsQ": { "bold": -400 } },
+    { "id": "take-opening", "label": "Take the opening", "obeysOrder": true, "tagsQ": { "bold": 1000 } },
+    { "id": "hold-for-commander", "label": "Hold for the commander", "obeysOrder": true, "tagsQ": { "bold": -400 } },
+    { "id": "break-hold-fire", "label": "Break hold fire", "obeysOrder": false, "tagsQ": { "bold": 1000 } },
+    { "id": "break-off", "label": "Break off into cover", "obeysOrder": true, "tagsQ": { "bold": -1000 } },
+    { "id": "press-fight", "label": "Press the fight", "obeysOrder": true, "tagsQ": { "bold": 1000, "war": 300 } },
+    { "id": "hold-formation", "label": "Hold formation", "obeysOrder": true, "tagsQ": { "law": 800, "auth": 500, "bold": 300 } },
+    { "id": "scatter", "label": "Scatter from danger", "obeysOrder": true, "tagsQ": { "law": -600, "bold": -650 } },
+    { "id": "gather-for-heal", "label": "Gather for the heal", "obeysOrder": true, "tagsQ": { "good": 1000, "law": 350, "spirit": 400, "bold": -350 } },
+    { "id": "keep-spacing", "label": "Keep spacing", "obeysOrder": true, "tagsQ": { "bold": 400, "law": -300, "good": -500, "spirit": -350 } }
+  ],
+  "situations": [
+    { "id": "stalk", "label": "Stalk in the bushes", "description": "A brief opening appears while the hunter is still in cover.", "options": [{ "id": "stay-hidden", "worthQ": 680 }, { "id": "take-opening", "worthQ": 730 }] },
+    { "id": "formation", "label": "Hold formation against danger", "description": "A threat approaches the formation. Scattering gives each pilot more room.", "options": [{ "id": "hold-formation", "worthQ": 610 }, { "id": "scatter", "worthQ": 630 }] },
+    { "id": "hold-fire", "label": "Obey hold fire", "description": "The commander is still waiting on the wing when a tempting shot opens up.", "options": [{ "id": "hold-for-commander", "worthQ": 680 }, { "id": "break-hold-fire", "worthQ": 792 }] },
+    { "id": "heal", "label": "Gather for a heal", "description": "An ally offers an area heal. Gathering shares the recovery and gives up spacing.", "options": [{ "id": "gather-for-heal", "worthQ": 560 }, { "id": "keep-spacing", "worthQ": 610 }] }
+  ]
+}

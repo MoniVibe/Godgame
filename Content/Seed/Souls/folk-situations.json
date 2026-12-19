@@ -1,0 +1,31 @@
+{
+  "schemaKind": "GodgameFolkSituationsV1",
+  "schemaVersion": 1,
+  "$comment": "Godgame options and situations in the SoulPolicyV1 option/situation shape. Weights and margin come from soul-policy-v1.json only. Extra option fields: act = the mechanic the option runs, need = the need whose urgency scales its worth, days = local days per task, tiredQ = tiredness per local day (0..255 scale, negative rests), work = adults only.",
+  "options": [
+    { "id": "forage", "label": "Forage for food", "obeysOrder": true, "tagsQ": { "law": 250, "bold": -150 }, "act": "forage", "need": "food", "days": 2, "tiredQ": 30, "work": true },
+    { "id": "gather", "label": "Gather a material", "obeysOrder": true, "tagsQ": { "might": 400, "bold": 200 }, "act": "gather", "need": "craft", "days": 2, "tiredQ": 36, "work": true },
+    { "id": "study", "label": "Study a material", "obeysOrder": true, "tagsQ": { "spirit": -500, "law": -200, "bold": 150 }, "act": "study", "need": "knowledge", "days": 2, "tiredQ": 18, "work": true },
+    { "id": "make", "label": "Make a product", "obeysOrder": true, "tagsQ": { "might": 300, "law": 300, "pure": 200 }, "act": "make", "need": "craft", "days": 0, "tiredQ": 28, "work": true },
+    { "id": "build-shelter", "label": "Build shelter", "obeysOrder": true, "tagsQ": { "law": 500, "good": 300, "auth": 200 }, "act": "build", "need": "warmth", "days": 3, "tiredQ": 42, "work": true },
+    { "id": "teach", "label": "Teach someone", "obeysOrder": true, "tagsQ": { "good": 500, "auth": 400, "law": 300 }, "act": "teach", "need": "knowledge", "days": 3, "tiredQ": 16, "work": true },
+    { "id": "learn", "label": "Learn from someone", "obeysOrder": true, "tagsQ": { "auth": -300, "law": 200, "bold": 200 }, "act": "learn", "need": "knowledge", "days": 3, "tiredQ": 12, "work": false },
+    { "id": "rest", "label": "Rest", "obeysOrder": true, "tagsQ": { "bold": -400, "war": -300 }, "act": "rest", "need": "rest", "days": 1, "tiredQ": -60, "work": false },
+    { "id": "court", "label": "Court someone", "obeysOrder": true, "tagsQ": { "bold": 600, "xeno": -200 }, "act": "court", "need": "kin", "days": 3, "tiredQ": 10, "work": true },
+    { "id": "raise-child", "label": "Raise a child", "obeysOrder": true, "tagsQ": { "good": 700, "law": 300, "bold": -200 }, "act": "raise", "need": "care", "days": 2, "tiredQ": 24, "work": true },
+    { "id": "explore", "label": "Explore for a new source", "obeysOrder": true, "tagsQ": { "bold": 800, "xeno": -500, "spirit": 300 }, "act": "explore", "need": "knowledge", "days": 4, "tiredQ": 46, "work": true },
+    { "id": "share-food", "label": "Share food with hungry neighbours", "obeysOrder": true, "tagsQ": { "good": 1000, "law": 300, "pure": 200 }, "act": "share", "need": "neighbours", "days": 0, "tiredQ": 0, "work": false },
+    { "id": "keep-food", "label": "Keep food for oneself", "obeysOrder": true, "tagsQ": { "good": -600, "bold": -300 }, "act": "keep", "need": "none", "days": 0, "tiredQ": 0, "work": false }
+  ],
+  "situations": [
+    { "id": "day", "label": "What to do next", "description": "A task ended, a need crossed its threshold, or something happened at home.",
+      "options": [
+        { "id": "forage", "worthQ": 620 }, { "id": "gather", "worthQ": 500 }, { "id": "study", "worthQ": 430 },
+        { "id": "make", "worthQ": 600 }, { "id": "build-shelter", "worthQ": 560 }, { "id": "teach", "worthQ": 470 },
+        { "id": "learn", "worthQ": 480 }, { "id": "rest", "worthQ": 520 }, { "id": "court", "worthQ": 520 },
+        { "id": "raise-child", "worthQ": 640 }, { "id": "explore", "worthQ": 400 }
+      ] },
+    { "id": "surplus", "label": "A full larder", "description": "The pantry holds more than the person needs while neighbours may go hungry.",
+      "options": [ { "id": "share-food", "worthQ": 640 }, { "id": "keep-food", "worthQ": 520 } ] }
+  ]
+}

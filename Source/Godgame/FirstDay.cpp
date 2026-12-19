@@ -184,10 +184,11 @@ void FFirstDay::Move(FSubject& A,V Goal,double Speed)
 }
 int FDaySoul::Score(int Worth,int Courage,int Cohesion,int Kindness) const
 {
-    const auto& R=NurseryLaw;
-    const int Modifier=Bold*Courage*R.BoldWeight/1000000+Order*Cohesion*R.OrderWeight/1000000+
-        Care*Kindness*R.CareWeight/1000000;
-    return FMath::Clamp(Worth,0,1000)*(1000+Modifier)/1000;
+    const auto& Policy=FSoulPolicy::Shared();
+    FSoul Soul,Tags;
+    Soul[ESoulAxis::Bold]=Bold;Soul[ESoulAxis::Law]=Order;Soul[ESoulAxis::Good]=Care;
+    Tags[ESoulAxis::Bold]=Courage;Tags[ESoulAxis::Law]=Cohesion;Tags[ESoulAxis::Good]=Kindness;
+    return Policy.Score(Soul,Tags,FMath::Clamp(Worth,0,Policy.Scale));
 }
 void FFirstDay::Souls(uint32 Seed)
 {
@@ -478,6 +479,7 @@ void FFirstDay::ResolveContacts()
 void FFirstDay::Step(double Sun,const FVitalBody& Health)
 {
     const auto& R=NurseryLaw;
+    const int Margin=FSoulPolicy::Shared().CommitmentMargin;
     const double Dt=R.Step;
     const bool Night=Sun<R.Dark;
     auto& Young=Life[Calf];
@@ -869,7 +871,7 @@ void FFirstDay::Step(double Sun,const FVitalBody& Health)
         const bool Taken=Young.Grip>=0&&Threat[Dam]==Young.Grip;
         const int Leave=Mother.Soul.Score(R.FleeWorth+(Chasing?R.PackRisk:0)+
             (Taken?R.DefenceBonus:0),-1000,0,-1000);
-        const int Commitment=Mother.Act==EAct::Shield?R.SoulMargin:Mother.Act==EAct::Run?-R.SoulMargin:0;
+        const int Commitment=Mother.Act==EAct::Shield?Margin:Mother.Act==EAct::Run?-Margin:0;
         const bool Stand=Alive&&Health.Stamina>0&&Guard+Commitment>=Leave;
         if(Stand&&Taken&&
             Mother.Body.Walk*Mother.Trauma.Pace()*Health.Walk>=GripLaw.RescueWalk){
@@ -905,7 +907,7 @@ void FFirstDay::Step(double Sun,const FVitalBody& Health)
         else if(Young.Panic>0||(Close&&Young.Alarm>0)){
             const int Cover=Young.Soul.Score(R.CoverWorth+(Mother.Act==EAct::Shield||Young.Protector==Dam?R.DefenceBonus:0),-1000,1000,0);
             const int Bolt=Young.Soul.Score(R.FlightWorth,1000,-1000,0);
-            const int Commitment=Young.Act==EAct::Hide?R.SoulMargin:Young.Act==EAct::Run?-R.SoulMargin:0;
+            const int Commitment=Young.Act==EAct::Hide?Margin:Young.Act==EAct::Run?-Margin:0;
             const bool Hide=SafeMother&&Cover+Commitment>=Bolt;
             const V Away=(Young.At-Young.LastKnown).GetSafeNormal();
             if(Young.Act!=(Hide?EAct::Hide:EAct::Run)){if(Hide)++Hides;else ++Bolts;}

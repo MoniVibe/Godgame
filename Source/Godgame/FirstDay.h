@@ -1,6 +1,7 @@
 #pragma once
 #include "Migration.h"
 #include "Ecology.h"
+#include "Soul.h"
 
 namespace Biosphere
 {
@@ -21,7 +22,6 @@ struct FDayRules
     double GenePerFood=1,Backup=.56,AdultPower=.26;
     double SizeBias=1.8,LimpBias=3.1,DistanceCost=.10,NumbersCost=.44,Fixation=.46;
     double Drift=.21,CalfPace=2.51,Press=.86,AdultHide=.34;
-    int SoulMargin=35,BoldWeight=240,OrderWeight=180,CareWeight=125;
     int FlightWorth=535,CoverWorth=545,StandWorth=560,CompanyBonus=42,InjuryCost=240;
     int DefenceBonus=95,PackRisk=54,FleeWorth=460;
     double Sunrise=.24,Dark=.02,WatchM=15,NightM=9,GuardM=2.1,ReachM=1.15;
@@ -83,7 +83,7 @@ struct FDayObstacle {FVector2D Point;double Radius=0;};
 enum class EBreak:uint8 { None,Guard,Crowd,Wind,Full,Ward };
 struct FDaySoul
 {
-    // Bipolar thousandths. Positive poles are bold, orderly and caring.
+    // SoulSketcher bold, law and good axes in signed thousandths. Scored by the shared policy.
     int Bold=0,Order=0,Care=0;
     int Score(int Worth,int Courage,int Cohesion,int Kindness) const;
 };

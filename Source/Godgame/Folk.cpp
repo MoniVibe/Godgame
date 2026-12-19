@@ -1,0 +1,817 @@
+#include "Folk.h"
+#include "Genesis.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/MemoryReader.h"
+#include "Serialization/MemoryWriter.h"
+#include "Misc/FileHelper.h"
+#include "HAL/FileManager.h"
+
+namespace Biosphere
+{
+namespace
+{
+constexpr uint8 EventFlag=1,SurplusFlag=2,NoOption=255;
+const TCHAR* ActNames[]={TEXT("none"),TEXT("forage"),TEXT("gather"),TEXT("study"),TEXT("make"),TEXT("build"),TEXT("teach"),
+    TEXT("learn"),TEXT("rest"),TEXT("court"),TEXT("raise"),TEXT("explore"),TEXT("share"),TEXT("keep")};
+const TCHAR* NeedNames[]={TEXT("none"),TEXT("food"),TEXT("rest"),TEXT("warmth"),TEXT("kin"),TEXT("care"),TEXT("craft"),
+    TEXT("knowledge"),TEXT("neighbours")};
+const TCHAR* EffectNames[]={TEXT("tools"),TEXT("baskets"),TEXT("keep"),TEXT("shelter")};
+template<int N> int Named(const TCHAR* (&Names)[N],const FString& Name)
+{
+    for(int I=0;I<N;I++)if(Name==Names[I])return I;
+    return INDEX_NONE;
+}
+int Band(const FSoul& S,int Axis){return S.Q[Axis]<-333?0:S.Q[Axis]>333?2:1;}
+int TradeOfSubstance(int S){return Matter::TradeIndex(Matter::StudyIndex(&Matter::Substances[S]->First));}
+}
+static bool LoadRules(FFolkRules& R,FString& Error)
+{
+    auto& X=R;
+    for(int& I:X.OptionOf)I=INDEX_NONE;
+    for(int& I:X.Base)I=INDEX_NONE;
+    for(double& B:X.Bonus)B=0;
+    for(int& P:R.ProductOf)P=INDEX_NONE;
+    R.Policy=FSoulPolicy::Shared();
+    FString Text;
+    if(R.Policy.Scale!=1000||!FSoulPolicy::ReadText(TEXT("folk-situations.json"),Text,Error)||!R.Policy.AddCatalog(Text,Error))return false;
+    R.Day=R.Policy.Situation(TEXT("day"));R.Surplus=R.Policy.Situation(TEXT("surplus"));
+    if(R.Day<0||R.Surplus<0||R.Policy.Options.Num()>=NoOption){Error=TEXT("folk situations");return false;}
+    FString Ids;
+    for(const auto& O:R.Policy.Options){
+        int Act=0,Need=0;
+        double Days=0,Tired=0;
+        bool Work=false;
+        if(const auto* Data=O.Data.Get()){
+            FString Name;
+            if(Data->TryGetStringField(TEXT("act"),Name)&&(Act=Named(ActNames,Name))<0){Error=O.Id+TEXT(" act");return false;}
+            if(Data->TryGetStringField(TEXT("need"),Name)&&(Need=Named(NeedNames,Name))<0){Error=O.Id+TEXT(" need");return false;}
+            Data->TryGetNumberField(TEXT("days"),Days);Data->TryGetNumberField(TEXT("tiredQ"),Tired);Data->TryGetBoolField(TEXT("work"),Work);
+        }
+        int Lead=0;
+        for(int A=1;A<SoulAxes;A++)if(FMath::Abs(O.Tags.Q[A])>FMath::Abs(O.Tags.Q[Lead]))Lead=A;
+        const int Index=R.Act.Num();
+        if(Act&&X.OptionOf[Act]<0)X.OptionOf[Act]=Index;
+        R.Act.Add(EFolkAct(Act));R.Need.Add(EFolkNeed(Need));R.Days.Add(FMath::RoundToInt(Days));R.Tired.Add(FMath::RoundToInt(Tired));
+        R.Work.Add(Work);R.Lead.Add(uint8(Lead));
+        Ids+=O.Id+TEXT("|");
+    }
+    for(int S:{R.Day,R.Surplus})for(const auto& C:R.Policy.Situations[S].Options)X.Base[C.Option]=C.Worth;
+    R.Catalog=FCrc::StrCrc32(*Ids);
+    if(!FSoulPolicy::ReadText(TEXT("folk-products.json"),Text,Error))return false;
+    TSharedPtr<FJsonObject> Root;
+    const TArray<TSharedPtr<FJsonValue>>* Rows=nullptr;
+    if(!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Root)||!Root||!Root->TryGetArrayField(TEXT("products"),Rows)||
+       Rows->Num()>FFolkLaw::MaxProducts){Error=TEXT("folk-products.json");return false;}
+    for(const auto& Value:*Rows){
+        const auto Row=Value->AsObject();
+        FString Name,Effect;
+        FFolkProduct P;
+        double Days=0;
+        if(!Row||!Row->TryGetStringField(TEXT("product"),Name)||!Row->TryGetStringField(TEXT("effect"),Effect)||
+           !Row->TryGetNumberField(TEXT("amount"),P.Amount)||!Row->TryGetNumberField(TEXT("samples"),P.Samples)||
+           !Row->TryGetNumberField(TEXT("days"),Days)){Error=TEXT("product row");return false;}
+        for(int S=0;S<Matter::StudyCount;S++)if(Name==Matter::Studies[S]->Product)P.Study=S;
+        const int Kind=Named(EffectNames,Effect);
+        P.Days=FMath::Max(1,FMath::RoundToInt(Days));
+        if(P.Study<0||Kind<0||R.ProductOf[P.Study]>=0||P.Amount<=0||P.Samples<=0){Error=Name;return false;}
+        P.Effect=EFolkEffect(Kind);
+        for(int S=0;S<Matter::SubstanceCount;S++){
+            const auto& M=*Matter::Substances[S];
+            if(&M.First==Matter::Studies[P.Study]||&M.Second==Matter::Studies[P.Study])P.Materials|=1u<<S;
+        }
+        if(!P.Materials){Error=Name+TEXT(" has no material");return false;}
+        X.Bonus[Kind]=FMath::Max(X.Bonus[Kind],P.Amount);
+        R.ProductOf[P.Study]=R.Products.Add(P);
+    }
+    return true;
+}
+const FFolkRules& FFolkRules::Shared()
+{
+    static const FFolkRules Rules=[]{
+        FFolkRules R;
+        FString Error;
+        R.Valid=LoadRules(R,Error);
+        if(!R.Valid)UE_LOG(LogTemp,Error,TEXT("Folk rules unavailable: %s"),*Error);
+        return R;
+    }();
+    return Rules;
+}
+FArchive& operator<<(FArchive& Ar,FFolk& F)
+{
+    Ar<<F.Life<<F.Father<<F.Food<<F.Soul<<F.Known<<F.Partner<<F.Target<<F.Mother<<F.Sire<<F.Child;
+    for(auto& V:F.Skill)Ar<<V;
+    for(auto& V:F.Handled)Ar<<V;
+    return Ar<<F.Sex<<F.Option<<F.Days<<F.Subject<<F.Tired<<F.Cold<<F.Tools<<F.Baskets<<F.Care<<F.Flags;
+}
+FArchive& operator<<(FArchive& Ar,FSettlement& S)
+{
+    uint8 Zone=uint8(S.Zone);
+    Ar<<S.Key<<S.Direction<<Zone<<S.Rain<<S.Vein<<S.HeightM<<S.Plant<<S.Found;
+    S.Zone=EZone(FMath::Min<uint8>(Zone,uint8(EZone::Count)-1));
+    for(auto& V:S.Climate)Ar<<V;
+    for(int I=0;I<FFolkLaw::NearbySources;I++)Ar<<S.Sources[I]<<S.SourceSamples[I];
+    Ar<<S.ForageCap<<S.Forage<<S.Granary<<S.Beds<<S.Keep;
+    for(auto& V:S.Ground)Ar<<V;
+    for(auto& V:S.Goods)Ar<<V;
+    Ar<<S.Founders<<S.Living<<S.Births;
+    for(auto& V:S.Deaths)Ar<<V;
+    Ar<<S.Hungry<<S.Stored;
+    int N=S.Folk.Num(),Free=S.Vacant.Num();
+    Ar<<N<<Free;
+    if(N<0||N>MAX_int16||Free<0||Free>N){Ar.SetError();return Ar;}
+    if(Ar.IsLoading()){S.Folk.SetNum(N);S.Vacant.SetNum(Free);}
+    for(auto& F:S.Folk)Ar<<F;
+    for(auto& V:S.Vacant)Ar<<V;
+    return Ar;
+}
+bool FSettlement::Has(int Substance) const{return Supply(Substance)>=1.;}
+double FSettlement::Supply(int Substance) const
+{
+    return Substance==Plant?Forage/Matter::FoodUnitsPerSample:Ground[Substance];
+}
+FArchive& operator<<(FArchive& Ar,FFolkMap& M)
+{
+    uint32 Catalog=M.Rules?M.Rules->Catalog:FFolkRules::Shared().Catalog;
+    Ar<<M.Seed<<M.World<<M.DaysPerYear<<M.Day<<M.Next<<M.Epoch<<M.LocalDay<<M.Radius<<Catalog;
+    if(Ar.IsLoading()&&Catalog!=FFolkRules::Shared().Catalog){Ar.SetError();return Ar;}
+    int N=M.Villages.Num();Ar<<N;
+    if(N<0||N>65536){Ar.SetError();return Ar;}
+    if(Ar.IsLoading())M.Villages.SetNum(N);
+    for(auto& V:M.Villages){Ar<<V;if(Ar.IsError())break;}
+    return Ar;
+}
+int FFolkMap::Found(const AGenesis& P,int Count,int Members)
+{
+    const auto& L=FolkLaw;
+    Rules=&FFolkRules::Shared();
+    Villages.Reset();Day=0;Next=1;Stats=FFolkStats{};
+    Stats.Chosen.SetNumZeroed(Rules->Policy.Options.Num()*3);
+    if(!Rules->Valid||P.ActiveWorld<0||Count<=0||Members<=0||Members>=MAX_int16)return 0;
+    World=P.ActiveWorld;Seed=P.Seed;Radius=P.Radius();
+    const auto& Planet=P.SolarWorlds[World];
+    LocalDay=FMath::Abs(Planet.SpinHours)/24.;
+    const double Year=P.Poses[World].YearDays;
+    DaysPerYear=FMath::Max(1,FMath::RoundToInt(Year/LocalDay));
+    Epoch=P.SystemDays;
+    double Season[FFolkLaw::ClimateSamples];
+    for(int K=0;K<FFolkLaw::ClimateSamples;K++)
+        Season[K]=Aurum::Evaluate(Planet,P.StarMassSolar,Epoch+(K+.5)*Year/FFolkLaw::ClimateSamples,P.Tilts[World]).Season;
+    const double Now=P.Poses[World].Season;
+    FRandomStream Look(int32(uint32(P.Seed)^0x464f4c4bu));
+    TArray<FSettlement> Sites;
+    const double MinDot=FMath::Cos(L.SpacingKm*1000./Radius);
+    auto Richness=[](float Vein){return FMath::Clamp(.35+double(Vein),.35,1.5);};
+    for(int A=0;A<L.SiteAttempts&&Sites.Num()<Count;A++){
+        const FVector D=Look.VRand();
+        const auto S=P.Sample(D);
+        const auto& H=S.Habitat();
+        if(!H.Food||S.Height<L.MinHeightM||S.Freshwater())continue;
+        const double Annual=P.LocalTemperature(World,D.Z,S.Height)-P.SeasonalRangeC*D.Z*Now;
+        if(!FMath::IsWithinInclusive(Annual,MinGrowingC,MaxGrowingC))continue;
+        if(Sites.ContainsByPredicate([&](const FSettlement& V){return (V.Direction|D)>MinDot;}))continue;
+        auto& V=Sites.AddDefaulted_GetRef();
+        V.Direction=D;V.Zone=S.Zone;V.Rain=S.Rain;V.Vein=S.Vein;V.HeightM=S.Height;
+        for(int K=0;K<FFolkLaw::ClimateSamples;K++)V.Climate[K]=float(Annual+P.SeasonalRangeC*D.Z*Season[K]);
+        V.Plant=uint8(Matter::SubstanceIndex(H.Food));
+        V.Ground[Matter::SubstanceIndex(&H.Mineral)]+=float(H.Mineral.SamplesPerSite*L.StockPerSample*Richness(S.Vein));
+        V.Ground[Matter::SubstanceIndex(&H.Loose)]+=float(H.Loose.SamplesPerSite*L.StockPerSample);
+        if(H.Trees>0)V.Ground[Matter::SubstanceIndex(&Matter::Wood)]+=float(Matter::Wood.SamplesPerSite*L.StockPerSample*H.Trees);
+        V.ForageCap=L.ForageUnits*FMath::Clamp(H.ForageRate/L.ReferenceForageRate,L.MinForageScale,L.MaxForageScale)*
+            FMath::Clamp(S.Rain/L.RainReference,.5,1.5);
+        V.Forage=V.ForageCap;
+        // Deposits within walking range that an explorer can find. Real samples of the planet.
+        for(int J=0;J<FFolkLaw::NearbySources;J++){
+            V.Sources[J]=NoOption;
+            const FVector T=FVector::CrossProduct(D,Look.VRand()).GetSafeNormal();
+            const auto Far=P.Sample((D+T*(Look.FRandRange(.3f,1.f)*L.ExploreRadiusKm*1000./Radius)).GetSafeNormal());
+            if(Far.Height<L.MinHeightM)continue;
+            const auto& FH=Far.Habitat();
+            for(const auto* M:{&FH.Mineral,&FH.Loose}){
+                const int I=Matter::SubstanceIndex(M);
+                bool Known=V.Ground[I]>0;
+                for(int K=0;K<J;K++)Known|=V.Sources[K]==I;
+                if(Known)continue;
+                V.Sources[J]=uint8(I);V.SourceSamples[J]=float(M->SamplesPerSite*L.StockPerSample*Richness(Far.Vein));
+                break;
+            }
+        }
+    }
+    const int Distinct=Sites.Num();
+    if(!Distinct)return 0;
+    const int AdultDays=Years(L.AdultYears);
+    for(int Index=0;Index<Count;Index++){
+        auto& V=Villages.Add_GetRef(Sites[Index%Distinct]);
+        V.Key=uint32(Seed)*0x9e3779b9u^uint32(Index+1)*0x85ebca6bu;
+        FRandomStream R(int32(V.Key));
+        FSoul Culture;
+        for(auto& Q:Culture.Q)Q=int16(R.RandRange(-L.VillageSoulSpread,L.VillageSoulSpread));
+        V.Folk.SetNum(Members);
+        TArray<int> Women,Men,Young;
+        for(int I=0;I<Members;I++){
+            auto& F=V.Folk[I];
+            F.Life.Id=Next++;
+            const bool Child=R.FRand()<L.FounderChildShare;
+            const double AgeYears=Child?R.FRand()*L.AdultYears:L.AdultYears+R.FRand()*(L.FounderMaxYears-L.AdultYears);
+            F.Life.Born=-FMath::RoundToInt(AgeYears*DaysPerYear);
+            F.Sex=uint8(R.RandRange(0,1));
+            for(int A=0;A<SoulAxes;A++)F.Soul.Q[A]=int16(FMath::Clamp(Culture.Q[A]+R.RandRange(-L.FounderSoulSpread,L.FounderSoulSpread),-1000,1000));
+            if(-F.Life.Born<AdultDays){Young.Add(I);continue;}
+            F.Food=float(L.FounderPantryDays*L.RationUnits);
+            for(int S=0;S<Matter::SubstanceCount;S++){
+                if(!V.Has(S))continue;
+                F.Handled[S]=uint8(R.RandRange(0,L.FounderHandling));
+                const int Level=F.Handled[S]/L.HandlingPerLevel;
+                for(int Stage=1;Stage<=2;Stage++)if(const auto* Study=Matter::Substances[S]->Study(Level,Stage))
+                    F.Known|=1u<<Matter::StudyIndex(Study);
+                auto& Skill=F.Skill[TradeOfSubstance(S)];
+                Skill=uint8(FMath::Max<int>(Skill,R.RandRange(0,L.FounderSkill)));
+            }
+            (F.Sex?Women:Men).Add(I);
+        }
+        TArray<TPair<int,int>> Couples;
+        for(int K=0;K<FMath::Min(Women.Num(),Men.Num());K++)if(R.FRand()<L.FounderPairShare){
+            V.Folk[Women[K]].Partner=int16(Men[K]);V.Folk[Men[K]].Partner=int16(Women[K]);
+            Couples.Add({Women[K],Men[K]});
+        }
+        for(int I:Young){
+            if(Couples.IsEmpty())break;
+            const auto C=Couples[R.RandRange(0,Couples.Num()-1)];
+            auto& F=V.Folk[I];
+            F.Mother=int16(C.Key);F.Sire=int16(C.Value);
+            F.Life.Parent=V.Folk[C.Key].Life.Id;F.Father=V.Folk[C.Value].Life.Id;
+            for(int Parent:{C.Key,C.Value}){
+                auto& Slot=V.Folk[Parent].Child;
+                if(Slot<0||V.Folk[Slot].Life.Born<F.Life.Born)Slot=int16(I);
+            }
+        }
+        V.Founders=V.Living=Members;
+        V.Beds=Members*L.FounderBedsPerHead;
+    }
+    return Distinct;
+}
+int FFolkMap::Living() const
+{
+    int N=0;
+    for(const auto& V:Villages)N+=V.Living;
+    return N;
+}
+bool FFolkMap::Busy(const FFolk& F) const
+{
+    if(!F.Days||F.Option==NoOption)return false;
+    const auto A=Rules->Act[F.Option];
+    return A==EFolkAct::Make||A==EFolkAct::Teach||A==EFolkAct::Learn||A==EFolkAct::Court;
+}
+bool FFolkMap::Learn(FFolk& F,int Study)
+{
+    const uint32 Bit=1u<<Study;
+    const bool New=!(F.Known&Bit);
+    F.Known|=Bit;
+    return New;
+}
+bool FFolkMap::CanMake(const FSettlement& V,int Product) const
+{
+    const auto& Rows=FFolkRules::Shared().Products;
+    if(!Rows.IsValidIndex(Product))return false;
+    const auto& P=Rows[Product];
+    bool Material=false;
+    for(int S=0;S<Matter::SubstanceCount;S++)
+        if(P.Materials>>S&1)Material|=V.Goods[S]>=P.Samples||V.Supply(S)>=P.Samples;
+    if(!Material)return false;
+    for(const auto& F:V.Folk)if(F.Alive()&&Adult(F)&&(F.Known>>P.Study&1))return true;
+    return false;
+}
+void FFolkMap::Remove(FSettlement& V,int Slot,EDeath Cause)
+{
+    auto& F=V.Folk[Slot];
+    if(!F.Alive())return;
+    auto Notify=[&](int16 Other){if(V.Folk.IsValidIndex(Other)&&V.Folk[Other].Alive())V.Folk[Other].Flags|=EventFlag;};
+    if(V.Folk.IsValidIndex(F.Partner)&&V.Folk[F.Partner].Partner==Slot){V.Folk[F.Partner].Partner=-1;Notify(F.Partner);}
+    if(V.Folk.IsValidIndex(F.Target)&&V.Folk[F.Target].Target==Slot&&V.Folk[F.Target].Alive()){
+        auto& Other=V.Folk[F.Target];
+        Other.Target=-1;Other.Days=0;Notify(F.Target);
+    }
+    if(V.Folk.IsValidIndex(F.Child)&&(V.Folk[F.Child].Life.Parent==F.Life.Id||V.Folk[F.Child].Father==F.Life.Id))Notify(F.Child);
+    V.Granary+=F.Food;F.Food=0;
+    F.Life.Id=0;F.Partner=F.Target=-1;F.Days=0;
+    V.Living--;V.Deaths[int(Cause)]++;
+    V.Vacant.Add(int16(Slot));
+}
+double FFolkMap::Output(const FFolk& F,int Trade) const
+{
+    const auto& L=FolkLaw;
+    return (1.+F.Skill[Trade]/255.*L.SkillBonus)*(1.+(F.Tools?Rules->Bonus[int(EFolkEffect::Tools)]:0.))*(1.-F.Tired/255.*L.TiredDrag);
+}
+void FFolkMap::Practice(FFolk& F,int Trade) const
+{
+    auto& S=F.Skill[Trade];
+    S=uint8(FMath::Min(255,S+FMath::CeilToInt(FolkLaw.PracticePerDay*(255-S)/255.)));
+}
+void FFolkMap::Reveal(FSettlement& V,FFolk& F,int Substance)
+{
+    const int Level=F.Handled[Substance]/FolkLaw.HandlingPerLevel;
+    for(int Stage=1;Stage<=2;Stage++)if(const auto* Study=Matter::Substances[Substance]->Study(Level,Stage))
+        if(Learn(F,Matter::StudyIndex(Study)))Stats.Discoveries++;
+}
+int FFolkMap::EffectNeed(const FSettlement& V,const FFolk& F,EFolkEffect Effect) const
+{
+    switch(Effect){
+    case EFolkEffect::Tools: return F.Tools?F.Tools<FolkLaw.ToolHold?300:0:1000;
+    case EFolkEffect::Baskets: return F.Baskets?F.Baskets<FolkLaw.ToolHold?300:0:1000;
+    case EFolkEffect::Keep: return V.Stored>0?FMath::RoundToInt(1000.*(1.-FMath::Min(1.,V.Keep/V.Stored))):0;
+    case EFolkEffect::Shelter: return V.Living?FMath::RoundToInt(1000.*(1.-FMath::Min(1.,V.Beds/V.Living))):0;
+    }
+    return 0;
+}
+int FFolkMap::Need(const FSettlement& V,const FFolk& F,EFolkNeed Kind) const
+{
+    const auto& L=FolkLaw;
+    switch(Kind){
+    case EFolkNeed::Food: return F.Life.Lean?1000:FMath::Clamp(1000-FMath::RoundToInt(F.Food*1000./(L.ComfortPantryDays*L.RationUnits)),0,1000);
+    case EFolkNeed::Rest: return F.Tired*1000/255;
+    case EFolkNeed::Warmth: return FMath::Max(F.Cold*1000/255,EffectNeed(V,F,EFolkEffect::Shelter));
+    case EFolkNeed::Kin: return L.KinUrgeQ;
+    case EFolkNeed::Knowledge: return L.CuriosityQ;
+    case EFolkNeed::Neighbours: return FMath::RoundToInt(1000.*FMath::Clamp(V.Hungry*L.NeighbourGain,0.,1.));
+    case EFolkNeed::Care:{
+        if(!V.Folk.IsValidIndex(F.Child))return L.CareUrgeQ;
+        const auto& C=V.Folk[F.Child];
+        return FMath::Max3(L.CareUrgeQ,C.Life.Lean?1000:0,C.Cold*1000/255);
+    }
+    default: return 1000;
+    }
+}
+int FFolkMap::ChooseGather(const FSettlement& V,const FFolk& F,int& Urge) const
+{
+    int Best=INDEX_NONE;
+    Urge=0;
+    for(const auto& P:Rules->Products){
+        if(!(F.Known>>P.Study&1))continue;
+        bool Stocked=false;
+        for(int S=0;S<Matter::SubstanceCount;S++)Stocked|=(P.Materials>>S&1)&&V.Goods[S]>=P.Samples;
+        if(Stocked)continue;
+        const int U=EffectNeed(V,F,P.Effect);
+        for(int S=0;S<Matter::SubstanceCount;S++)
+            if((P.Materials>>S&1)&&V.Has(S)&&U>Urge){Urge=U;Best=S;}
+    }
+    if(Urge>=FolkLaw.CuriosityQ)return Best;
+    // Otherwise handle a local material whose uses this person has not found yet.
+    for(int K=0;K<Matter::SubstanceCount;K++){
+        const int S=(K+F.Life.Id)%Matter::SubstanceCount;
+        const auto& M=*Matter::Substances[S];
+        if(!V.Has(S)||(F.Known>>Matter::StudyIndex(&M.First)&1&&F.Known>>Matter::StudyIndex(&M.Second)&1))continue;
+        Urge=FolkLaw.CuriosityQ;
+        return S;
+    }
+    return Best;
+}
+int FFolkMap::ChooseStudy(const FSettlement& V,const FFolk& F) const
+{
+    int Best=INDEX_NONE;
+    for(int S=0;S<Matter::SubstanceCount;S++){
+        const auto& M=*Matter::Substances[S];
+        if(!F.Handled[S]||(V.Goods[S]<1&&!V.Has(S)))continue;
+        if(F.Known>>Matter::StudyIndex(&M.First)&1&&F.Known>>Matter::StudyIndex(&M.Second)&1)continue;
+        if(Best<0||F.Handled[S]>F.Handled[Best])Best=S;
+    }
+    return Best;
+}
+int FFolkMap::ChooseMake(const FSettlement& V,const FFolk& F,int& Urge) const
+{
+    int Best=INDEX_NONE;
+    Urge=0;
+    for(int I=0;I<Rules->Products.Num();I++){
+        const auto& P=Rules->Products[I];
+        if(!(F.Known>>P.Study&1))continue;
+        bool Stocked=false;
+        for(int S=0;S<Matter::SubstanceCount;S++)Stocked|=(P.Materials>>S&1)&&V.Goods[S]>=P.Samples;
+        const int U=Stocked?EffectNeed(V,F,P.Effect):0;
+        if(U>Urge){Urge=U;Best=I;}
+    }
+    return Best;
+}
+int FFolkMap::Urgency(const FSettlement& V,const FFolk& F,int Option) const
+{
+    const auto& L=FolkLaw;
+    int Urge=0;
+    switch(Rules->Act[Option]){
+    case EFolkAct::Forage: return V.Forage>=L.RationUnits?Need(V,F,EFolkNeed::Food):INDEX_NONE;
+    case EFolkAct::Gather: return ChooseGather(V,F,Urge)>=0?Urge:INDEX_NONE;
+    case EFolkAct::Study: return ChooseStudy(V,F)>=0?Need(V,F,Rules->Need[Option]):INDEX_NONE;
+    case EFolkAct::Make: return ChooseMake(V,F,Urge)>=0?Urge:INDEX_NONE;
+    case EFolkAct::Build:{
+        const int Loose=Matter::SubstanceIndex(&Rule(V.Zone).Loose),Wood=Matter::SubstanceIndex(&Matter::Wood);
+        return V.Ground[Loose]>=L.HutSamples||V.Ground[Wood]>=L.HutSamples?Need(V,F,Rules->Need[Option]):INDEX_NONE;
+    }
+    case EFolkAct::Teach: return F.Known?Need(V,F,Rules->Need[Option]):INDEX_NONE;
+    case EFolkAct::Learn: case EFolkAct::Rest: return Need(V,F,Rules->Need[Option]);
+    case EFolkAct::Court: return Age(F)>=Years(L.CourtYears)&&F.Partner<0?Need(V,F,Rules->Need[Option]):INDEX_NONE;
+    case EFolkAct::Raise:{
+        if(!V.Folk.IsValidIndex(F.Child))return INDEX_NONE;
+        const auto& C=V.Folk[F.Child];
+        const bool Mine=C.Alive()&&(C.Life.Parent==F.Life.Id||C.Father==F.Life.Id)&&Age(C)<Years(L.CareYears);
+        return Mine?Need(V,F,Rules->Need[Option]):INDEX_NONE;
+    }
+    case EFolkAct::Explore: return V.Found<FFolkLaw::NearbySources?Need(V,F,Rules->Need[Option]):INDEX_NONE;
+    case EFolkAct::Share: case EFolkAct::Keep: return Need(V,F,Rules->Need[Option]);
+    default: return INDEX_NONE;
+    }
+}
+static int Scaled(int Base,int Urge)
+{
+    const int Floor=FolkLaw.UrgencyFloorQ;
+    return FMath::Clamp(Base*(Floor+(1000-Floor)*Urge/1000)/1000,0,1000);
+}
+bool FFolkMap::Offer(FSettlement& V,int Slot,int Option)
+{
+    auto& F=V.Folk[Slot];
+    const int Urge=Urgency(V,F,Option);
+    if(Urge<0)return false;
+    FSoulChoice Choices[2]={{Option,Scaled(Rules->Base[Option],Urge)}};
+    int Count=1;
+    if(F.Option!=NoOption&&F.Option!=Option&&Rules->Base[F.Option]>=0){
+        const int Standing=Urgency(V,F,F.Option);
+        if(Standing>=0)Choices[Count++]={F.Option,Scaled(Rules->Base[F.Option],Standing)};
+    }
+    const auto Verdict=Rules->Policy.Evaluate(F.Soul,TConstArrayView<FSoulChoice>(Choices,Count),F.Option==NoOption?INDEX_NONE:F.Option);
+    Stats.Offers++;Stats.Decisions++;
+    return Verdict.HasPick&&Verdict.Pick.Option==Option;
+}
+bool FFolkMap::Start(FSettlement& V,int Slot,int Option,FRandomStream& Dice)
+{
+    const auto& L=FolkLaw;
+    auto& F=V.Folk[Slot];
+    int Days=Rules->Days[Option],Urge=0;
+    auto Pair=[&](int Other,int OtherOption,int Subject){
+        auto& O=V.Folk[Other];
+        F.Target=int16(Other);O.Target=int16(Slot);
+        O.Option=uint8(OtherOption);O.Days=uint8(Rules->Days[OtherOption]);O.Subject=uint8(Subject);
+        F.Subject=uint8(Subject);
+        O.Flags&=~EventFlag;
+    };
+    // Bounded search: household first, then a few sampled neighbours.
+    auto Search=[&](TFunctionRef<bool(const FFolk&)> Fits,TArrayView<const int16> Household){
+        for(int16 H:Household)if(V.Folk.IsValidIndex(H)&&H!=Slot&&V.Folk[H].Alive()&&Fits(V.Folk[H]))return int(H);
+        for(int K=0;K<L.Candidates;K++){
+            const int C=Dice.RandRange(0,V.Folk.Num()-1);
+            if(C!=Slot&&V.Folk[C].Alive()&&Fits(V.Folk[C]))return C;
+        }
+        return int(INDEX_NONE);
+    };
+    auto Lesson=[&](uint32 Bits){
+        for(int S=0;S<Matter::StudyCount;S++)if((Bits>>S&1)&&Rules->ProductOf[S]>=0)return S;
+        return int(FMath::CountTrailingZeros(Bits));
+    };
+    switch(Rules->Act[Option]){
+    case EFolkAct::Gather: F.Subject=uint8(ChooseGather(V,F,Urge));break;
+    case EFolkAct::Study: F.Subject=uint8(ChooseStudy(V,F));break;
+    case EFolkAct::Make:{
+        const int Row=ChooseMake(V,F,Urge);
+        if(Row<0)return false;
+        const auto& P=Rules->Products[Row];
+        for(int S=0;S<Matter::SubstanceCount;S++)if((P.Materials>>S&1)&&V.Goods[S]>=P.Samples){V.Goods[S]-=float(P.Samples);break;}
+        F.Subject=uint8(Row);
+        Days=FMath::Max(1,FMath::RoundToInt(P.Days*(1.-F.Skill[Matter::TradeIndex(P.Study)]/255.*L.SkillSpeed)));
+        break;
+    }
+    case EFolkAct::Build:{
+        const int Loose=Matter::SubstanceIndex(&Rule(V.Zone).Loose),Wood=Matter::SubstanceIndex(&Matter::Wood);
+        const int S=V.Ground[Loose]>=V.Ground[Wood]?Loose:Wood;
+        if(V.Ground[S]<L.HutSamples)return false;
+        V.Ground[S]-=float(L.HutSamples);F.Subject=uint8(S);
+        break;
+    }
+    case EFolkAct::Teach:{
+        const int LearnOption=Rules->OptionOf[int(EFolkAct::Learn)];
+        const int16 Home[]={F.Child,F.Partner};
+        const int Other=Search([&](const FFolk& C){return (F.Known&~C.Known)&&!Busy(C);},Home);
+        if(Other<0||!Offer(V,Other,LearnOption))return false;
+        Pair(Other,LearnOption,Lesson(F.Known&~V.Folk[Other].Known));
+        break;
+    }
+    case EFolkAct::Learn:{
+        const int TeachOption=Rules->OptionOf[int(EFolkAct::Teach)];
+        const int16 Home[]={F.Mother,F.Sire,F.Partner};
+        const int Other=Search([&](const FFolk& C){return (C.Known&~F.Known)&&!Busy(C)&&Adult(C);},Home);
+        if(Other<0||!Offer(V,Other,TeachOption))return false;
+        Pair(Other,TeachOption,Lesson(V.Folk[Other].Known&~F.Known));
+        break;
+    }
+    case EFolkAct::Court:{
+        const int Least=Years(L.CourtYears);
+        const int Other=Search([&](const FFolk& C){
+            return C.Sex!=F.Sex&&C.Partner<0&&Age(C)>=Least&&!Busy(C)&&
+                C.Life.Id!=F.Life.Parent&&C.Life.Id!=F.Father&&C.Life.Parent!=F.Life.Id&&C.Father!=F.Life.Id&&
+                (!C.Life.Parent||C.Life.Parent!=F.Life.Parent)&&(!C.Father||C.Father!=F.Father);
+        },TArrayView<const int16>());
+        if(Other<0||!Offer(V,Other,Option))return false;
+        Pair(Other,Option,0);
+        break;
+    }
+    case EFolkAct::Raise: F.Target=F.Child;break;
+    default: break;
+    }
+    F.Option=uint8(Option);F.Days=uint8(FMath::Clamp(Days,1,255));
+    return true;
+}
+void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
+{
+    auto& F=V.Folk[Slot];
+    const bool Grown=Adult(F);
+    TArray<FSoulChoice,TInlineAllocator<16>> Choices;
+    for(const auto& C:Rules->Policy.Situations[Rules->Day].Options){
+        if(Rules->Work[C.Option]&&!Grown)continue;
+        const int Urge=Urgency(V,F,C.Option);
+        if(Urge>=0)Choices.Add({C.Option,Scaled(C.Worth,Urge)});
+    }
+    const int Standing=F.Option==NoOption?INDEX_NONE:F.Option;
+    for(int Try=0;Try<3&&!Choices.IsEmpty();Try++){
+        const auto Verdict=Rules->Policy.Evaluate(F.Soul,Choices,Standing);
+        Stats.Decisions++;
+        if(!Verdict.HasPick)return;
+        const int Pick=Verdict.Pick.Option;
+        if(Start(V,Slot,Pick,Dice)){
+            Stats.Chosen[Pick*3+Band(F.Soul,Rules->Lead[Pick])]++;
+            return;
+        }
+        Choices.RemoveAll([Pick](const FSoulChoice& C){return C.Option==Pick;});
+    }
+}
+void FFolkMap::Surplus(FSettlement& V,int Slot)
+{
+    auto& F=V.Folk[Slot];
+    FSoulChoice Choices[2];
+    int Count=0;
+    for(const auto& C:Rules->Policy.Situations[Rules->Surplus].Options){
+        const int Urge=Urgency(V,F,C.Option);
+        if(Urge>=0&&Count<2)Choices[Count++]={C.Option,Scaled(C.Worth,Urge)};
+    }
+    const auto Verdict=Rules->Policy.Evaluate(F.Soul,TConstArrayView<FSoulChoice>(Choices,Count));
+    Stats.Decisions++;
+    if(!Verdict.HasPick)return;
+    const int Pick=Verdict.Pick.Option;
+    Stats.Chosen[Pick*3+Band(F.Soul,Rules->Lead[Pick])]++;
+    if(Rules->Act[Pick]!=EFolkAct::Share){Stats.Keeps++;return;}
+    const double Give=F.Food-FolkLaw.KeepPantryDays*FolkLaw.RationUnits;
+    if(Give<=0)return;
+    F.Food-=float(Give);V.Granary+=Give;Stats.Shares++;
+}
+void FFolkMap::Work(FSettlement& V,int Slot,FRandomStream& Dice)
+{
+    const auto& L=FolkLaw;
+    auto& F=V.Folk[Slot];
+    auto Wear=[&](uint8& Held){if(Held&&Dice.FRand()<1./L.ToolLifeDays)--Held;};
+    auto Handle=[&](int S,double Count){
+        F.Handled[S]=uint8(FMath::Min(255,F.Handled[S]+FMath::RoundToInt(Count)));
+        Reveal(V,F,S);
+    };
+    const double Carry=1.+(F.Baskets?Rules->Bonus[int(EFolkEffect::Baskets)]:0.);
+    switch(Rules->Act[F.Option]){
+    case EFolkAct::Forage:{
+        const int Trade=TradeOfSubstance(V.Plant);
+        const double Reach=FMath::Clamp(V.Forage/(V.ForageCap*L.DepletionCover),0.,1.);
+        const double Got=FMath::Min(V.Forage,L.ForagePerDay*Output(F,Trade)*Carry*Reach);
+        V.Forage-=Got;F.Food+=float(Got);
+        Handle(V.Plant,1);Practice(F,Trade);Wear(F.Tools);Wear(F.Baskets);
+        break;
+    }
+    case EFolkAct::Gather:{
+        const int S=F.Subject,Trade=TradeOfSubstance(S);
+        const double Got=FMath::Min(V.Supply(S),L.GatherPerDay*Output(F,Trade)*Carry);
+        if(S==V.Plant)V.Forage-=Got*Matter::FoodUnitsPerSample;else V.Ground[S]-=float(Got);
+        V.Goods[S]+=float(Got);
+        Handle(S,1);Practice(F,Trade);Wear(F.Tools);Wear(F.Baskets);
+        break;
+    }
+    case EFolkAct::Study: Handle(F.Subject,L.StudyHandling);Practice(F,TradeOfSubstance(F.Subject));break;
+    case EFolkAct::Make: Practice(F,Matter::TradeIndex(Rules->Products[F.Subject].Study));Wear(F.Tools);break;
+    case EFolkAct::Build: Handle(F.Subject,1);Practice(F,TradeOfSubstance(F.Subject));Wear(F.Tools);break;
+    case EFolkAct::Raise:
+        if(V.Folk.IsValidIndex(F.Target)){
+            auto& C=V.Folk[F.Target];
+            if(C.Alive()&&(C.Life.Parent==F.Life.Id||C.Father==F.Life.Id))C.Care=uint8(L.CareDays);
+        }
+        break;
+    default: break;
+    }
+}
+void FFolkMap::Finish(FSettlement& V,int Slot,FRandomStream& Dice)
+{
+    const auto& L=FolkLaw;
+    auto& F=V.Folk[Slot];
+    const auto Act=Rules->Act[F.Option];
+    auto Partnered=[&](EFolkAct With){
+        if(!V.Folk.IsValidIndex(F.Target))return (FFolk*)nullptr;
+        auto& O=V.Folk[F.Target];
+        return O.Alive()&&O.Target==Slot&&O.Option!=NoOption&&Rules->Act[O.Option]==With?&O:nullptr;
+    };
+    switch(Act){
+    case EFolkAct::Make:{
+        const auto& P=Rules->Products[F.Subject];
+        switch(P.Effect){
+        case EFolkEffect::Tools: F.Tools=uint8(FMath::Min<int>(L.ToolHold,F.Tools+1));break;
+        case EFolkEffect::Baskets: F.Baskets=uint8(FMath::Min<int>(L.ToolHold,F.Baskets+1));break;
+        case EFolkEffect::Keep: V.Keep+=P.Amount;break;
+        case EFolkEffect::Shelter: V.Beds+=P.Amount;break;
+        }
+        Stats.Made[F.Subject]++;
+        break;
+    }
+    case EFolkAct::Build: V.Beds+=L.HutBeds*Output(F,TradeOfSubstance(F.Subject));break;
+    case EFolkAct::Teach: if(auto* O=Partnered(EFolkAct::Learn))Stats.Lessons+=Learn(*O,F.Subject);break;
+    case EFolkAct::Learn: if(Partnered(EFolkAct::Teach))Stats.Lessons+=Learn(F,F.Subject);break;
+    case EFolkAct::Court:
+        if(auto* O=Partnered(EFolkAct::Court);O&&F.Partner<0&&O->Partner<0){
+            F.Partner=F.Target;O->Partner=int16(Slot);Stats.Courtships++;
+        }
+        break;
+    case EFolkAct::Explore:
+        if(V.Found<FFolkLaw::NearbySources&&Dice.FRand()<L.ExploreFind){
+            const int J=V.Found++;
+            if(V.Sources[J]!=NoOption){V.Ground[V.Sources[J]]+=V.SourceSamples[J];Stats.Finds++;}
+        }
+        break;
+    default: break;
+    }
+    F.Target=-1;
+}
+void FFolkMap::Live(FSettlement& V,FRandomStream& Dice)
+{
+    const auto& L=FolkLaw;
+    const int YearDay=Day%DaysPerYear;
+    const double C=V.Climate[YearDay*FFolkLaw::ClimateSamples/DaysPerYear];
+    // Standing forage regrows with the logistic shape of range grass while it is warm enough to grow.
+    if(V.ForageCap>0&&FMath::IsWithinInclusive(C,MinGrowingC,MaxGrowingC)){
+        const double Cover=V.Forage/V.ForageCap;
+        V.Forage=FMath::Min(V.ForageCap,V.Forage+V.ForageCap*L.ForageRegrowth*(Cover+L.SeedBank)*(1.-Cover));
+    }
+    V.Beds*=1.-L.ShelterDecayPerYear/DaysPerYear;
+    const double Cover=V.Living?FMath::Min(1.,V.Beds/V.Living):1.;
+    const double Spoil=L.SpoilPerDay*(1.-(V.Stored>0?FMath::Min(1.,V.Keep/V.Stored):1.));
+    V.Granary*=1.-Spoil;
+    const double Chill=FMath::Max(0.,L.ComfortC-C)*L.ColdPerDegree;
+    const int AdultDays=Years(L.AdultYears),Fertile=Years(L.FertileYears),Barren=Years(L.FertileEndYears),Spacing=Years(L.BirthSpacingYears);
+    const double Birth=L.BirthsPerYear/DaysPerYear;
+    struct FConception {int16 Mother,Father;int32 FatherId;FSoul Soul;};
+    TArray<FConception,TInlineAllocator<16>> Conceived;
+    int Hungry=0;
+    double Stored=V.Granary;
+    const int Count=V.Folk.Num();
+    for(int I=0;I<Count;I++){
+        auto& F=V.Folk[I];
+        if(!F.Alive())continue;
+        bool Event=(F.Flags&EventFlag)!=0;
+        F.Flags&=~EventFlag;
+        const int Lived=Age(F);
+        const bool Grown=Lived>=AdultDays;
+        // Eat: own pantry, then a child's parents, then the village granary.
+        const double Need=(Grown?1.:L.ChildRation)*L.RationUnits;
+        double Ate=FMath::Min<double>(F.Food,Need);
+        F.Food-=float(Ate);
+        const int16 Parents[]={F.Mother,F.Sire};
+        const int32 ParentIds[]={F.Life.Parent,F.Father};
+        if(!Grown)for(int K=0;K<2;K++)
+            if(Ate<Need&&ParentIds[K]&&Linked(V,Parents[K],ParentIds[K])){
+                auto& P=V.Folk[Parents[K]];
+                const double Share=FMath::Min<double>(P.Food,Need-Ate);
+                P.Food-=float(Share);Ate+=Share;
+            }
+        if(Ate<Need){const double Share=FMath::Min(V.Granary,Need-Ate);V.Granary-=Share;Ate+=Share;}
+        if(Ate>=Need*.999)F.Life.Lean=FMath::Max(0,F.Life.Lean-1);
+        else{Event|=!F.Life.Lean;F.Life.Lean++;Hungry++;}
+        F.Food*=float(1.-Spoil);
+        // Exposure from the day's temperature against shelter; a raised child is kept warm.
+        const double Shield=Cover*L.Insulation+(!Grown&&F.Care?(1.-Cover*L.Insulation)*L.CareWarmth:0.);
+        const int Cold=FMath::Clamp(F.Cold+FMath::RoundToInt(Chill*(1.-Shield)-L.WarmRecovery),0,255);
+        Event|=F.Cold<L.ColdAt&&Cold>=L.ColdAt;
+        F.Cold=uint8(Cold);
+        if(F.Care)F.Care--;
+        const int Tired=F.Tired;
+        int Effort=0;
+        if(F.Days>0&&F.Option!=NoOption){
+            Effort=Rules->Tired[F.Option];
+            Work(V,I,Dice);
+            if(--F.Days==0){Finish(V,I,Dice);Event=true;}
+        }
+        F.Tired=uint8(FMath::Clamp(Tired+Effort-FMath::RoundToInt(L.TiredRecovery),0,255));
+        Event|=Tired<L.TiredAt&&F.Tired>=L.TiredAt;
+        // One draw for every death chance, in a fixed order.
+        const double AgeRisk=L.AgeRiskPerYear*FMath::Exp((double(Lived)/DaysPerYear-L.OldAgeYears)/L.AgeScaleYears)/DaysPerYear;
+        const double Mishap=(L.MishapPerYear*(F.Tired>=255?L.ExhaustedRisk:1.)+
+            (Grown?0.:L.ChildRiskPerYear*(F.Care?L.CaredChildRisk:1.)))/DaysPerYear;
+        const float Roll=Dice.FRand();
+        if(F.Life.Lean>=L.StarveDays){Remove(V,I,EDeath::Starved);continue;}
+        if(F.Cold>=L.ColdLimit){Remove(V,I,EDeath::Exposure);continue;}
+        if(Roll<AgeRisk){Remove(V,I,EDeath::Age);continue;}
+        if(Roll<AgeRisk+Mishap){Remove(V,I,EDeath::Mishap);continue;}
+        if(F.Sex&&F.Partner>=0&&Lived>=Fertile&&Lived<Barren&&!F.Life.Lean){
+            const auto& Mate=V.Folk[F.Partner];
+            const bool Spaced=!V.Folk.IsValidIndex(F.Child)||V.Folk[F.Child].Life.Parent!=F.Life.Id||Age(V.Folk[F.Child])>=Spacing;
+            if(Mate.Alive()&&!Mate.Life.Lean&&Spaced&&Dice.FRand()<Birth){
+                FConception Conception{int16(I),F.Partner,Mate.Life.Id};
+                for(int A=0;A<SoulAxes;A++)Conception.Soul.Q[A]=int16((F.Soul.Q[A]+Mate.Soul.Q[A])/2);
+                Conceived.Add(Conception);
+            }
+        }
+        const double Plenty=L.SurplusPantryDays*L.RationUnits;
+        if(Grown&&F.Food>=Plenty&&!(F.Flags&SurplusFlag)){F.Flags|=SurplusFlag;Surplus(V,I);}
+        else if(F.Food<Plenty)F.Flags&=~SurplusFlag;
+        if(Event||!F.Days)Decide(V,I,Dice);
+        Stored+=F.Food;
+    }
+    for(const auto& Pending:Conceived){
+        FFolk Child;
+        Child.Life={Next++,V.Folk[Pending.Mother].Life.Id,Day};
+        Child.Father=Pending.FatherId;
+        Child.Sex=uint8(Dice.RandRange(0,1));
+        for(int A=0;A<SoulAxes;A++)
+            Child.Soul.Q[A]=int16(FMath::Clamp(Pending.Soul.Q[A]+Dice.RandRange(-L.MutationQ,L.MutationQ),-1000,1000));
+        Child.Mother=Pending.Mother;
+        Child.Sire=Linked(V,Pending.Father,Pending.FatherId)?Pending.Father:int16(-1);
+        const int Slot=V.Vacant.IsEmpty()?V.Folk.Num():V.Vacant.Pop(EAllowShrinking::No);
+        if(Slot==V.Folk.Num())V.Folk.Add(Child);else V.Folk[Slot]=Child;
+        for(int16 Parent:{Child.Mother,Child.Sire})if(Parent>=0){
+            V.Folk[Parent].Child=int16(Slot);V.Folk[Parent].Flags|=EventFlag;
+        }
+        V.Births++;V.Living++;
+    }
+    V.Hungry=float(Hungry)/FMath::Max(1,V.Living);
+    V.Stored=float(Stored);
+}
+void FFolkMap::Advance(int Goal)
+{
+    if(!Rules)Rules=&FFolkRules::Shared();
+    if(!Rules->Valid||DaysPerYear<=0)return;
+    if(Stats.Chosen.Num()!=Rules->Policy.Options.Num()*3)Stats.Chosen.SetNumZeroed(Rules->Policy.Options.Num()*3);
+    while(Day<Goal){
+        ++Day;
+        for(auto& V:Villages){
+            FRandomStream Dice(int32(V.Key+uint32(Day)*0x9e3779b9u));
+            Live(V,Dice);
+        }
+        Stats.Days++;
+    }
+}
+bool FFolkMap::Valid() const
+{
+    const auto& R=FFolkRules::Shared();
+    if(DaysPerYear<=0||Day<0||Next<1)return false;
+    TBitArray<> Seen(false,Next);
+    for(const auto& V:Villages){
+        if(!FMath::IsFinite(V.Forage)||V.Forage<0||V.Forage>V.ForageCap*1.000001||!FMath::IsFinite(V.Granary)||V.Granary<0||
+           !FMath::IsFinite(V.Beds)||V.Beds<0||!FMath::IsFinite(V.Keep)||V.Keep<0||V.Births<0||V.Founders<0)return false;
+        for(int S=0;S<Matter::SubstanceCount;S++)
+            if(!FMath::IsFinite(V.Ground[S])||V.Ground[S]<-1.e-3f||!FMath::IsFinite(V.Goods[S])||V.Goods[S]<-1.e-3f)return false;
+        int64 Dead=0;
+        for(int D:V.Deaths){if(D<0)return false;Dead+=D;}
+        int Alive=0;
+        for(int I=0;I<V.Folk.Num();I++){
+            const auto& F=V.Folk[I];
+            if(!F.Alive())continue;
+            ++Alive;
+            if(F.Life.Id<0||F.Life.Id>=Next||Seen[F.Life.Id]||F.Life.Born>Day||F.Life.Lean<0||!FMath::IsFinite(F.Food)||F.Food<0)return false;
+            Seen[F.Life.Id]=true;
+            if(F.Partner>=0&&(F.Partner==I||!V.Folk.IsValidIndex(F.Partner)||!V.Folk[F.Partner].Alive()||V.Folk[F.Partner].Partner!=I))return false;
+            if((F.Option!=NoOption&&F.Option>=R.Act.Num())||(F.Days&&F.Option==NoOption)||(F.Known>>Matter::StudyCount))return false;
+        }
+        for(int16 Free:V.Vacant)if(!V.Folk.IsValidIndex(Free)||V.Folk[Free].Alive())return false;
+        if(Alive!=V.Living||int64(V.Founders)+V.Births-Dead!=Alive)return false;
+    }
+    return true;
+}
+void FFolkMap::Write(FArchive& Ar){Ar<<*this;}
+static constexpr uint32 FolkFormat=0x464f4c31; // "FOL1"
+bool FFolkMap::Save()
+{
+    if(File.IsEmpty()||!Valid())return false;
+    TArray<uint8> Bytes;
+    FMemoryWriter Out(Bytes);
+    uint32 Tag=FolkFormat;
+    Out<<Tag<<*this;
+    uint32 Sum=FCrc::MemCrc32(Bytes.GetData(),Bytes.Num());Out<<Sum;
+    auto& Files=IFileManager::Get();
+    const auto Tmp=File+TEXT(".tmp");
+    return !Out.IsError()&&Files.MakeDirectory(*FPaths::GetPath(File),true)&&
+        FFileHelper::SaveArrayToFile(Bytes,*Tmp)&&Files.Move(*File,*Tmp,true,false,false,true);
+}
+bool FFolkMap::Restore()
+{
+    TArray<uint8> Bytes;
+    const auto Size=IFileManager::Get().FileSize(*File);
+    if(Size<16||Size>512*1024*1024||!FFileHelper::LoadFileToArray(Bytes,*File)||Bytes.Num()!=Size)return false;
+    FMemoryReader In(Bytes);
+    uint32 Tag=0,Sum=0;
+    FFolkMap Loaded;
+    In<<Tag;
+    if(Tag!=FolkFormat)return false;
+    In<<Loaded;
+    In<<Sum;
+    if(In.IsError()||!In.AtEnd()||Sum!=FCrc::MemCrc32(Bytes.GetData(),Bytes.Num()-4)||!Loaded.Valid())return false;
+    Loaded.File=File;
+    Loaded.Rules=&FFolkRules::Shared();
+    Loaded.Stats.Chosen.SetNumZeroed(Loaded.Rules->Policy.Options.Num()*3);
+    *this=MoveTemp(Loaded);
+    return true;
+}
+}

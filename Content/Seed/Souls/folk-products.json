@@ -1,0 +1,15 @@
+{
+  "schemaKind": "GodgameFolkProductsV1",
+  "schemaVersion": 1,
+  "$comment": "Products with an effect in the far folk step. product = Matter.h FStudy::Product; material = any substance whose first or second study is that study. Effects: tools = work output fraction per held item (max one counted), baskets = forage and gather output fraction per held item (max one counted), keep = food units the village keeps from spoiling per item, shelter = beds per item. A study with no row is knowledge with no use yet.",
+  "products": [
+    { "product": "Hand tools", "effect": "tools", "amount": 0.5, "unit": "work output fraction", "samples": 1, "days": 2 },
+    { "product": "Harvest baskets", "effect": "baskets", "amount": 0.35, "unit": "forage and gather output fraction", "samples": 3, "days": 1 },
+    { "product": "Storage jars", "effect": "keep", "amount": 30, "unit": "food units kept", "samples": 2, "days": 2 },
+    { "product": "Cured fish", "effect": "keep", "amount": 20, "unit": "food units kept", "samples": 1, "days": 1 },
+    { "product": "Preserves", "effect": "keep", "amount": 12, "unit": "food units kept", "samples": 4, "days": 1 },
+    { "product": "Mud bricks", "effect": "shelter", "amount": 2, "unit": "beds", "samples": 3, "days": 3 },
+    { "product": "Foundations", "effect": "shelter", "amount": 3, "unit": "beds", "samples": 4, "days": 4 },
+    { "product": "Hearthstones", "effect": "shelter", "amount": 1.5, "unit": "beds", "samples": 2, "days": 2 }
+  ]
+}
