@@ -138,7 +138,10 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
             int64* Rows[4];Classes(Slot,Rows);
             for(auto* Row:Rows)++Row[Column];
         };
-        if(Tally)for(const auto& W:Wolves)if(W.Alive())++Tally->WolfSteps[FHuntTally::Third(W.Soul)];
+        if(Tally){
+            for(const auto& W:Wolves)if(W.Alive())++Tally->WolfSteps[FHuntTally::Third(W.Soul)];
+            for(int I:Herd)++Tally->ElkSteps[FHuntTally::Third(Elk[I].Soul)];
+        }
         // Each wolf weighs its hunger against rest through its own soul.
         const int Pack=Living(true);
         TArray<int,TInlineAllocator<16>> Hunters;

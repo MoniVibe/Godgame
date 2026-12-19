@@ -296,8 +296,8 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
         for(const auto* T:{&WithT,&WithoutT}){
             FString Line;
             for(int K=0;K<3;K++)Line+=FString::Printf(TEXT(" third%d starved=%.2f predation=%.2f natural=%.2f steps=%lld"),K,
-                Per(T->ElkDeaths[int(ELoss::Starved)][K],T->Soul[K][FHuntTally::AtRisk]),Per(T->ElkDeaths[int(ELoss::Predation)][K],T->Soul[K][FHuntTally::AtRisk]),
-                Per(T->ElkDeaths[int(ELoss::Natural)][K],T->Soul[K][FHuntTally::AtRisk]),T->Soul[K][FHuntTally::AtRisk]);
+                Per(T->ElkDeaths[int(ELoss::Starved)][K],T->ElkSteps[K]),Per(T->ElkDeaths[int(ELoss::Predation)][K],T->ElkSteps[K]),
+                Per(T->ElkDeaths[int(ELoss::Natural)][K],T->ElkSteps[K]),T->ElkSteps[K]);
             UE_LOG(LogTemp,Display,TEXT("FaunaSouls century elkDeathsPer1000 %s%s"),T==&WithT?TEXT("withWolves"):TEXT("withoutWolves"),*Line);
         }
         // 2. Wolves by soul third.

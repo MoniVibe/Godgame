@@ -193,6 +193,7 @@ struct FHuntTally
     int64 Wound[2][Columns]{}; // sound, wounded (damage > 0 or lame)
     int64 Lean[2][Columns]{};  // fed, lean (an unfed step or more)
     int64 Soul[3][Columns]{};  // by soul third
+    int64 ElkSteps[3]{};      // living elk-steps by soul third, wolves or not (the base of death rates)
     int64 ElkDeaths[int(ELoss::Count)][3]{};
     int64 WolfSteps[3]{},Hunts[3]{},Led[3]{},Kills[3]{},Pressed[3]{},Withdrew[3]{},Wounded[3]{},WolfDeaths[int(ELoss::Count)][3]{};
     static int Third(const FSoul& S){const int B=S[ESoulAxis::Bold];return B< -333?0:B>333?2:1;}
