@@ -156,6 +156,11 @@ struct FFolk
     int16 Mood=0;     // MoodOf as the person last took stock (a decision); the derived sum is the only truth; saved, read by mood rows
     int32 FeltUntil=0; // derived, not saved: no memory of theirs is felt or tilts a choice from this local day on (an upper bound; rebuilt on restore)
     uint16 Meter[FMindCaps::Meters]{}; // need meters (folk-needs.json meter rows), ticks 0..255 x 256
+    // Derived, not saved: each meter's daily rise as last worked out, kept while what it depends on holds (the row's age
+    // band, RiseBand = band + 1, 0 none yet; the soul axis value RiseQ; traits are fixed from birth).
+    uint16 Rise[FMindCaps::Meters]{};
+    int16 RiseQ[FMindCaps::Meters]{};
+    uint8 RiseBand[FMindCaps::Meters]{};
     uint8 Trait[FFolkCaps::Traits]{};      // expressed trait bytes, derived from Genes at birth and read every day; not saved
     uint8 Skill[Matter::TradeCount]{};
     uint8 Handled[Matter::SubstanceCount]{};
@@ -306,7 +311,7 @@ struct FFolkMap
     // The same dispatch forms memories and eases need meters (folk-mind.json, folk-needs.json); Detail is the event's detail.
     void Happen(FSettlement& V,ETieEvent Event,int Doer,int Done,int32 God=0,double Eased=0,int Act=-1,int Detail=-1);
     // Worth a tie adds to an option weighed by Holder about Target (a slot or -1), per the option's weight row.
-    int Shift(const FSettlement& V,const FFolk& Holder,int Option,int Target) const{
+    FORCEINLINE int Shift(const FSettlement& V,const FFolk& Holder,int Option,int Target) const{
         if(Option<0||Option>=256)return 0;
         const auto& X=Catalogue().Ties;
         const int W=X.WeightOf[Option];
@@ -326,10 +331,10 @@ struct FFolkMap
     // founding draw on the same planet; 0 is the canonical one. With picks another data folder's rules.
     // Returns how many distinct sites were found; the rest reuse them with new keys.
     int Found(const AGenesis& P,int Count,int Members,int Salt=0,const FFolkRules* With=nullptr);
-    const FFolkRules& Catalogue() const{return Rules?*Rules:FFolkRules::Shared();}
+    FORCEINLINE const FFolkRules& Catalogue() const{return Rules?*Rules:FFolkRules::Shared();}
     // Trait multiplier: the one read every rule makes. Scale is the product of the traits that feed a rule.
-    double Trait(const FFolk& F,int Index) const{return Catalogue().Heredity.Traits[Index].Factor[F.Trait[Index]];}
-    double Scale(const FFolk& F,EFolkScale Rule) const{
+    FORCEINLINE double Trait(const FFolk& F,int Index) const{return Catalogue().Heredity.Traits[Index].Factor[F.Trait[Index]];}
+    FORCEINLINE double Scale(const FFolk& F,EFolkScale Rule) const{
         const auto& H=Catalogue().Heredity;
         const int Only=H.Only[int(Rule)];
         if(Only>=0)return H.Traits[Only].Factor[F.Trait[Only]];
@@ -339,7 +344,7 @@ struct FFolkMap
     }
     // The one read a body-fed rule makes: the trait factor beside it times the capacity factor from the body.
     double Scale(const FFolk& F,EBodyRule Rule) const;
-    const FFolkBody* BodyOf(const FFolk& F) const{return F.Flags&FFolk::BodyFlag?Bodies.Find(F.Life.Id):nullptr;}
+    FORCEINLINE const FFolkBody* BodyOf(const FFolk& F) const{return &F==PeekFor?Peek.Marks:F.Flags&FFolk::BodyFlag?Bodies.Find(F.Life.Id):nullptr;}
     bool Unable(const FFolk& F) const{const auto* B=BodyOf(F);return B&&B->Unable;}
     int Plan(const FFolk& F) const{return Catalogue().Plan[F.Kind];}
     // A mark lands on a person: merged with their marks, their body re-evaluated; a fatal capacity at zero
@@ -365,10 +370,10 @@ struct FFolkMap
     friend FArchive& operator<<(FArchive& Ar,FFolkMap& M);
     int Age(const FFolk& F) const{return Day-F.Life.Born;}
     // Age of the body in local days: lived days at the person's pace of ageing. Life stages and age risk read it.
-    int BodyAge(const FFolk& F) const{return FMath::FloorToInt(Age(F)*Scale(F,EFolkScale::Ageing));}
-    bool Adult(const FFolk& F) const{return BodyAge(F)>=Years(FolkLaw.AdultYears);}
+    FORCEINLINE int BodyAge(const FFolk& F) const{return &F==PeekFor?Peek.Body:FMath::FloorToInt(Age(F)*Scale(F,EFolkScale::Ageing));}
+    FORCEINLINE bool Adult(const FFolk& F) const{return BodyAge(F)>=Years(FolkLaw.AdultYears);}
     int Years(double Y) const{return FMath::RoundToInt(Y*DaysPerYear);}
-    static bool Linked(const FSettlement& V,int16 Other,int Id){
+    static FORCEINLINE bool Linked(const FSettlement& V,int16 Other,int Id){
         return Other>=0&&Other<V.Folk.Num()&&V.Folk[Other].Alive()&&V.Folk[Other].Life.Id==Id;
     }
 private:
@@ -393,6 +398,22 @@ private:
     void Ease(FFolk& F,int Row,int Ease);
     void Grieve(FSettlement& V,int Slot);              // the dying's close kin: bereaved and orphaned
     bool Hangs(ETieEvent E) const{return Rules->Hangs>>int(E)&1;}
+    // One decision reads the same few things about the person many times (body age, marks, hunger, the village's
+    // shelter need). They are worked out once while the decision is weighed, a span in which nothing they depend on
+    // changes; the scope ends before the pick is acted on. Hunger is keyed by the mood it was read under (a mood
+    // row may scale the ration rule), so taking stock cannot leave a stale value.
+    struct FFolkLook{int Body=0;const FFolkBody* Marks=nullptr;int Hunger=-1;int16 HungerMood=0;int Shelter=-1;};
+    mutable FFolkLook Peek;
+    mutable const FFolk* PeekFor=nullptr;
+    struct FLookScope{
+        const FFolkMap& Map;
+        FLookScope(const FFolkMap& InMap,const FFolk& F):Map(InMap){
+            Map.PeekFor=nullptr;
+            FFolkLook L;L.Body=Map.BodyAge(F);L.Marks=Map.BodyOf(F);
+            Map.Peek=L;Map.PeekFor=&F;
+        }
+        ~FLookScope(){Map.PeekFor=nullptr;}
+    };
     int EffectNeed(const FSettlement& V,const FFolk& F,EFolkEffect Effect) const;
     int ChooseGather(const FSettlement& V,const FFolk& F,int& Urge) const;
     int ChooseStudy(const FSettlement& V,const FFolk& F) const;

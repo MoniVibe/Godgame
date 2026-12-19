@@ -1331,8 +1331,11 @@ int FFolkMap::Hunger(const FSettlement& V,const FFolk& F) const
     // A provider's food need counts the dependants who drew on their pantry; a hungry dependant makes it full.
     // A child fed by a household feels hunger only once unfed.
     if(F.Life.Lean||(F.Flags&(KinHungryFlag|KinHungryNowFlag)))return 1000;
-    if(!Adult(F)&&Provided(V,F))return 0;
-    return FMath::Clamp(1000-FMath::RoundToInt(F.Food*1000./(FolkLaw.ComfortPantryDays*Daily(F))),0,1000);
+    const bool Looked=&F==PeekFor;
+    if(Looked&&Peek.Hunger>=0&&(Peek.HungerMood==F.Mood||!(Catalogue().Mind.MoodRuleBits>>int(EBodyRule::Rations)&1)))return Peek.Hunger; // mood reaches hunger only through a rations mood row
+    const int Level=!Adult(F)&&Provided(V,F)?0:FMath::Clamp(1000-FMath::RoundToInt(F.Food*1000./(FolkLaw.ComfortPantryDays*Daily(F))),0,1000);
+    if(Looked){Peek.Hunger=Level;Peek.HungerMood=F.Mood;}
+    return Level;
 }
 int FFolkMap::Need(const FSettlement& V,const FFolk& F,int Row) const
 {
@@ -1342,7 +1345,11 @@ int FFolkMap::Need(const FSettlement& V,const FFolk& F,int Row) const
     switch(N.Source){
     case ENeedSource::Food: return Hunger(V,F);
     case ENeedSource::Rest: return F.Tired*1000/255;
-    case ENeedSource::Warmth: return FMath::Max(F.Cold*1000/255,EffectNeed(V,F,EFolkEffect::Shelter));
+    case ENeedSource::Warmth:{
+        if(&F!=PeekFor)return FMath::Max(F.Cold*1000/255,EffectNeed(V,F,EFolkEffect::Shelter));
+        if(Peek.Shelter<0)Peek.Shelter=EffectNeed(V,F,EFolkEffect::Shelter);
+        return FMath::Max(F.Cold*1000/255,Peek.Shelter);
+    }
     case ENeedSource::Neighbours: return FMath::RoundToInt(1000.*FMath::Clamp(V.Hungry*FolkLaw.NeighbourGain,0.,1.));
     case ENeedSource::Constant: return N.Level;
     case ENeedSource::Meter: return F.Meter[N.Meter]*1000/MeterFull;
@@ -1496,19 +1503,29 @@ void FFolkMap::Meters(FSettlement& V,int Slot,bool& Event)
         const int Before=F.Meter[K];
         int Now=Before;
         if(N.Rise256&&(!N.RisesWhile||(N.RisesWhile&Holds))){
-            double Rise=N.Rise256;
-            if(N.Axis>=0)Rise*=FMath::Max(0.,1.+N.AxisScale*F.Soul.Q[N.Axis]/1000.);
-            if(N.Trait>=0){
-                const double T=Scale(F,EFolkScale(N.Trait));
-                Rise*=N.TraitPower==1?T:N.TraitPower==2?T*T:FMath::Pow(T,N.TraitPower);
-            }
+            // The rise depends on the soul axis, the traits (fixed from birth) and the age band only: it is worked
+            // out again when the band or the axis value moved, and kept otherwise.
+            int Band=0;
             if(N.Bands){
                 if(Old<0)Old=double(BodyAge(F))/DaysPerYear;
-                double B=0;
-                for(int I=0;I<N.Bands&&N.BandFrom[I]<=Old;I++)B=N.BandFactor[I];
-                Rise*=B;
+                while(Band<N.Bands&&N.BandFrom[Band]<=Old)Band++;
             }
-            Now=FMath::Min(MeterFull,Now+FMath::RoundToInt(Rise));
+            const int16 Q=N.Axis>=0?F.Soul.Q[N.Axis]:0;
+            int Step;
+            if(F.RiseBand[K]==Band+1&&F.RiseQ[K]==Q)Step=F.Rise[K];
+            else{
+                double Rise=N.Rise256;
+                if(N.Axis>=0)Rise*=FMath::Max(0.,1.+N.AxisScale*Q/1000.);
+                if(N.Trait>=0){
+                    const double T=Scale(F,EFolkScale(N.Trait));
+                    Rise*=N.TraitPower==1?T:N.TraitPower==2?T*T:FMath::Pow(T,N.TraitPower);
+                }
+                if(N.Bands)Rise*=Band?N.BandFactor[Band-1]:0.;
+                Step=FMath::RoundToInt(Rise);
+                const bool Keeps=Step>=0&&Step<=MAX_uint16;
+                F.Rise[K]=uint16(Keeps?Step:0);F.RiseQ[K]=Q;F.RiseBand[K]=uint8(Keeps?Band+1:0);
+            }
+            Now=FMath::Min(MeterFull,Now+Step);
         }
         for(const auto& E:Mind.EaseWhile[K])if(Holds>>N.Eases[E.Value].While&1)Now=FMath::Max(0,Now-N.Eases[E.Value].Amount);
         F.Meter[K]=uint16(Now);
@@ -1650,15 +1667,19 @@ static int Scaled(int Base,int Urge)
 bool FFolkMap::Offer(FSettlement& V,int Slot,int Option,int From)
 {
     auto& F=V.Folk[Slot];
-    const int Urge=Urgency(V,F,Option);
-    if(Urge<0)return false;
-    FFolkTilts Mem;TakeStock(V,F,Mem); // mood and felt memories, one pass
-    // The tie toward the one who offers tilts the offer's worth (ties file weight rows).
-    FSoulChoice Choices[2]={{Option,FMath::Clamp(Scaled(Rules->Base[Option],Urge)+Shift(V,F,Option,From)+Tilt(F,Option,Mem),0,1000)}};
+    FSoulChoice Choices[2];
     int Count=1;
-    if(F.Option!=NoOption&&F.Option!=Option&&Rules->Base[F.Option]>=0){
-        const int Standing=Urgency(V,F,F.Option);
-        if(Standing>=0)Choices[Count++]={F.Option,FMath::Clamp(Scaled(Rules->Base[F.Option],Standing)+Tilt(F,F.Option,Mem),0,1000)};
+    {
+        const FLookScope Looking(*this,F);
+        const int Urge=Urgency(V,F,Option);
+        if(Urge<0)return false;
+        FFolkTilts Mem;TakeStock(V,F,Mem); // mood and felt memories, one pass
+        // The tie toward the one who offers tilts the offer's worth (ties file weight rows).
+        Choices[0]={Option,FMath::Clamp(Scaled(Rules->Base[Option],Urge)+Shift(V,F,Option,From)+Tilt(F,Option,Mem),0,1000)};
+        if(F.Option!=NoOption&&F.Option!=Option&&Rules->Base[F.Option]>=0){
+            const int Held=Urgency(V,F,F.Option);
+            if(Held>=0)Choices[Count++]={F.Option,FMath::Clamp(Scaled(Rules->Base[F.Option],Held)+Tilt(F,F.Option,Mem),0,1000)};
+        }
     }
     const int Standing=F.Option==NoOption?INDEX_NONE:F.Option;
     const auto Verdict=Rules->Policy.Evaluate(F.Soul,TConstArrayView<FSoulChoice>(Choices,Count),Standing);
@@ -1856,16 +1877,19 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
 void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
 {
     auto& F=V.Folk[Slot];
-    FFolkTilts Mem;TakeStock(V,F,Mem); // mood and felt memories, one pass
-    const bool Grown=Adult(F)&&!Unable(F); // children and those whose bodies cannot work are offered no work
     TArray<FSoulChoice,TInlineAllocator<16>> Choices;
     int Subjects[256];
-    for(const auto& C:Rules->Policy.Situations[Rules->Day].Options){
-        if(Rules->Work[C.Option]&&!Grown)continue;
-        Subjects[C.Option]=INDEX_NONE;
-        const int Urge=Urgency(V,F,C.Option,Subjects[C.Option]);
-        // Group ties tilt it; so do the mood and what the person still feels about their past (folk-mind.json).
-        if(Urge>=0)Choices.Add({C.Option,FMath::Clamp(Scaled(C.Worth,Urge)+Shift(V,F,C.Option,INDEX_NONE)+Tilt(F,C.Option,Mem),0,1000)});
+    {
+        const FLookScope Looking(*this,F);
+        FFolkTilts Mem;TakeStock(V,F,Mem); // mood and felt memories, one pass
+        const bool Grown=Adult(F)&&!Unable(F); // children and those whose bodies cannot work are offered no work
+        for(const auto& C:Rules->Policy.Situations[Rules->Day].Options){
+            if(Rules->Work[C.Option]&&!Grown)continue;
+            Subjects[C.Option]=INDEX_NONE;
+            const int Urge=Urgency(V,F,C.Option,Subjects[C.Option]);
+            // Group ties tilt it; so do the mood and what the person still feels about their past (folk-mind.json).
+            if(Urge>=0)Choices.Add({C.Option,FMath::Clamp(Scaled(C.Worth,Urge)+Shift(V,F,C.Option,INDEX_NONE)+Tilt(F,C.Option,Mem),0,1000)});
+        }
     }
     const int Standing=F.Option==NoOption?INDEX_NONE:F.Option;
     for(int Try=0;Try<3&&!Choices.IsEmpty();Try++){
@@ -1886,13 +1910,16 @@ void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
 void FFolkMap::Surplus(FSettlement& V,int Slot)
 {
     auto& F=V.Folk[Slot];
-    FFolkTilts Mem;TakeStock(V,F,Mem); // mood and felt memories, one pass
     FSoulChoice Choices[2];
     int Count=0;
-    for(const auto& C:Rules->Policy.Situations[Rules->Surplus].Options){
-        const int Urge=Urgency(V,F,C.Option);
-        // A tie to the village is the reason to fill its granary (ties file weight rows); a remembered hunger to keep it.
-        if(Urge>=0&&Count<2)Choices[Count++]={C.Option,FMath::Clamp(Scaled(C.Worth,Urge)+Shift(V,F,C.Option,INDEX_NONE)+Tilt(F,C.Option,Mem),0,1000)};
+    {
+        const FLookScope Looking(*this,F);
+        FFolkTilts Mem;TakeStock(V,F,Mem); // mood and felt memories, one pass
+        for(const auto& C:Rules->Policy.Situations[Rules->Surplus].Options){
+            const int Urge=Urgency(V,F,C.Option);
+            // A tie to the village is the reason to fill its granary (ties file weight rows); a remembered hunger to keep it.
+            if(Urge>=0&&Count<2)Choices[Count++]={C.Option,FMath::Clamp(Scaled(C.Worth,Urge)+Shift(V,F,C.Option,INDEX_NONE)+Tilt(F,C.Option,Mem),0,1000)};
+        }
     }
     const auto Verdict=Rules->Policy.Evaluate(F.Soul,TConstArrayView<FSoulChoice>(Choices,Count));
     Decided(V,F,Verdict,TConstArrayView<FSoulChoice>(Choices,Count),INDEX_NONE,Rules->Surplus);
@@ -1909,15 +1936,18 @@ void FFolkMap::Surplus(FSettlement& V,int Slot)
 int FFolkMap::Answer(FSettlement& V,int Slot,int Situation,int Asker)
 {
     auto& F=V.Folk[Slot];
-    FFolkTilts Mem;TakeStock(V,F,Mem); // mood and felt memories, one pass
     FSoulChoice Choices[4];
     int Count=0;
-    for(const auto& C:Rules->Policy.Situations[Situation].Options){
-        const int Row=Rules->Need[C.Option];
-        const bool ForAsker=Rules->Mind.Needs.IsValidIndex(Row)&&Rules->Mind.Needs[Row].Source==ENeedSource::Asker;
-        const int Urge=ForAsker?Hunger(V,V.Folk[Asker]):Need(V,F,Row);
-        // The tie toward the one at the door (and an orphan's dead parents) tilts giving and taking in; so do mood and memory.
-        if(Count<4)Choices[Count++]={C.Option,FMath::Clamp(Scaled(C.Worth,Urge)+Shift(V,F,C.Option,Asker)+Tilt(F,C.Option,Mem),0,1000)};
+    {
+        const FLookScope Looking(*this,F);
+        FFolkTilts Mem;TakeStock(V,F,Mem); // mood and felt memories, one pass
+        for(const auto& C:Rules->Policy.Situations[Situation].Options){
+            const int Row=Rules->Need[C.Option];
+            const bool ForAsker=Rules->Mind.Needs.IsValidIndex(Row)&&Rules->Mind.Needs[Row].Source==ENeedSource::Asker;
+            const int Urge=ForAsker?Hunger(V,V.Folk[Asker]):Need(V,F,Row);
+            // The tie toward the one at the door (and an orphan's dead parents) tilts giving and taking in; so do mood and memory.
+            if(Count<4)Choices[Count++]={C.Option,FMath::Clamp(Scaled(C.Worth,Urge)+Shift(V,F,C.Option,Asker)+Tilt(F,C.Option,Mem),0,1000)};
+        }
     }
     const auto Verdict=Rules->Policy.Evaluate(F.Soul,TConstArrayView<FSoulChoice>(Choices,Count));
     Decided(V,F,Verdict,TConstArrayView<FSoulChoice>(Choices,Count),INDEX_NONE,Situation);
