@@ -48,8 +48,21 @@ struct FFaunaLaw
     int PackSupportQ=132; // hunt gains this while a hungry packmate is within calling distance
     int WolfWoundQ=400;   // hunt loses this per unit of the hunter's own damage
     int NerveQ=500;       // press gains this per unit of jaw nerve, withdraw per unit of defending power
+    int PressHungerQ=600; // press gains this per unit of the hunter's hunger (the scale of HungerQ)
 };
 inline constexpr FFaunaLaw FaunaLaw{};
 // Signed thousandths to a [0,1] disposition, for rules that scale a distance.
 inline double Caution(const FSoul& S){return FMath::Max(0.,-S[ESoulAxis::Bold]/1000.);}
+// A hunter at a defended quarry presses on or withdraws, near and far (the
+// wolf-crowd row). Nerve: its jaw, raised by a packmate's backup; defence: the
+// defenders' power; hunger 0..1.
+inline EFaunaAct PressOrWithdraw(const FSoul& Soul,double Nerve,double Defence,double Hunger)
+{
+    const auto& S=FFaunaSouls::Shared();
+    const auto& L=FaunaLaw;
+    const FFaunaOffer Offers[]={
+        {EFaunaAct::Press,S.Worth(EFaunaAct::Press,FMath::RoundToInt(L.NerveQ*Nerve+L.PressHungerQ*Hunger))},
+        {EFaunaAct::Withdraw,S.Worth(EFaunaAct::Withdraw,FMath::RoundToInt(L.NerveQ*Defence))}};
+    return S.Choose(Soul,Offers);
+}
 }

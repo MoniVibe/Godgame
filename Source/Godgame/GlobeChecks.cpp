@@ -1918,6 +1918,11 @@ bool FGenesisCheck::RunTest(const FString& Params)
                 for(int J=2;J<4;J++)Challenge.Life[J].Food=DayRule.Hungry;
                 Challenge.Life[0].Soul=Biosphere::FaunaTest::DaySoul(-1000,1000,0);
                 Challenge.Life[1].Soul=Biosphere::FaunaTest::DaySoul(1000,0,1000);
+                for(int J=0;J<4;J++){
+                    const auto& X=Challenge.Life[J];
+                    UE_LOG(LogTemp,Display,TEXT("ChallengeCast %d slot=%d scale=%.3f crown=%.2f food=%.3f young=%d walk=%.3f mother=%d jaw=%.2f at=%.2f,%.2f blood=%.2f"),
+                        J,X.Slot,X.Scale,X.Crown,X.Food,X.Young,X.Body.Walk,X.Mother,X.Jaw,X.At.X,X.At.Y,X.Trauma.Blood);
+                }
                 for(int J=2;J<4;J++){
                     Challenge.Life[J].At={-DayRule.ReachM, double(J-2)};
                     Challenge.Life[J].Facing={1,0};
@@ -2116,6 +2121,7 @@ bool FGenesisCheck::RunTest(const FString& Params)
                     Alert.Life[K].Food=DayRule.Full;
                 }
                 Alert.Step(1.);
+                UE_LOG(LogTemp,Display,TEXT("AlertCase vigil=%.3f grazed=%.3f pursuit=%.3f motherAct=%d alarm=%.2f"),Alert.Vigil,Alert.Grazed,Alert.Pursuit,int(Alert.Life[1].Act),Alert.Life[1].Alarm);
                 TestTrue(TEXT("Watching wolves interrupt grazing before pursuit"),Alert.Vigil>0&&Alert.Grazed==0&&Alert.Pursuit==0);
                 for(int K=2;K<4;K++)Alert.Life[K].At={DayRule.RoamM,0};
                 Alert.Step(1.);

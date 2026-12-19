@@ -35,7 +35,7 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
         for(const auto& C:M.Tracks)Total+=Pack?C.WolvesAlive():C.GrazersAlive();
         return Total;
     };
-    constexpr int Years=10,Repeats=3;
+    constexpr int Years=10,Repeats=5;
     double Best=DBL_MAX;
     int64 AnimalYears=0;
     TArray<int> Control,Removed;
@@ -71,11 +71,16 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
         if(A.Local()||A.Act==EAct::Dead)continue;
         if(P.DayWatch->Now.Hunter(I))++Wolves;else ++Elk;
     }
-    const double T0=FPlatformTime::Seconds();
-    P.SeekFirstDay(NurseryLaw.Duration);
-    const double Day=FPlatformTime::Seconds()-T0;
+    // Best of the same number of runs as the range year, each from dawn.
+    double Day=DBL_MAX;
+    for(int R=0;R<Repeats;R++){
+        P.SeekFirstDay(0);
+        const double T0=FPlatformTime::Seconds();
+        P.SeekFirstDay(NurseryLaw.Duration);
+        Day=FMath::Min(Day,FPlatformTime::Seconds()-T0);
+    }
     const int Steps=FMath::FloorToInt(NurseryLaw.Duration/NurseryLaw.Step+1.e-7);
-    UE_LOG(LogTemp,Display,TEXT("FaunaCost firstDay subjects=%d elk=%d wolves=%d steps=%d ms=%.2f usPerSubjectStep=%.3f deaths=%d pursuit=%.1f"),
+    UE_LOG(LogTemp,Display,TEXT("FaunaCost firstDay subjects=%d elk=%d wolves=%d steps=%d bestMs=%.2f usPerSubjectStep=%.3f deaths=%d pursuit=%.1f"),
         Subjects,Elk,Wolves,Steps,Day*1000.,Day*1.e6/(Steps*FMath::Max(1,Subjects)),P.DayWatch->Now.Deaths,P.DayWatch->Now.Pursuit);
     P.ParkFirstDay();
     return true;

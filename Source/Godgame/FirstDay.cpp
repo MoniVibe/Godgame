@@ -1011,11 +1011,7 @@ void FFirstDay::Step(double Sun)
         // Defenders gathered round the quarry: press on or back off, by the hunter's soul.
         const int Defenders=Prey.Local()?0:Nearby(W.Quarry,R.GroupM);
         if(Defenders>0){
-            const auto& L=FaunaLaw;
-            const FFaunaOffer Offers[]={
-                {EFaunaAct::Press,Souls.Worth(EFaunaAct::Press,FMath::RoundToInt(L.NerveQ*W.Jaw*(1.+(Supported?R.Backup:0.))))},
-                {EFaunaAct::Withdraw,Souls.Worth(EFaunaAct::Withdraw,FMath::RoundToInt(L.NerveQ*Defenders*R.AdultPower))}};
-            if(Souls.Choose(W.Soul,Offers)==EFaunaAct::Withdraw){
+            if(PressOrWithdraw(W.Soul,W.Jaw*(1.+(Supported?R.Backup:0.)),Defenders*R.AdultPower,FMath::Clamp(1.-W.Food,0.,1.))==EFaunaAct::Withdraw){
                 BreakAway(W,EBreak::Crowd,Prey.At);++Repels;continue;
             }
         }
@@ -1126,7 +1122,7 @@ bool AGenesis::BeginFirstDay()
         E.Scale=M.Scale;E.Stride=M.Stride;E.Thrift=M.Thrift;
         if(!Wolf){
             E.Body=Route.Health(Slot,D.Dawn,YearDays);
-            E.Crown=E.AgeSteps>=Pasture.AdultSteps?RangeRules.AdultCrown(Slot,M.Scale):0.f;
+            E.Crown=M.Crowned?1.f:0.f;
             E.Food=E.AgeSteps<Pasture.AdultSteps?R.CalfFood:FMath::Lerp(R.Hungry-R.Drift,R.DamFood,double(M.Thrift));
         }else E.Food=R.WolfFood;
         if(Animal.Lean)E.Food=FMath::Min(E.Food,R.Hungry/Animal.Lean);

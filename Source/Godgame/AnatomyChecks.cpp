@@ -178,8 +178,8 @@ bool FAnatomyActions::RunTest(const FString& Parameters)
         auto& W=Day.Life[Threat];
         W.At={4.9,0};W.Facing={-1,0};W.Food=.24;
         auto& D=Day.Life[Defender];
-        D=Day.Life[1];D.Slot=RangeRules.CrownInterval;D.At={0,0};D.Facing={1,0};
-        D.Crown=RangeRules.AdultCrown(D.Slot,D.Scale);
+        D=Day.Life[1];D.Slot=Defender;D.At={0,0};D.Facing={1,0};
+        D.Crown=1.f; // an adult bull (FRangeRules::Antlered)
         // Let both sides keep moving and making decisions during windup.
         // Vary the initial approach and all souls (as other herds would carry), keeping the ground fixed.
         constexpr int Samples=96;

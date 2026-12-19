@@ -21,6 +21,12 @@ int FRangeLife::Index(bool Wolf,int Id)const
 // Founder souls and inherited souls draw from their own streams, so adding
 // souls leaves the founding roster and its ids where they were.
 static constexpr uint32 SoulSalt=0x5f0e17c3u;
+// Sex is drawn once, at birth, from a stream keyed by the route and the id.
+static bool BornMale(uint32 Key,int Id)
+{
+    FRandomStream Sex(Key^0x53455821u^uint32(Id)*0x9e3779b9u);
+    return Sex.FRand()<Pasture.MaleShare;
+}
 void FRangeLife::Start(int Count,uint32 Key)
 {
     if(Active()||Count<=0)return;
@@ -30,12 +36,15 @@ void FRangeLife::Start(int Count,uint32 Key)
     for(int I=0;I<Count;I++){
         FRangeAnimal A{Next++,0,0,I?-Pasture.AdultSteps:0};
         A.Soul=Souls.Founder(EFaunaKind::Elk,Dice);
+        A.Male=BornMale(Key,A.Id);
         Elk.Add(A);
     }
-    if(Count>1)Elk[0].Parent=Elk[1].Id;
+    // The founding newborn's mother is the first adult cow.
+    for(int I=1;I<Count;I++)if(!Elk[I].Male){Elk[0].Parent=Elk[I].Id;break;}
     for(int I=0;I<RangeRules.PackCount*RangeRules.PackSize;I++){
         FRangeAnimal W{Next++,0,0,-Pasture.AdultSteps};
         W.Soul=Souls.Founder(EFaunaKind::Wolf,Dice);
+        W.Male=BornMale(Key,W.Id);
         Wolves.Add(W);
     }
 }
@@ -45,6 +54,7 @@ static void Bury(FRangeLife& L,FCrossing& Route,bool Wolf,int Slot,ELoss Cause,i
 {
     auto& A=(Wolf?L.Wolves:L.Elk)[Slot];
     if(!A.Alive())return;
+    if(L.Tally)++(Wolf?L.Tally->WolfDeaths:L.Tally->ElkDeaths)[int(Cause)][FHuntTally::Third(A.Soul)];
     L.Dead.Add({A.Id,By,L.Step,Cause,Wolf});
     if(L.Dead.Num()>HuntLaw.LedgerSize)L.Dead.RemoveAt(0,L.Dead.Num()-HuntLaw.LedgerSize,EAllowShrinking::No);
     A.Id=0;
@@ -103,6 +113,7 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
     const auto& Souls=FFaunaSouls::Shared();
     TArray<int> Herd; // living elk this step, in a shuffled order
     Herd.Reserve(Elk.Num());
+    TArray<TPair<double,int>> Scramble; // grazing order keys when grass is short
     while(Step<Goal){
         if(!Living()&&!Living(true)&&Cover()>=1.){Step=Goal;break;}
         FRandomStream Dice(Key+uint32(++Step)*0x9e3779b9u);
@@ -113,6 +124,21 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
         for(int I=0;I<Elk.Num();I++)if(Elk[I].Alive())Herd.Add(I);
         for(int I=Herd.Num()-1;I>0;--I)Herd.Swap(I,Dice.RandRange(0,I));
         for(auto* Group:{&Elk,&Wolves})for(auto& A:*Group)if(A.Alive())A.Damage=FMath::Max(0.f,A.Damage-H.HealPerStep);
+        // Classes an elk is counted in, for a check's tally.
+        auto Classes=[&](int Slot,int64* Out[4]){
+            const auto& B=Elk[Slot];
+            const int Age=Step-B.Born;
+            auto* T=Tally;
+            const bool Hurt=B.Damage>0||(!Route.Patients.IsEmpty()&&Route.Health(Slot,Date,Year).Walk<1.);
+            Out[0]=T->Age[Age<R.AdultSteps?0:Age>=H.OldSteps?2:1];
+            Out[1]=T->Wound[Hurt];Out[2]=T->Lean[B.Lean>0];Out[3]=T->Soul[FHuntTally::Third(B.Soul)];
+        };
+        auto Tick=[&](int Slot,int Column){
+            if(!Tally)return;
+            int64* Rows[4];Classes(Slot,Rows);
+            for(auto* Row:Rows)++Row[Column];
+        };
+        if(Tally)for(const auto& W:Wolves)if(W.Alive())++Tally->WolfSteps[FHuntTally::Third(W.Soul)];
         // Each wolf weighs its hunger against rest through its own soul.
         const int Pack=Living(true);
         TArray<int,TInlineAllocator<16>> Hunters;
@@ -122,10 +148,13 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
             const double Hunger=HungerOf(W,Pack,LocalFood);
             const bool Go=Hunts(W,float(Hunger));
             if(Go)Hunters.Add(I);
+            if(Go&&Tally)++Tally->Hunts[FHuntTally::Third(W.Soul)];
             // A decision note carries the chosen act (hunt or rest); an attempt note the victim's answer.
             if(Notes){FHuntNote N;N.Step=Step;N.Hunter=W.Id;N.Hunted=Go;N.Hunger=float(Hunger);N.HunterSoul=W.Soul;N.Damage=W.Damage;
                 N.Act=Go?EFaunaAct::Hunt:EFaunaAct::Rest;Notes->Add(N);}
         }
+        // Elk at risk: those of a range where some wolf hunts this step.
+        if(Tally&&!Hunters.IsEmpty())for(int I:Herd)Tick(I,FHuntTally::AtRisk);
         int Kills=0;
         for(int K=0;K<Hunters.Num()&&!Herd.IsEmpty();K++){
             const int Lead=Hunters[(K+Step)%Hunters.Num()];
@@ -133,12 +162,14 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
             if(!W.Alive())continue;
             FHuntNote N;N.Step=Step;N.Hunter=W.Id;N.Hunted=true;N.HunterSoul=W.Soul;
             N.Hunger=float(HungerOf(W,Pack,LocalFood));
-            double Strength=1.-W.Damage;
-            for(int J=1,Joined=0;J<Hunters.Num()&&Joined<H.AssistMax;J++){
+            if(Tally)++Tally->Led[FHuntTally::Third(W.Soul)];
+            int Helper=INDEX_NONE;
+            for(int J=1;J<Hunters.Num()&&H.AssistMax>0;J++){
                 const int M=Hunters[(K+Step+J)%Hunters.Num()];
                 if(M/RangeRules.PackSize!=Lead/RangeRules.PackSize||!Wolves[M].Alive())continue;
-                Strength+=H.AssistShare*(1.-Wolves[M].Damage);++Joined;
+                Helper=M;break;
             }
+            if(Helper>=0)N.Helper=Wolves[Helper].Id;
             // A thinner herd is harder to find. A search that finds nothing is still a hunt.
             N.Found=Dice.FRand()<FMath::Min(1.,double(Herd.Num())/Founders);
             if(!N.Found){if(Notes)Notes->Add(N);continue;}
@@ -146,11 +177,13 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
             double Most=-1;
             for(int M=0;M<H.MeetSample;M++){
                 const int Pick=Dice.RandRange(0,Herd.Num()-1);
+                Tick(Herd[Pick],FHuntTally::Met);
                 const double E=Exposure(Route,Elk[Herd[Pick]],Herd[Pick],Step,Date,Year);
                 if(E>Most){Most=E;At=Pick;}
             }
             const int Victim=Herd[At];
             auto& B=Elk[Victim];
+            Tick(Victim,FHuntTally::Chosen);
             const bool Young=Step-B.Born<R.AdultSteps;
             const int Mother=Young?Herd.IndexOfByPredicate([&](int I){return Elk[I].Id==B.Parent&&Step-Elk[I].Born>=R.AdultSteps;}):INDEX_NONE;
             double Factor=H.FleeExposure;
@@ -164,15 +197,33 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
                 Factor=(N.Act==EFaunaAct::Hide?H.HideExposure:H.BoltExposure)*(Guarded?H.GuardExposure:H.LeaveExposure);
             }else{
                 // Antlers make a charge possible; the soul decides whether to use them.
-                const bool Crowned=!Young&&Victim%RangeRules.CrownInterval==0&&B.Damage<H.BraceDamage;
+                const bool Crowned=FRangeRules::Antlered(false,B.Male,Step-B.Born,R.AdultSteps)&&B.Damage<H.BraceDamage;
                 TArray<FFaunaOffer,TInlineAllocator<2>> Offers{{EFaunaAct::Flee,Souls.Worth(EFaunaAct::Flee,0)}};
                 if(Crowned)Offers.Add({EFaunaAct::Charge,Souls.Worth(EFaunaAct::Charge,0)});
                 N.Act=Souls.Choose(B.Soul,Offers);
                 Factor=N.Act==EFaunaAct::Charge?H.ChargeExposure:H.FleeExposure;
             }
             N.Victim=B.Id;N.VictimSoul=B.Soul;N.Age=Step-B.Born;N.Damage=B.Damage;N.Exposure=float(Most*Factor);
+            // A defended quarry: the lead wolf, then its packmate, press on or
+            // withdraw by soul, hunger and the defenders (the wolf-crowd row).
+            const bool Defended=N.Act==EFaunaAct::Charge||N.Guard==EFaunaAct::Guard;
+            double Strength=1.-W.Damage;
+            if(Defended){
+                const double Defence=(1.+H.FormationNeighbours*FMath::Min(1.,double(Herd.Num())/Founders))*NurseryLaw.AdultPower;
+                N.Lead=PressOrWithdraw(W.Soul,NurseryLaw.Jaw*(1.+(Helper>=0?NurseryLaw.Backup:0.)),Defence,N.Hunger);
+                if(Tally)++(N.Lead==EFaunaAct::Press?Tally->Pressed:Tally->Withdrew)[FHuntTally::Third(W.Soul)];
+                if(N.Lead==EFaunaAct::Withdraw){if(Notes)Notes->Add(N);continue;}
+                if(Helper>=0){
+                    const auto& Mate=Wolves[Helper];
+                    N.Help=PressOrWithdraw(Mate.Soul,NurseryLaw.Jaw*(1.+NurseryLaw.Backup),Defence,HungerOf(Mate,Pack,LocalFood));
+                    if(Tally)++(N.Help==EFaunaAct::Press?Tally->Pressed:Tally->Withdrew)[FHuntTally::Third(Mate.Soul)];
+                    if(N.Help==EFaunaAct::Press)Strength+=H.AssistShare*(1.-Mate.Damage);
+                }
+            }else if(Helper>=0)Strength+=H.AssistShare*(1.-Wolves[Helper].Damage);
             N.Killed=Dice.FRand()<1.-FMath::Exp(-H.KillRate*Strength*Most*Factor);
             if(N.Killed){
+                Tick(Victim,FHuntTally::Killed);
+                if(Tally)++Tally->Kills[FHuntTally::Third(W.Soul)];
                 Bury(*this,Route,false,Victim,ELoss::Predation,W.Id,Date);
                 Herd.RemoveAt(At,EAllowShrinking::No);
                 ++Kills;
@@ -181,6 +232,7 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
                     (N.Guard==EFaunaAct::Guard&&Dice.FRand()<H.GuardWoundChance);
                 if(Struck){
                     N.HunterWounded=true;
+                    if(Tally)++Tally->Wounded[FHuntTally::Third(W.Soul)];
                     W.Damage=FMath::Min(1.f,W.Damage+H.HunterWound);
                     if(W.Damage>=1.f)Bury(*this,Route,true,Lead,ELoss::Wounds,Mother>=0?Elk[Herd[Mother]].Id:B.Id,Date);
                 }
@@ -209,6 +261,15 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
             if(!Hungry&&Dice.FRand()>=Risk/R.StepsPerYear)return;
             Bury(*this,Route,Wolf,Slot,Hungry?ELoss::Starved:ELoss::Natural,0,Date);
         };
+        // Short grass: the scramble order weighs each elk's biting time.
+        double Demand=0;
+        for(int I:Herd)if(Elk[I].Alive())Demand+=Step-Elk[I].Born<R.AdultSteps?R.CalfRation:1.;
+        if(Demand>Grass&&Herd.Num()>1){
+            Scramble.Reset();
+            for(int I:Herd)Scramble.Add({FMath::Loge(FMath::Max(1.e-12,double(Dice.FRand())))/GrazeLaw.Biting(Caution(Elk[I].Soul)),I});
+            Scramble.Sort([](const TPair<double,int>& A,const TPair<double,int>& B){return A.Key>B.Key||(A.Key==B.Key&&A.Value<B.Value);});
+            for(int K=0;K<Herd.Num();K++)Herd[K]=Scramble[K].Value;
+        }
         for(int I:Herd){
             auto& A=Elk[I];
             if(!A.Alive())continue;
@@ -232,23 +293,25 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
         }
         for(auto& K:Route.Kin)if(!K.Lost&&!Elk[K.Slot].Alive())K.Lost=Date;
         if(Step%R.StepsPerYear)continue;
-        // Two fed adults make a young; it inherits both parents' souls.
+        // A fed adult female and a fed adult male of the group make a young;
+        // it inherits both parents' souls, and its sex is its own draw.
         auto Breed=[&](TArray<FRangeAnimal>& Group,EFaunaKind Kind,int& Births,double Chance,int Limit){
-            TArray<int> Parents,Vacant;
+            TArray<int> Mothers,Sires,Vacant;
             for(int I=0;I<Group.Num();I++){
                 const auto& A=Group[I];
                 if(!A.Alive()){
                     if(&Group==&Elk&&Route.Patients.ContainsByPredicate([I](const auto& P){return P.Slot==I;}))continue;
                     Vacant.Add(I);
                 }
-                else if(!A.Lean&&Step-A.Born>=R.AdultSteps)Parents.Add(I);
+                else if(!A.Lean&&Step-A.Born>=R.AdultSteps)(A.Male?Sires:Mothers).Add(I);
             }
-            if(Parents.Num()<2)return;
-            for(int K=0;K<Parents.Num();K++)if(Dice.FRand()<Chance){
+            if(Mothers.IsEmpty()||Sires.IsEmpty())return;
+            for(int K=0;K<Mothers.Num();K++)if(Dice.FRand()<Chance){
                 if(Vacant.IsEmpty()&&Group.Num()>=Limit)break;
-                const int Sire=Parents[(K+1+Dice.RandRange(0,Parents.Num()-2))%Parents.Num()];
-                FRangeAnimal Child{Next++,Group[Parents[K]].Id,Group[Sire].Id,Step};
-                Child.Soul=Souls.Child(Kind,Group[Parents[K]].Soul,Group[Sire].Soul,Dice);
+                const int Sire=Sires[Dice.RandRange(0,Sires.Num()-1)];
+                FRangeAnimal Child{Next++,Group[Mothers[K]].Id,Group[Sire].Id,Step};
+                Child.Soul=Souls.Child(Kind,Group[Mothers[K]].Soul,Group[Sire].Soul,Dice);
+                Child.Male=BornMale(Key,Child.Id);
                 const int Slot=Vacant.IsEmpty()?Group.Add(Child):Vacant.Pop(EAllowShrinking::No);
                 Group[Slot]=Child;
                 if(&Group==&Elk)for(const auto& P:Route.Patients)if(Elk[P.Slot].Id==Child.Parent){
@@ -347,7 +410,7 @@ static bool FamilyRecord(FArchive& Ar,FCrossing& C)
     return !Ar.IsError();
 }
 // Version 3: stored souls, sires and the death ledger. Older records are refused and kept.
-static constexpr uint32 Format=0x47524133;
+static constexpr uint32 Format=0x47524134;
 bool FRangeMap::Save()
 {
     if(File.IsEmpty()||Year<=0||Protected)return false;

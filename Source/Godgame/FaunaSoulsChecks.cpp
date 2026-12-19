@@ -86,17 +86,22 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
         if(!TestTrue(TEXT("A living family opens the day"),P.BeginFirstDay()))return false;
         const auto& Route=P.Migration->Tracks[P.Follow];
         const auto First=P.DayWatch->Initial;
-        bool FromRecords=true;
-        int Checked=0;
+        bool FromRecords=true,Antlers=true;
+        int Checked=0,Bulls=0;
         for(int I=0;I<First.Count;I++){
             const auto& A=First.Life[I];
             if(A.Local()||A.Slot<0)continue;
             const bool Wolf=First.Hunter(I);
             const auto& Record=Wolf?Route.Life.Wolves[A.Slot-Route.Members]:Route.Life.Elk[A.Slot];
             FromRecords&=FMemory::Memcmp(&Record.Soul,&A.Soul,sizeof(FSoul))==0;
+            // Antlers in the day are the stored animal's: an adult bull.
+            Antlers&=(A.Crown>0)==FRangeRules::Antlered(Wolf,Record.Male,Route.Life.Step-Record.Born,Pasture.AdultSteps);
+            Bulls+=A.Crown>0;
             ++Checked;
         }
         TestTrue(TEXT("Every range animal in the day carries its stored soul"),FromRecords&&Checked>2);
+        TestTrue(TEXT("Antlers in the day follow the stored sex and age"),Antlers);
+        UE_LOG(LogTemp,Display,TEXT("FaunaSouls sex dayAnimals=%d antlered=%d"),Checked,Bulls);
         P.ParkFirstDay();P.ParkedWatch.Reset();
         if(!TestTrue(TEXT("The same family opens again"),P.BeginFirstDay()))return false;
         const auto& Second=P.DayWatch->Initial;
@@ -133,10 +138,21 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
         const bool Refused=!Refuser.Restore();
         FFileHelper::LoadFileToArray(After,*File);
         TestTrue(TEXT("An old range save is refused and kept intact"),Refused&&After==Bytes&&Archive(Refuser)==Archive(Fresh));
-        int64 Animals=0;
-        for(const auto& C:A.Tracks)Animals+=C.Life.Elk.Num()+C.Life.Wolves.Num();
+        int64 Animals=0,Living=0,Males=0,Young=0,YoungMales=0;
+        for(const auto& C:A.Tracks)for(const auto* Group:{&C.Life.Elk,&C.Life.Wolves}){
+            Animals+=Group->Num();
+            for(const auto& X:*Group)if(X.Alive()){++Living;Males+=X.Male;if(X.Born>0){++Young;YoungMales+=X.Male;}}
+        }
+        // Sex is in the saved record: change one animal's and the bytes change.
+        auto Flipped=A;
+        bool Changed=false;
+        for(auto& C:Flipped.Tracks)for(auto& X:C.Life.Elk)if(!Changed&&X.Alive()){X.Male=!X.Male;Changed=true;}
+        TestTrue(TEXT("Sex is stored in the range save"),Archive(Flipped)!=Archive(A));
+        UE_LOG(LogTemp,Display,TEXT("FaunaSouls sex living=%lld maleShare=%.3f bornInRun=%lld bornMaleShare=%.3f sexBytes=%d"),
+            Living,Living?double(Males)/Living:0.,Young,Young?double(YoungMales)/Young:0.,int(sizeof(bool)));
+        TestTrue(TEXT("Both sexes are born"),Young>0&&YoungMales>0&&YoungMales<Young);
         UE_LOG(LogTemp,Display,TEXT("FaunaSouls save bytesPerAnimal=%d (was %d) soulBytes=%d file=%lld animals=%lld"),
-            int(sizeof(int32)*5+sizeof(float)+sizeof(FSoul)),int(sizeof(int32)*4+sizeof(float)),int(sizeof(FSoul)),
+            int(sizeof(int32)*5+sizeof(float)+sizeof(FSoul)+sizeof(bool)),int(sizeof(int32)*4+sizeof(float)),int(sizeof(FSoul)),
             IFileManager::Get().FileSize(*File),Animals);
         A.File.Reset();
     }
@@ -237,6 +253,82 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
         TestTrue(TEXT("Every far-away kill names a hunter and a victim"),Unnamed==0&&Ledger==LedgerNamed);
         TestTrue(TEXT("No kill without an encounter"),Hunted==Kills);
         TestTrue(TEXT("Hungrier wolves hunt more often"),ByHunger[3].Rate()>ByHunger[0].Rate());
+    }
+
+    // 1, 2 and 4. A hundred years with and without wolves, counted per head.
+    {
+        constexpr int Century=100,Decade=10;
+        FHuntTally WithT,WithoutT;
+        auto With=Fresh,Without=Fresh;
+        for(auto& C:With.Tracks)C.Life.Tally=&WithT;
+        for(auto& C:Without.Tracks){C.Life.Tally=&WithoutT;C.Life.RemovePack();}
+        // Rich and poor ranges: above and below the median founding herd (prey per wolf).
+        TArray<int> Sizes;
+        for(const auto& C:Fresh.Tracks)Sizes.Add(C.Members);
+        Sizes.Sort();
+        const int Median=Sizes[Sizes.Num()/2];
+        auto PackBold=[&](const FRangeMap& M,bool Rich){
+            double Sum=0;int N=0;
+            for(const auto& C:M.Tracks)if((C.Members>=Median)==Rich)for(const auto& W:C.Life.Wolves)if(W.Alive()){Sum+=W.Soul[ESoulAxis::Bold];++N;}
+            return FString::Printf(TEXT("%.0f(%d)"),N?Sum/N:0.,N);
+        };
+        auto HerdLine=[&](const FRangeMap& M){
+            int N=0;for(const auto& C:M.Tracks)N+=C.Life.Living();
+            return FString::Printf(TEXT("%.0f/%d"),MeanBold(M),N);
+        };
+        FString ElkWith=FString::Printf(TEXT(" y0=%s"),*HerdLine(With)),ElkWithout=FString::Printf(TEXT(" y0=%s"),*HerdLine(Without));
+        FString PackRich=FString::Printf(TEXT(" y0=%s"),*PackBold(With,true)),PackPoor=FString::Printf(TEXT(" y0=%s"),*PackBold(With,false));
+        for(int Y=1;Y<=Century;Y++){
+            With.Graze(With.Epoch+With.Year*Y);Without.Graze(Without.Epoch+Without.Year*Y);
+            if(Y%Decade)continue;
+            ElkWith+=FString::Printf(TEXT(" y%d=%s"),Y,*HerdLine(With));ElkWithout+=FString::Printf(TEXT(" y%d=%s"),Y,*HerdLine(Without));
+            PackRich+=FString::Printf(TEXT(" y%d=%s"),Y,*PackBold(With,true));PackPoor+=FString::Printf(TEXT(" y%d=%s"),Y,*PackBold(With,false));
+        }
+        bool Kept=true;
+        for(auto* M:{&With,&Without})for(auto& C:M->Tracks){Kept&=C.Life.Valid();C.Life.Tally=nullptr;}
+        TestTrue(TEXT("A hundred souled range years keep every balance"),Kept);
+        UE_LOG(LogTemp,Display,TEXT("FaunaSouls century elkMeanBold/living withWolves%s"),*ElkWith);
+        UE_LOG(LogTemp,Display,TEXT("FaunaSouls century elkMeanBold/living withoutWolves%s"),*ElkWithout);
+        UE_LOG(LogTemp,Display,TEXT("FaunaSouls century packMeanBold(living) rich(>=%d elk)%s"),Median,*PackRich);
+        UE_LOG(LogTemp,Display,TEXT("FaunaSouls century packMeanBold(living) poor(<%d elk)%s"),Median,*PackPoor);
+        // Starvation per 1,000 animal-steps by soul third, with and without wolves.
+        auto Per=[](int64 Hits,int64 Of){return Of?1000.*Hits/Of:0.;};
+        for(const auto* T:{&WithT,&WithoutT}){
+            FString Line;
+            for(int K=0;K<3;K++)Line+=FString::Printf(TEXT(" third%d starved=%.2f predation=%.2f natural=%.2f steps=%lld"),K,
+                Per(T->ElkDeaths[int(ELoss::Starved)][K],T->Soul[K][FHuntTally::AtRisk]),Per(T->ElkDeaths[int(ELoss::Predation)][K],T->Soul[K][FHuntTally::AtRisk]),
+                Per(T->ElkDeaths[int(ELoss::Natural)][K],T->Soul[K][FHuntTally::AtRisk]),T->Soul[K][FHuntTally::AtRisk]);
+            UE_LOG(LogTemp,Display,TEXT("FaunaSouls century elkDeathsPer1000 %s%s"),T==&WithT?TEXT("withWolves"):TEXT("withoutWolves"),*Line);
+        }
+        // 2. Wolves by soul third.
+        {
+            FString Line;
+            const auto& T=WithT;
+            for(int K=0;K<3;K++)Line+=FString::Printf(TEXT(" third%d wolfSteps=%lld huntShare=%.3f led=%lld kills=%lld pressed=%lld withdrew=%lld wounded=%lld woundDeaths=%lld starved=%lld natural=%lld"),
+                K,T.WolfSteps[K],T.WolfSteps[K]?double(T.Hunts[K])/T.WolfSteps[K]:0.,T.Led[K],T.Kills[K],T.Pressed[K],T.Withdrew[K],T.Wounded[K],
+                T.WolfDeaths[int(ELoss::Wounds)][K],T.WolfDeaths[int(ELoss::Starved)][K],T.WolfDeaths[int(ELoss::Natural)][K]);
+            UE_LOG(LogTemp,Display,TEXT("FaunaSouls century wolves%s"),*Line);
+            int64 Pressed=0,Withdrew=0;
+            for(int K=0;K<3;K++){Pressed+=T.Pressed[K];Withdrew+=T.Withdrew[K];}
+            TestTrue(TEXT("Far wolves press and withdraw at defended quarry"),Pressed>0&&Withdrew>0);
+        }
+        // 4. Who is taken, per head at risk.
+        {
+            const auto& T=WithT;
+            auto Row=[&](const TCHAR* Name,const int64* R){
+                return FString::Printf(TEXT(" %s steps=%lld met=%.2f chosen=%.2f killed=%.2f chosenPerMet=%.3f killedPerChosen=%.3f"),Name,R[FHuntTally::AtRisk],
+                    Per(R[FHuntTally::Met],R[FHuntTally::AtRisk]),Per(R[FHuntTally::Chosen],R[FHuntTally::AtRisk]),Per(R[FHuntTally::Killed],R[FHuntTally::AtRisk]),
+                    R[FHuntTally::Met]?double(R[FHuntTally::Chosen])/R[FHuntTally::Met]:0.,R[FHuntTally::Chosen]?double(R[FHuntTally::Killed])/R[FHuntTally::Chosen]:0.);
+            };
+            UE_LOG(LogTemp,Display,TEXT("FaunaSouls perHead age%s%s%s"),*Row(TEXT("young"),T.Age[0]),*Row(TEXT("adult"),T.Age[1]),*Row(TEXT("old"),T.Age[2]));
+            UE_LOG(LogTemp,Display,TEXT("FaunaSouls perHead wound%s%s"),*Row(TEXT("sound"),T.Wound[0]),*Row(TEXT("wounded"),T.Wound[1]));
+            UE_LOG(LogTemp,Display,TEXT("FaunaSouls perHead lean%s%s"),*Row(TEXT("fed"),T.Lean[0]),*Row(TEXT("lean"),T.Lean[1]));
+            UE_LOG(LogTemp,Display,TEXT("FaunaSouls perHead soul%s%s%s"),*Row(TEXT("cautious"),T.Soul[0]),*Row(TEXT("middle"),T.Soul[1]),*Row(TEXT("bold"),T.Soul[2]));
+            int64 Killed=0,Hunted=0;
+            for(int K=0;K<3;K++)Killed+=T.Age[K][FHuntTally::Killed];
+            for(const auto& C:With.Tracks)Hunted+=C.Life.Hunted;
+            TestEqual(TEXT("The per-head tally counts every kill"),Killed,Hunted);
+        }
     }
 
     // c. No seats. The day's rules name no cast place, and every animal runs them.
@@ -373,7 +465,7 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
 
     // g. Cost of a souled range year and of the first day.
     {
-        constexpr int Span=10,Repeats=3;
+        constexpr int Span=10,Repeats=5;
         double Best=DBL_MAX;
         int64 AnimalYears=0;
         for(int R=0;R<Repeats;R++){
@@ -384,11 +476,14 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
             Best=FMath::Min(Best,FPlatformTime::Seconds()-T0);
             AnimalYears=Lived;
         }
-        P.SeekFirstDay(0);
-        const double T0=FPlatformTime::Seconds();
-        P.SeekFirstDay(NurseryLaw.Duration);
-        const double DayS=FPlatformTime::Seconds()-T0;
-        UE_LOG(LogTemp,Display,TEXT("FaunaSouls cost ranges=%d msPerRangeYear=%.4f usPerAnimalYear=%.3f firstDayMs=%.2f subjects=%d"),
+        double DayS=DBL_MAX;
+        for(int R=0;R<Repeats;R++){
+            P.SeekFirstDay(0);
+            const double T0=FPlatformTime::Seconds();
+            P.SeekFirstDay(NurseryLaw.Duration);
+            DayS=FMath::Min(DayS,FPlatformTime::Seconds()-T0);
+        }
+        UE_LOG(LogTemp,Display,TEXT("FaunaSouls cost bestOf5 ranges=%d msPerRangeYear=%.4f usPerAnimalYear=%.3f firstDayMs=%.2f subjects=%d"),
             Fresh.Tracks.Num(),Best*1000./(Span*Fresh.Tracks.Num()),Best*1.e6/FMath::Max<int64>(1,AnimalYears),DayS*1000.,P.DayWatch->Now.Count);
         TestTrue(TEXT("Costs are measured"),FMath::IsFinite(Best)&&Best>0&&DayS>0);
     }

@@ -1616,7 +1616,7 @@ void AGenesis::RenderMigration()
                                 Previous=Next;
                             }
                         }
-                    }else if(!Wolf&&(Actor?Actor->Crown>0:!DayWatch&&RangeRules.AdultCrown(Id,Size)>0)){
+                    }else if(!Wolf&&(Actor?Actor->Crown>0:!DayWatch&&A.Crowned)){
                         const auto Root=Point(Nose-.07,.096*K,Head+.17);
                         const auto Fork=Point(Nose-.282,.43*K,Head+.61);
                         const FColor Horn(251,193,103);
