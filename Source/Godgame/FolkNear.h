@@ -115,14 +115,30 @@ struct FFolkNearLaw
     float TreeNodeU=7,TreeNodeMinU=2.6f; // node radius at the widest gap, and at least
     FColor TreeLine{170,178,196};   // parent to child in the tree
     FColor Outside{120,124,136};    // the ring of a partner from another house, drawn beside their partner
+    float TreeZoomMost=8;           // the wheel over the tree panel zooms it up to this many times the fitted width
+    float TreeZoomStep=1.25f;       // one wheel notch
+    float TreeNameMinGapU=46;       // a node's given name shows under it once neighbours stand this far apart
+    // The mind. Colour by mood: a diverging scale, low (brown) to content (teal), with steps cut at these shares of the
+    // mind file's mood scale (folk-mind.json mood.scale); the lowest step also gets a dark bar in the disc.
+    float MoodCuts[ScaleStops-1]{-.5f,-.15f,.05f,.25f};
+    FColor MoodScale[ScaleStops]{{140,81,10},{216,179,101},{235,235,235},{90,180,172},{1,102,94}};
+    // Memory lines from the selected person to each living person a memory they still feel is about (the strongest about
+    // that person): fond solid green, painful dashed red, wider the stronger; the memory's words at the far end.
+    FColor Fond{120,225,120},Painful{240,80,90};
+    float RecallU=3.f,RecallMinU=1.2f;
+    float RecallWordsU=12;          // text height of the words at the far end
+    // The selected person's card at the right, below the top band: mood, every need row as a bar, what they remember.
+    float CardU=300;                // width, design units
+    int CardMemories=6;             // memories listed at most, strongest first; the rest are counted
+    FColor NeedBar{150,160,180},NeedPressing{255,170,60},WakeTick{255,255,255};
 };
 inline constexpr FFolkNearLaw FolkNearLaw{};
 // What the circle's colour shows: nothing, house (line of descent), what they are doing, unfed days.
 // Standing: how regarded each is in the village; Regard: how each regards the selected person (offered while one is);
 // HouseRegard: how each who holds a stored tie toward the shown house regards it (offered while a house is shown).
-enum class EFolkTint:uint8 { None,House,Doing,Hunger,Standing,Regard,HouseRegard,Count };
-// What the lines from the selected person show.
-enum class EFolkLines:uint8 { Family,Regard,Both,Count };
+enum class EFolkTint:uint8 { None,House,Doing,Hunger,Standing,Regard,HouseRegard,Mood,Count };
+// What the lines from the selected person show: family, regard, both, or the memories they still feel.
+enum class EFolkLines:uint8 { Family,Regard,Both,Memory,Count };
 // The label of a person on screen, through the simulation's name function (FolkNames.h): "Mira Velkwick #6602", or the bare
 // name without the id where there is no room. A house by its name ("Velkwick"). Words only: nothing that places, picks or
 // decides reads them.
@@ -148,6 +164,23 @@ struct FFolkNearDisc
     float Floor=1; // how much the size floor grew the projected disc
     bool Holds(FVector2D Px) const;
     double WidthPx() const{return 2.*FMath::Sqrt(A.X*A.X+B.X*B.X);} // horizontal extent
+};
+// The selected person's mind, read from stored state only; rebuilt when the person or the day changes. Needs: every row
+// of folk-needs.json with its level against the level that wakes a decision, the pressing first. Felt: the memories they
+// still feel, strongest first. Lines: one per living person a felt memory is about (the strongest about them).
+struct FFolkRecall
+{
+    struct FNeed{int Row=-1,Level=0,Wake=0;bool Pressing=false;};
+    struct FItem{FFolkMemory Memory;int Felt=0;int16 Slot=-1;bool Person=false;}; // Person: about a person (living if Slot >= 0)
+    const FFolkMap* Map=nullptr;
+    int Village=-1,Slot=-1,Day=-1,Stored=-1;
+    int32 Id=0;
+    int Mood=0;
+    TArray<FNeed> Needs;
+    TArray<FItem> Felt;
+    TArray<int> Lines;  // indices into Felt
+    int AboutDead=0;    // felt memories about someone who has died: listed, no line
+    double Ms=0;
 };
 // The selected person's family, read from stored links only; rebuilt when the person or the day changes.
 struct FFolkFamily
@@ -268,6 +301,7 @@ struct FFolkNear
     FFolkFamily Kin;             // the selected person's family as last drawn
     FFolkWeb Web;                // the selected person's regard web as last drawn
     FFolkTree Tree;              // the shown house as last drawn
+    FFolkRecall Recall;          // the selected person's mind as last read
     // The tree panel as last drawn, in design units (Unit pixels each): the panel, each node's centre, the node radius.
     FBox2D TreeBox=FBox2D(ForceInit);TArray<FVector2D> TreeAt;float TreeRadius=0,TreeUnit=1;
     TArray<TPair<FBox2D,int32>> HouseRows; // the leading houses list's rows as last drawn (design units), by house
@@ -310,6 +344,10 @@ struct FFolkNear
     static void Webs(const FFolkMap& M,int Village,int Slot,FFolkWeb& Out);
     // Whether the colour shows a diverging regard (toward the selected person or the shown house).
     bool Diverging() const{return ShadedTint==EFolkTint::Regard||ShadedTint==EFolkTint::HouseRegard;}
+    static bool Valued(EFolkTint T){return T==EFolkTint::Standing||T==EFolkTint::Regard||T==EFolkTint::HouseRegard||T==EFolkTint::Mood;} // a value per circle
+    int16 MoodEdge[FFolkNearLaw::ScaleStops]{}; // the mood steps' lower edges at the last shading (from MoodCuts and the mood scale)
+    // The selected person's mind, read from stored state: MoodOf, each need row's level, the memories still felt.
+    static void Recalls(const FFolkMap& M,int Village,int Slot,FFolkRecall& Out);
     // The village's houses with living members, ranked by standing (then living, then founder id).
     static void RankHouses(const FFolkMap& M,const FSettlement& V,TArray<FFolkHouseRow>& Out);
     // The selected person's house as a tree, its ground lines and its card.
@@ -369,7 +407,7 @@ namespace Biosphere
 // What one painting drew: lines from the selected person (family and regard), leader pips, close and resent marks.
 // Descent: parent-to-child lines of the shown house; Founder: its founder's mark; SelectedPip: where the selected person's
 // leader pip went (above their selection ring), if they lead.
-struct FFolkNearPainted {int Lines=0,Family=0,Regard=0,Pips=0,Extremes=0,Descent=0,Founder=0,Rings=0;bool SelectedLeads=false;FVector2D SelectedPip=FVector2D::ZeroVector;};
+struct FFolkNearPainted {int Lines=0,Family=0,Regard=0,Memory=0,Pips=0,Extremes=0,Descent=0,Founder=0,Rings=0;bool SelectedLeads=false;FVector2D SelectedPip=FVector2D::ZeroVector;};
 // Lines says what the selected person's lines show; Web is their regard web (lines and colour modes need it); Tree is the
 // shown house (its rings, descent lines and founder show whatever the lines show).
 int PaintFolkNear(Illumination::FBrush& Brush,float Unit,FVector2D Size,const FFolkNear& Near,const FFolkFamily* Family,int Hover,

@@ -384,6 +384,7 @@ public:
     Biosphere::FFolkNearEye FolkEye(double HeightM,FVector2D Aim) const; // the close-view camera once settled at this height and aim
     FVector2D FolkOpenCentre() const;         // pixels: the middle of the screen's open area
     float FolkOpenTop() const;                // design units: the open area's upper edge
+    float FolkCardLeftU=0;                    // design units: the selected person's card's left edge as last drawn (0: none)
     float FolkLegendBottomU=0;                // design units: the close view's legend's lower edge as last drawn
     float FolkOpenBottom() const;             // design units: the open area's lower edge
     bool FolkPanelClick(FVector2D Px);        // a click on the tree panel or the leading houses list: true when it took it
