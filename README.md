@@ -28,7 +28,7 @@ The same route owns the IDs, parentage, grazing, kills and deaths used by the at
 
 Normal play stores versioned, checksummed range files in `Saved/SaveGames` keyed by seed, planet, geological age and luminosity. A damaged or incompatible record is protected against overwrite. Offline automation uses isolated worlds. The editor target includes this change. Older standalone packages require rebuilding.
 
-Run **Godgame.Genesis.RangeContinuity** for the paired control, close-up death, zoom and save checks. To compare the same range without searching for an outcome, capture `--world 3 --watch year --years 5 --size 1280x720 --seconds 15` twice with separate outputs, adding `--remove-wolves` to the second call. At seed 48217, all 32 ranges started with 6,958 elk. Year three reached 5,800 without intervention and 12,672 after wolf removal. In year four the latter fell to 1,545 with 10,785 cumulative starvation deaths. Zero stored grass means new growth is being eaten each step. This is one seed and an aggressive first balance pass.
+Run **Godgame.Genesis.RangeContinuity** for the paired control, close-up death, zoom and save checks. To compare the same range without searching for an outcome, capture `--world 3 --watch year --years 5 --size 1280x720 --seconds 15` twice with separate outputs, adding `--remove-wolves` to the second call. At seed 48217, all 32 ranges started with 6,958 elk. With the monthly dice hunt, year three reached 5,800 without intervention and 12,672 after wolf removal, and in year four the latter fell to 1,545. With hunts between individuals (2026-12-19, `Godgame.Genesis.FaunaSouls`): control 6,958, 6,781, 6,484, 6,462, 6,785, 7,425, 8,130, 8,191, 8,312, 7,195, 6,048; wolves removed 6,958, 8,932, 10,543, 12,664, 1,732, 1,318 and about 1,300 after. The boom and crash without wolves are unchanged; with wolves the herd now swings over a decade instead of drifting down, because kills follow which wolves are hungry and which elk they meet. Zero stored grass means new growth is being eaten each step. This is one seed and an aggressive first balance pass.
 
 ### Animal souls and hunts (2026-12-19)
 
@@ -38,7 +38,18 @@ Run **Godgame.Genesis.RangeContinuity** for the paired control, close-up death, 
 
 **The door for villagers.** `FRangeMap::Within` lists the individuals of one kind within reach of a place on the planet (track, slot, id, distance, age, wounds, hunger), nearest first. `FRangeMap::Threats` lists the wolves near a place that would hunt now, hungriest first. `FRangeMap::Take` removes one animal by id for an outside hunter and records the death as `Taken` with the hunter's id. Places use the same planet-centred metres as `FCrossing::Member`.
 
-Run **Godgame.Genesis.FaunaSouls** (in `Tools/Verify.ps1`). FAUNA_RESULTS
+Run **Godgame.Genesis.FaunaSouls** (in `Tools/Verify.ps1`). It checks, on the live Haven survey (seed 48217, 32 ranges): (stored) every range animal in the day carries its record's soul and a second viewing shows the same souls; the same seed gives byte-identical range histories, another seed another; save, restore and continue is byte-identical; a format-2 range file is refused and left untouched. (inherited) over 20 years, 10,140 young against the mean of their two parents: bold-axis correlation 0.60, all ten axes 0.70, shuffled pairs 0.00 (three-sigma chance 0.03). The herd grows warier where wolves hunt: mean bold went from -134 to -572 in 20 years with wolves and to -105 without. Most of the push is on the young: cautious calves hide behind their mothers (kill rate 0.53 per encounter) while bold ones bolt (0.76). Per encounter, bold adults die a little less (0.51 against 0.52 for the cautious) because they can charge (0.35 against 0.55 fleeing). (hunts) 22,943 attempts, 19,754 found elk, 10,628 kills, every one naming its wolf and its elk, and exactly as many predation deaths as kills; kill rate per encounter: young 0.57, adult 0.49, old 0.55; sound 0.54, wounded 0.55. Hunting share by hunger quarter: 0.01, 0.72, 1.00, 1.00; by wolf soul tercile 0.81, 0.81, 0.84 (hunger decides, soul shades it). (no seats) a scan of the day's rules in `FirstDay.cpp` finds no cast place; the opening shot only frames the followed young and its mother first. (experiment) see below. (door) a village standing beside an elk finds 164 elk within 150 m, nearest first, takes that one (recorded as `Hunters` with the villager's id) and finds 12 wolves within 3 km that would hunt now. (bad data) four broken rows are refused, each naming `fauna-souls.json`, the row and the field.
+
+| Measured 2026-12-19, quiet PC, Development editor `-game -nullrhi` | Before (5f98328) | After |
+|---|---|---|
+| 32 ranges × 10 years, best of 3 | 8.89 ms | 14.85 ms |
+| per range-year | 0.028 ms | 0.046 ms |
+| per animal-year | 0.12 µs | 0.20 µs |
+| first day, 44 animals, 960 steps | 56.5 ms | 56.5 ms |
+| save, per resident | 20 bytes | 44 bytes |
+
+A range year is 67% slower: each month every wolf now decides through its soul and each hunter samples six elk, where the old hunt was one draw per wolf. The whole planet's 32 ranges cost 1.5 ms per simulated year. Hares and foxes are individuals only while their plot is open; keeping them as saved individuals across the planet would add a resident record (about 44 bytes) per animal and a breeding and death pass per plot.
+
 
 ## Folk up close
 
