@@ -1256,6 +1256,30 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                 Best=FMath::Min(Best,(FPlatformTime::Seconds()-T0)*1000./Frames);
             }
             N.Happenings.Reset();
+            // With the house shown: the tree of the person with the most lines and rings, its ground lines, and the tree panel.
+            {
+                double BestTree=1e9,BestHouse=1e9;int TreeNodes=0,Descent=0;
+                const FBox2D Box(FVector2D(418,532),FVector2D(1402,714));
+                for(int Run=0;Run<3;Run++){
+                    double T0=FPlatformTime::Seconds();
+                    FFolkNear::Trees(Map,0,Who,N.Tree);
+                    BestTree=FMath::Min(BestTree,(FPlatformTime::Seconds()-T0)*1000.);
+                    const int Frames=30;
+                    T0=FPlatformTime::Seconds();
+                    for(int F=0;F<Frames;F++){
+                        N.Screen(E,N.Discs);
+                        Illumination::FBrush Brush(1.f,N.Discs.Num()*FMath::Max(6,L.DiscSides)*2+8192);
+                        FFolkNearPainted Out;
+                        PaintFolkNear(Brush,1.f,FVector2D(1280,720),N,&N.Kin,FFolkNear::Pick(N.Discs,Open),EFolkLines::Family,nullptr,&Out,&N.Tree);
+                        Illumination::FBrush Panel(1.f,N.Tree.Nodes.Num()*40+1024);
+                        FFolkNear::PlaceTree(N.Tree,Box,N.TreeAt,N.TreeRadius);
+                        TreeNodes=PaintFolkTree(Panel,N,N.Tree,N.TreeAt,N.TreeRadius,-1);Descent=Out.Descent;
+                    }
+                    BestHouse=FMath::Min(BestHouse,(FPlatformTime::Seconds()-T0)*1000./Frames);
+                }
+                UE_LOG(LogTemp,Display,TEXT("Folk near draw_cost_house living=%d house_members=%d generations=%d tree_build_ms=%.4f frame_with_house_ms=%.4f tree_nodes=%d descent_lines=%d"),
+                    N.Living,N.Tree.Members,N.Tree.Generations,BestTree,BestHouse,TreeNodes,Descent);
+            }
             UE_LOG(LogTemp,Display,TEXT("Folk near draw_cost_web living=%d ties=%d web_rebuild_ms=%.4f regard_lines=%d regard_colour_rebuild_ms=%.4f frame_with_regard_lines_and_regard_colour_ms=%.4f frame_with_marks_at_cap_ms=%.4f marks=%d"),
                 N.Living,Map.Villages[0].Ties.Num(),BestWeb,TieLines,BestShade,BestTies,BestMarks,MarksPainted);
         }
