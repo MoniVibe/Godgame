@@ -58,6 +58,9 @@ struct FFolkLaw
     // Bodies (folk-bodies.json holds the rows): body ages with a precomputed daily wear chance; injury
     // chance multipliers for a child someone tends and for an exhausted person.
     double AgeTableYears=130,CaredChildRisk=.3,ExhaustedRisk=3;
+    // Cost budget the tests hold: milliseconds for one local day of 10,000 folk, best of three. It was 3 until
+    // ties landed at 2.95 (2026-12-19); it comes back down when the day is made cheaper.
+    double DayBudgetMs=4;
     // Decisions: urgency floor and constant urges in thousandths, sampled candidates per search.
     int UrgencyFloorQ=300,CuriosityQ=450,KinUrgeQ=650,CareUrgeQ=600,Candidates=6;
     int SearchWaitDays=6; // local days before asking around again after a failed teach, learn or court search

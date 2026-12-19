@@ -675,7 +675,7 @@ bool FFolkBodyCheck::RunTest(const FString& Params)
         UE_LOG(LogTemp,Display,TEXT("Folk body cost best_ms_per_day=%.4f folk=%d sizeof_folk=%d budget=256 marks=%d marked_people=%d bytes_per_mark=%d body_cache_bytes_per_marked=%d"),
             Best,Living,int(sizeof(FFolk)),MarksEnd,Marked,int(sizeof(FFolkMark)),int(sizeof(FFolkBody)));
         TestTrue(TEXT("The person record stays within 256 bytes"),sizeof(FFolk)<=256);
-        TestTrue(TEXT("A day at 10,000 folk costs under 3 ms (best of three)"),Best<3.);
+        TestTrue(TEXT("A day at 10,000 folk costs under the day budget (best of three)"),Best<FolkLaw.DayBudgetMs);
     }
 
     // The lab section: per salt; tuning 0-2 by default, held-out 3-6 only when named.

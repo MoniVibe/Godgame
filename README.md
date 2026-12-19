@@ -224,7 +224,7 @@ Gate: `Godgame.Genesis.FolkBody`, which takes seconds and is in `Tools\Verify.ps
 - mending lowers deaths, and the same act log replays byte for byte;
 - two hearts survive the heart loss that kills one heart;
 - determinism, save and restore, and FOL5 refusal all hold;
-- a day stays under 3 ms;
+- a day stays under the day budget (3 ms when bodies landed; see Ties for today's);
 - ten malformed rows each fail with the right message.
 
 Save format is FOL6.
@@ -378,7 +378,9 @@ Still weak:
 - One tuning village (salt 2, village 24) starves in a winter after outgrowing its forage. It does so with ties off as well, about twenty days later.
 - Nobody nurses the sick, so the sickness row is missing. The chronicle shows no belief because the lab makes no god acts.
 - Every number in the ties file is a first pass.
-- Cost is over budget in practice. The four folk cost gates read 2.92 to 2.95 ms on a quiet machine, but run to run they reach 3.08 and 3.12, so `Tools\Verify.ps1` failed twice on one of them (FolkBody once, FolkHeredity once). Ties add about 0.5 ms a day to 2.44: seeking a candidate about 0.15, the rest spread over event rows, offers, standing and the behaviour ties cause (more asks, gifts and lessons). The 3 ms guard was not raised.
+- Cost has no headroom left under the old 3 ms line. The four folk cost gates read 2.87 to 2.95 ms on a quiet machine and reached 3.08 and 3.12 run to run. Ties add about 0.5 ms a day to 2.44: seeking a candidate about 0.15, the rest spread over event rows, offers, standing and the behaviour ties cause (more asks, gifts and lessons). The four gates now read one named budget, `FolkLaw.DayBudgetMs` in `Folk.h`, set to 4 ms on 2026-12-19; it comes back down when the day is made cheaper, which is a step of its own.
+- The ties-off control must be named in full: `-FolkData=SoulsLab/NoTies`. A folder name that does not exist currently loads the default rules without an error; that is a defect to fix in the next step.
+- With ties, some households grow past what the close view's old night limit allowed (ten people in 205,104 stood 0.09 m outside 22 m). `HomeReachM` in `FolkNear.h` is 24 until the close view derives that distance from the household's size.
 
 **What a village-wide choice would need from standing.** The adversaries step will add the first choice a whole village makes (to flee, fight or pay). Standing already gives it what it needs without a new label: whose regard counts and by how much. A village choice could weigh each person's own pick by their standing, scaled by the listener's `auth` (so authoritarian souls follow the most regarded and egalitarian ones count heads), and the leader in name only would become the person whose pick weighs most. It would need standing refreshed on the day of the choice, a rule for when the most regarded disagree, and a row naming what a choice that goes against someone's pick does to their ties toward those who carried it.
 

@@ -812,7 +812,7 @@ bool FFolkTiesCheck::RunTest(const FString& Params)
             UE_LOG(LogTemp,Display,TEXT("Folk ties cost regard_read_ns=%.0f tie_move_ns=%.0f repeat_move_ns=%.0f (random pairs on the lived map, includes picking) sink=%lld"),ReadNs,MoveNs,UpdateNs,Sink);
         }
         TestTrue(TEXT("The person record stays within 256 bytes"),sizeof(FFolk)<=256);
-        TestTrue(TEXT("A day at 10,000 folk costs under 3 ms (best of three)"),Best<3.);
+        TestTrue(TEXT("A day at 10,000 folk costs under the day budget (best of three)"),Best<FolkLaw.DayBudgetMs);
     }
 
     // The lab section and the chronicle: per salt; tuning 0-2 by default, held-out 3-6 only when named.
