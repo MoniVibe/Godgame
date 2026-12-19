@@ -102,8 +102,12 @@ struct FFolkNearLaw
     FColor HappeningInk{255,250,235};
     // Watching time pass: the village clock's rates, multiples of the planet's own day (a local day lasts RotationSeconds
     // at 1).
-    static constexpr int Rates=4;
-    int DayRates[Rates]{1,4,16,64};
+    // Past SlowRates the view lives the folk map's days itself, one FFolkMap::Advance each, as many as DayBudgetMs of real
+    // time a frame allows, and shows the rate it achieves; the clock then follows the map (same time of day, next days).
+    static constexpr int Rates=8,SlowRates=4;
+    int DayRates[Rates]{1,4,16,64,256,1024,4096,16384};
+    double DayBudgetMs=10;          // real milliseconds a frame may spend living folk days at the fast rates
+    double RateWindowSeconds=1;     // the achieved rate is the days lived over the last this many real seconds
     // The selection ring round the selected person, in design units, from their disc's width in design units.
     float SelectRingU(float WidthU) const{return FMath::Max(11.f,WidthU*1.1f);}
     // Houses. The selected person's house (line of descent) on the ground: a line from each living parent to each living
@@ -223,6 +227,21 @@ struct FFolkNearLaw
     int KindredShown=4;             // kindred lines: to the nearest souls and to the furthest, this many each
     FColor KinNear{90,230,200},KinFar{250,120,90};
     float KinU=2.4f;                // kindred line width
+    // A village's history (Z): counted after every local day the view lives, from the village's own counters (births,
+    // deaths by cause), the day's events (answers to asks, takings), and its records (living, MoodOf, beds, pantries).
+    float HistoryU=470,HistoryRowU=46,HistoryChartU=250; // panel width, a chart row's height, a chart's width (design units)
+    int HistoryDays=40000;          // daily rows kept while watching (the oldest drop past this; about 1,000 local years at 37 days)
+    FColor HistoryInk{235,220,170},HistoryBar{150,170,190},HistoryGift{255,120,200};
+    // The death causes' colours on the stacked deaths chart, EDeath order: starved, exposure, age, mishap, taken, injury, wear, sickness.
+    FColor DeathInk[int(EDeath::Count)]{{230,80,60},{120,170,240},{200,200,200},{240,190,80},{170,110,230},{240,130,160},{150,150,110},{120,210,120}};
+    // All villages at a glance (T): a table of the planet's villages by a measure, the villages coloured by it on the planet.
+    float TableU=560,TableRowU=19;  // table width and row height (design units)
+    double TableRefreshSeconds=.5;  // at the fast rates the table is counted again at most this often (it says the day it shows)
+    float DotU=7;                   // a village's dot on the planet, radius in design units
+    // Each measure's colour steps (FFolkVillageRow::Value), lowest first; the colours run from StatScale (people, mood,
+    // alikeness) or a red ramp (starvation, without a bed); soul means use SoulCuts and SoulScale.
+    double TableCuts[6][ScaleStops-1]{{100,200,400,800},{5,15,30,60},{-15,-5,5,15},{.05,.15,.3,.5},{0,0,0,0},{.3,.38,.46,.54}};
+    FColor StarveScale[ScaleStops]{{70,90,80},{170,160,90},{230,150,60},{220,80,50},{150,20,30}};
 };
 inline constexpr FFolkNearLaw FolkNearLaw{};
 // What the circle's colour shows: nothing, house (line of descent), what they are doing, unfed days.
@@ -314,6 +333,57 @@ struct FFolkSoulTrace
     const FFolkMap* Map=nullptr;
     int Village=-1,Since=-1,Dropped=0; // the day watching started; samples dropped past SoulTraceDays
     TArray<FSample> Samples;
+};
+// A village's history while a god watches: one row per local day the view lived (FFolkHistory::Count after each
+// FFolkMap::Advance of one day), from the day watching began. Flows come from the village's own counters (births, deaths by
+// cause: differences of FSettlement::Births and Deaths) and from that day's events (FSettlement::DayEvents); states are read
+// from the records at the day's end. Nothing is estimated or smoothed. The view's only: nothing is written to the simulation.
+struct FFolkDayCount
+{
+    int32 Day=0;
+    int Living=0,Births=0,Deaths[int(EDeath::Count)]{};
+    int Given=0,Refused=0,TakenIn=0,Taken=0; // answers to asks (a gift, a refusal, an orphan taken in), and takings
+    float GivenFood=0,TakenFood=0;           // food units moved by gifts and by takings
+    int64 Mood=0;                            // the sum of MoodOf over the living
+    double Unbedded=0;                       // the living without a bed: by household from each person's Cover, or the village's beds against its living
+    double Pantry=0,Granary=0;               // food units in the living's own pantries, and in the village granary
+    float Hungry=0;                          // the village's unfed share that day (FSettlement::Hungry)
+    int Missed=0;                            // days that passed before this row without a row of their own (0 when every day is counted)
+};
+struct FFolkHistory
+{
+    const FFolkMap* Map=nullptr;
+    int Village=-1,Since=-1,Dropped=0; // the day watching began; rows dropped past HistoryDays
+    int64 Missed=0;                    // days that passed without being counted (the proof requires 0)
+    int Births=0,Deaths[int(EDeath::Count)]{}; // the village's counters at the last row
+    TArray<FFolkDayCount> Days;        // the first row is the day watching began (its flows 0)
+    double Ms=0;                       // the last row's cost
+};
+// One local year of a history: flows summed, states averaged over the counted days, with their lowest and highest day.
+struct FFolkYear
+{
+    int Year=0,First=0,Last=0,Days=0;  // local year (Day / DaysPerYear), its first and last counted day, days counted
+    int Births=0,Deaths[int(EDeath::Count)]{},Given=0,Refused=0,TakenIn=0,Taken=0,Missed=0;
+    float TakenFood=0,GivenFood=0;
+    double Living=0,LivingLo=0,LivingHi=0,Mood=0,Unbedded=0,PantryPerHead=0,GranaryPerHead=0,Hungry=0; // means of the days' values
+    int DeathsAll() const{int N=0;for(const int D:Deaths)N+=D;return N;}
+};
+// All villages at a glance: one row per village, the measures counted from records when the table is built.
+enum class EFolkMeasure:uint8 { People,Starved,Mood,Unbedded,Soul,Alike,Count };
+struct FFolkVillageRow
+{
+    int Village=-1,Living=0,Starved=0; // starved: deaths of hunger in the ledger over the last local year
+    double StarvedPer1000=0,Mood=0,Unbedded=0,SoulMean[SoulAxes]{},Alike=0;
+    double Value(EFolkMeasure Measure,int Axis) const;
+};
+struct FFolkVillageTable
+{
+    const FFolkMap* Map=nullptr;
+    int Day=-1,Applied=-1;
+    TArray<FFolkVillageRow> Rows;      // village order
+    TArray<int> Order;                 // indices into Rows by the chosen measure, highest first (Ascending: lowest first); ties to the lower village
+    EFolkMeasure Measure=EFolkMeasure::Starved;int Axis=0;bool Ascending=false;
+    double Ms=0;
 };
 // Kindred: the living whose souls lie nearest the selected person's, and furthest, by distance over the ten axes (root of the
 // summed squared differences, thousandths; of equals the lower slot). Built when the person, the day or the living change.
@@ -525,6 +595,8 @@ struct FFolkNear
     FFolkCircles Circles;        // circles read from ties as last built
     FFolkSoulVillage Soul;       // the village's souls as last built
     FFolkSoulTrace Trace;        // the village's mean soul by day since watching started
+    FFolkHistory History;        // the village's days since watching started
+    FFolkVillageTable Table;     // all villages at a glance, as last counted
     FFolkKindred Kindred;        // the selected person's nearest and furthest souls as last built
     TArray<FBox2D> Covers;       // screen pixels covered by panels in the last drawn frame (discs under them fade)
     struct FCircleRow {FBox2D Row,Hub;int Circle=-1;};
@@ -615,6 +687,16 @@ struct FFolkNear
     // Words for a village mean on an axis ("leans Peaceful, 120 of 1000", "leans neither way, 30") and for alikeness.
     static FString LeanWords(int Axis,double Mean);
     static const TCHAR* AlikeWord(double Alike);
+    // History: adds the row of the map's current day if the day turned since the last row (a new village or map starts again;
+    // days that passed uncounted are added to Missed). True if a row was added.
+    static bool CountDay(const FFolkMap& M,int Village,FFolkHistory& History);
+    static void Years(const FFolkHistory& History,int DaysPerYear,TArray<FFolkYear>& Out);
+    // The villages table, every village's row, sorted by the measure.
+    static void Villages(const FFolkMap& M,EFolkMeasure Measure,int Axis,bool Ascending,FFolkVillageTable& Out);
+    static void SortVillages(FFolkVillageTable& Table);
+    static int MeasureBand(EFolkMeasure Measure,double Value); // 0..ScaleStops-1 by FolkNearLaw.TableCuts (soul: SoulCuts)
+    static FColor MeasureColour(EFolkMeasure Measure,double Value);
+    static const TCHAR* MeasureName(EFolkMeasure Measure);
     // Today in the village, read again when the day list changes; Rate: the village's day rate step (0 slowest).
     static void Headlines(const FFolkMap& M,int Village,uint8 Rate,FFolkHeadline& H);
     static FString HeadlineWords(const FFolkMap& M,const FSettlement& V,const FFolkHeadline& H,bool Running);
