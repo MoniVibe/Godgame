@@ -171,10 +171,10 @@ struct FFolkNearLaw
     int CircleHistory=64;           // circle events kept for the stories (newest last)
     float CirclesU=380;             // the circles panel's width, design units
     float CircleHaloU=3.2f;         // the soft ring round each member, design units past the disc
-    float CircleEdgeU=1.6f;float CircleEdgeAlpha=.5f; // close ties inside a circle, drawn under the discs
+    float CircleEdgeU=1.2f;float CircleEdgeAlpha=.32f,FocusEdgeU=2.2f,FocusEdgeAlpha=.9f; // close ties inside a circle under the discs; a shown circle's
     int FeudLines=3,FeudMin=2;      // the strongest cold pairs of circles drawn (at least FeudMin grudges between them)
     float FeudU=2.4f,FeudDashU=10;  // feud line width and dash length
-    FColor Feud{120,170,255},Alone{120,120,128};
+    FColor Feud{120,170,255},Alone{110,110,118}; // circles past the Tints-1 largest share Plain ("other circles")
     float CoveredAlpha=.3f;         // a disc reaching under a panel is drawn this faint; one whose centre is under a panel is not drawn
     // Today in the village: the latest day's events counted by kind, in HappeningOrder, in these words (EFolkEvent order).
     const TCHAR* KindWords[EventKinds]{TEXT("born"),TEXT("died"),TEXT("discoveries"),TEXT("lessons"),TEXT("things made"),TEXT("god acts"),
@@ -428,6 +428,7 @@ struct FFolkNear
     TArray<FBox2D> Covers;       // screen pixels covered by panels in the last drawn frame (discs under them fade)
     struct FCircleRow {FBox2D Row,Hub;int Circle=-1;};
     TArray<FCircleRow> CircleRows; // the circles panel's rows as last drawn (design units)
+    int32 CircleFocus=0;         // a circle shown from its panel row (id): its ties alone are drawn, everyone else faint
     FFolkHeadline Headline;      // today in the village
     FFolkLog Log;                // the selected person's days since they were selected
     TArray<TPair<FBox2D,int16>> StoryRows; // the stories panel's rows as last drawn (design units), by slot
@@ -556,6 +557,7 @@ int PaintFolkNear(Illumination::FBrush& Brush,float Unit,FVector2D Size,const FF
     EFolkLines Lines=EFolkLines::Family,const FFolkWeb* Web=nullptr,FFolkNearPainted* Out=nullptr,const FFolkTree* Tree=nullptr);
 // The colour a person's circle has now (the tree's living nodes wear it too).
 FColor FolkDiscColour(const FFolkNear& Near,int Slot);
+FColor FolkCircleColour(int Hue); // a circle's colour index: its own up to Tints-1, then the shared "other circles" colour
 // The tree in its panel (design units): joins, then nodes; the selected person highlighted, the hovered node outlined.
 // Returns the nodes painted.
 int PaintFolkTree(Illumination::FBrush& Brush,const FFolkNear& Near,const FFolkTree& Tree,TConstArrayView<FVector2D> At,float Radius,int Hover);

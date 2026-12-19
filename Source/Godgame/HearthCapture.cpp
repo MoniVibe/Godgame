@@ -1726,7 +1726,7 @@ public:
                     }
                     World->SetDay(Map.Epoch+(Map.Day+1)*Map.LocalDay-Back);
                     World->AdvanceFolk(World->SystemDays);
-                    World->VisitVillage(CircleVillage);World->FolkPerson=INDEX_NONE;World->FolkJournal=false;
+                    World->VisitVillage(CircleVillage);World->FolkPerson=INDEX_NONE;World->FolkJournal=false;World->FolkTint=uint8(EFolkTint::Circle);
                     World->FolkCaption=TEXT("Colour by circle: groups read from mutual close regard; grey is on their own");
                 }
                 if(Frame>0)World->TickVillageDay(1.f/FramesPerSecond);
@@ -1743,7 +1743,7 @@ public:
                     int16 Pick=-1;
                     for(const auto& S:St.List)if(FolkNearLaw.Stories[S.Row].Read==EStoryRead::Bridge)Pick=S.Slot;
                     if(Pick<0&&Near->Circles.List.Num())Pick=Near->Circles.List[0].Hub;
-                    World->FolkCirclesShown=false;World->FolkPerson=Pick;World->FolkJournal=true;World->FolkLines=uint8(EFolkLines::Regard);
+                    World->FolkCirclesShown=false;World->FolkNear->CircleFocus=0;World->FolkPerson=Pick;World->FolkJournal=true;World->FolkLines=uint8(EFolkLines::Family);
                     World->FolkSteer=false;World->EnterFolkClose(false);
                     World->FolkCaption=TEXT("A bridge: close ties in two circles; the card names their circle and the ties inside it");
                     UE_LOG(LogTemp,Display,TEXT("Folk circles2 bridge slot=%d"),Pick);

@@ -179,7 +179,7 @@ void AGenesis::TickVillage(float Dt)
                 if(!FolkDragging&&FolkNear){
                     const int Hit=Biosphere::FFolkNear::Pick(FolkNear->Discs,FolkPress);
                     if(Hit>=0){FolkPerson=Hit;FolkJournal=true;}
-                    else{FolkPerson=-1;FolkJournal=false;FolkFollow=false;}
+                    else{FolkPerson=-1;FolkJournal=false;FolkFollow=false;if(FolkNear)FolkNear->CircleFocus=0;}
                 }
                 FolkPress=FVector2D(-1,-1);FolkDragging=false;
             }
@@ -216,7 +216,7 @@ void AGenesis::TickVillage(float Dt)
     // Stories to watch: a list of people worth following now, each clickable.
     if(Key(EKeys::O)){FolkStories=!FolkStories;if(FolkStories)FolkCirclesShown=false;if(FolkClose)EnterFolkClose(false);}
     // Circles read from mutual regard, in the same place as the stories (one at a time).
-    if(Key(EKeys::G)){FolkCirclesShown=!FolkCirclesShown;if(FolkCirclesShown)FolkStories=false;if(FolkClose)EnterFolkClose(false);}
+    if(Key(EKeys::G)){FolkCirclesShown=!FolkCirclesShown;if(FolkCirclesShown)FolkStories=false;else if(FolkNear)FolkNear->CircleFocus=0;if(FolkClose)EnterFolkClose(false);}
     // The selected person's house: its tree panel along the bottom, its lines on the ground; the view fits above the panel.
     if(Key(EKeys::B)){FolkHouseShown=!FolkHouseShown;if(FolkClose)EnterFolkClose(false);}
     // How fast local days pass here: - slower, = faster, through the law's fixed rates.

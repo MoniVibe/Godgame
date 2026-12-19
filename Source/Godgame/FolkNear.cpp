@@ -997,12 +997,19 @@ void FFolkNear::Circle(const FFolkMap& M,int InVillage,TConstArrayView<int32> Ho
     TArray<int> Kept;Kept.Init(-1,Out.List.Num());
     TArray<uint8> Taken;Taken.Init(0,Olds);
     for(const auto& Mt:Matches)if(Kept[Mt.New]<0&&!Taken[Mt.Old]){Kept[Mt.New]=Mt.Old;Taken[Mt.Old]=1;}
-    TArray<uint8> Hues;Hues.Init(0,FFolkNearLaw::Tints-1);
-    for(int I=0;I<Out.List.Num();I++)if(Kept[I]>=0){auto& C=Out.List[I];const auto& O=Was.List[Kept[I]];C.Id=O.Id;C.Hue=O.Hue;C.Since=O.Since;++Hues[C.Hue];}
-    for(int I=0;I<Out.List.Num();I++)if(Kept[I]<0){
-        auto& C=Out.List[I];C.Id=Out.NextId++;C.Since=M.Day;
-        int Hue=0;for(int H=1;H<Hues.Num();H++)if(Hues[H]<Hues[Hue])Hue=H; // the least used colour
-        C.Hue=Hue;++Hues[Hue];
+    for(int I=0;I<Out.List.Num();I++){
+        auto& C=Out.List[I];
+        if(Kept[I]>=0){const auto& O=Was.List[Kept[I]];C.Id=O.Id;C.Hue=O.Hue;C.Since=O.Since;}
+        else{C.Id=Out.NextId++;C.Since=M.Day;C.Hue=FFolkNearLaw::Tints-1;}
+    }
+    // Colours: the Tints-1 largest circles each get their own, keeping last build's where it is still free; the rest share
+    // the "other circles" colour (index Tints-1).
+    {
+        constexpr int Hued=FFolkNearLaw::Tints-1;
+        bool Used[Hued]{};
+        for(int I=0;I<FMath::Min(Hued,Out.List.Num());I++){auto& C=Out.List[I];if(C.Hue<Hued&&!Used[C.Hue])Used[C.Hue]=true;else C.Hue=-1;}
+        for(int I=0;I<FMath::Min(Hued,Out.List.Num());I++){auto& C=Out.List[I];if(C.Hue>=0)continue;for(int H=0;H<Hued;H++)if(!Used[H]){Used[H]=true;C.Hue=H;break;}}
+        for(int I=Hued;I<Out.List.Num();I++)Out.List[I].Hue=Hued;
     }
     if(Eventful){
         auto Enough=[&](int Shared,int Of){return Shared>=FMath::Max(L.CircleEventPeople,FMath::CeilToInt(L.CircleEventShare*Of));};
@@ -1475,6 +1482,7 @@ FString DoingWord(const FFolkMap& M,const FFolk& F)
 
 namespace Biosphere
 {
+FColor FolkCircleColour(int Hue){return Hue>=0&&Hue<FFolkNearLaw::Tints-1?FolkNearLaw.House[Hue]:FolkNearLaw.Plain;}
 FColor FolkDiscColour(const FFolkNear& Near,int Slot)
 {
     // The colour group of the mode, or in the standing and regard modes the value's step; in the regard modes, someone with
@@ -1484,7 +1492,7 @@ FColor FolkDiscColour(const FFolkNear& Near,int Slot)
     if(Near.Tint==EFolkTint::Circle){
         const auto& Cs=Near.Circles;
         if(Cs.Village!=Near.Village||!Cs.Of.IsValidIndex(Slot))return L.Plain;
-        return Cs.Of[Slot]>=0?L.House[Cs.List[Cs.Of[Slot]].Hue]:L.Alone;
+        return Cs.Of[Slot]>=0?FolkCircleColour(Cs.List[Cs.Of[Slot]].Hue):L.Alone;
     }
     const bool Shaded=FFolkNear::Valued(Near.Tint)&&Near.ShadedTint==Near.Tint&&Near.Value.Num()==Near.Marks.Num()&&Near.Holds.Num()==Near.Marks.Num();
     if(!Shaded)return TintColour(Near.Tint,Near.Marks[Slot].Tint);
@@ -1613,17 +1621,20 @@ int PaintFolkNear(Illumination::FBrush& Brush,float U,FVector2D Size,const FFolk
     };
     // Circles: the close ties inside each circle as soft lines in its colour, and a soft ring round each member, under the discs.
     const FFolkCircles* Cs=Near.Tint==EFolkTint::Circle&&Near.Circles.Village==Near.Village&&Near.Circles.Of.Num()==Near.Marks.Num()?&Near.Circles:nullptr;
+    // A circle shown from the panel: its ties alone, stronger, and everyone outside it faint.
+    const int Focus=Cs&&Near.CircleFocus?Cs->Find(Near.CircleFocus):-1;
     if(Cs){
         for(const auto& E:Cs->Edges){
             const int C=Cs->Of[E.A];
-            if(C<0||C!=Cs->Of[E.B]||!At.IsValidIndex(E.A)||!At.IsValidIndex(E.B)||At[E.A]<0||At[E.B]<0)continue;
-            FLinearColor Hue=FLinearColor::FromSRGBColor(L.House[Cs->List[C].Hue]);Hue.A=L.CircleEdgeAlpha;
-            Brush.Stroke(Discs[At[E.A]].C/U,Discs[At[E.B]].C/U,Hue,L.CircleEdgeU);++Count.CircleEdges;
+            if(C<0||C!=Cs->Of[E.B]||(Focus>=0&&C!=Focus)||!At.IsValidIndex(E.A)||!At.IsValidIndex(E.B)||At[E.A]<0||At[E.B]<0)continue;
+            FLinearColor Hue=FLinearColor::FromSRGBColor(FolkCircleColour(Cs->List[C].Hue));Hue.A=Focus>=0?L.FocusEdgeAlpha:L.CircleEdgeAlpha;
+            if(Focus>=0)Brush.Stroke(Discs[At[E.A]].C/U,Discs[At[E.B]].C/U,Rim,L.FocusEdgeU+2*L.LinkRimU);
+            Brush.Stroke(Discs[At[E.A]].C/U,Discs[At[E.B]].C/U,Hue,Focus>=0?L.FocusEdgeU:L.CircleEdgeU);++Count.CircleEdges;
         }
         for(const auto& D:Discs){
             const int C=Cs->Of[D.Slot];bool Faint;
-            if(C<0||!Seen(D)||Covered(D,Faint)||Faint)continue;
-            FLinearColor Hue=FLinearColor::FromSRGBColor(L.House[Cs->List[C].Hue]);Hue.A=.45f;
+            if(C<0||(Focus>=0&&C!=Focus)||!Seen(D)||Covered(D,Faint)||Faint)continue;
+            FLinearColor Hue=FLinearColor::FromSRGBColor(FolkCircleColour(Cs->List[C].Hue));Hue.A=.45f;
             Fill(D,L.CircleHaloU+L.RimU,Hue);
         }
     }
@@ -1631,6 +1642,7 @@ int PaintFolkNear(Illumination::FBrush& Brush,float U,FVector2D Size,const FFolk
         if(!Seen(D))continue;
         bool Faint=false;
         if(Covered(D,Faint)){++Count.Hidden;continue;}
+        if(Focus>=0&&Cs->Of[D.Slot]!=Focus)Faint=true;
         if(Faint){
             FLinearColor Tint=FLinearColor::FromSRGBColor(FolkDiscColour(Near,D.Slot));Tint.A=L.CoveredAlpha;
             Fill(D,0,Tint);++Count.Faded;continue;
@@ -2084,21 +2096,26 @@ Biosphere::FFolkNearFit AGenesis::FitFolkNear() const
 }
 void AGenesis::ShowFolkCircle(int Circle)
 {
-    // The view's fitted height scaled by the circle's reach over the village's reach from the fitted aim, between the near
-    // and the fitted height.
+    // The fitted view scaled to the circle: the fit places everyone's bounding box in the open area; the circle's box takes
+    // the same place at the share of the height its reach needs (between the near and the fitted height).
     using namespace Biosphere;
     if(!FolkNear||!FolkNear->Circles.List.IsValidIndex(Circle))return;
     const auto& Near=*FolkNear;
     const auto& C=Near.Circles.List[Circle];
     const auto Fit=FitFolkNear();
     if(Fit.HeightM<=0)return;
-    const FVector2D Aim(Fit.EastM,Fit.NorthM);
-    double All=1,Reach=FolkNearLaw.AdultMarkerM*4;
-    for(const auto& K:Near.Marks)if(K.Id)All=FMath::Max(All,FVector2D::Distance(K.At,Aim));
-    for(const int16 S:C.Members)if(Near.Marks.IsValidIndex(S))Reach=FMath::Max(Reach,FVector2D::Distance(Near.Marks[S].At,C.Centre)+FolkNearLaw.AdultMarkerM*2);
-    FolkFollow=false;FolkSteer=true;
-    FolkAim=C.Centre;
-    Requested=FMath::Clamp(Fit.HeightM*Reach/All,FMath::Min(FolkNearHeight>0?FolkNearHeight:Fit.NearM,Fit.HeightM),Fit.HeightM);
+    FBox2D All(ForceInit),Box(ForceInit);
+    for(const auto& K:Near.Marks)if(K.Id)All+=K.At;
+    for(const int16 S:C.Members)if(Near.Marks.IsValidIndex(S)&&Near.Marks[S].Id)Box+=Near.Marks[S].At;
+    if(!All.bIsValid||!Box.bIsValid)return;
+    const double Pad=FolkNearLaw.AdultMarkerM*3;
+    const FVector2D AllHalf=All.GetExtent()+FVector2D(Pad),Half=Box.GetExtent()+FVector2D(Pad);
+    const double Share=FMath::Clamp(FMath::Max(Half.X/AllHalf.X,Half.Y/AllHalf.Y),0.,1.);
+    const double Height=FMath::Clamp(Fit.HeightM*Share,FMath::Min(FolkNearHeight>0?FolkNearHeight:Fit.NearM,Fit.HeightM),Fit.HeightM);
+    const FVector2D Offset=FVector2D(Fit.EastM,Fit.NorthM)-All.GetCenter(); // where the fit puts the box's centre relative to the aim
+    FolkFollow=false;FolkSteer=true;FolkNear->CircleFocus=C.Id;
+    FolkAim=Box.GetCenter()+Offset*(Height/Fit.HeightM);
+    Requested=Height;
 }
 void AGenesis::EnterFolkClose(bool Doing)
 {
@@ -2257,14 +2274,14 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
                 const float RY=SY+Pad+Head+18+K*RowH;
                 const bool On=Cs.Of.IsValidIndex(FolkPerson)&&Cs.Of[FolkPerson]==K;
                 if(On)UI.Rect(SX+4,RY,SW-8,RowH-2,Aqua.CopyWithNewOpacity(.18f));
-                const FLinearColor Hue=FLinearColor::FromSRGBColor(L.House[C.Hue]);
+                const FLinearColor Hue=FLinearColor::FromSRGBColor(FolkCircleColour(C.Hue));
                 UI.Rect(SX+Pad,RY+5,10,10,Hue);
                 const FString Hub=FString::Printf(TEXT("%s"),*FolkLabel(M,V,V.Folk[C.Hub].Life.Id,false)); // words for the panel
                 const float HubX=SX+Pad+16+UI.Measure(TEXT("around "),L.StoryHeadU);
                 UI.Text(TEXT("around"),SX+Pad+16,RY+11,L.StoryHeadU,Ivory);
                 UI.Text(Hub,HubX,RY+11,L.StoryHeadU,Aqua);
                 const float HubW=UI.Measure(Hub,L.StoryHeadU);
-                UI.Text(FString::Printf(TEXT("%d people,  %d houses"),C.Members.Num(),C.Houses),HubX+HubW+12,RY+11,L.StoryHeadU,Ivory,0,SX+SW-Pad-(HubX+HubW+12));
+                UI.Text(FString::Printf(TEXT("%d people,  %d house%s"),C.Members.Num(),C.Houses,C.Houses==1?TEXT(""):TEXT("s")),HubX+HubW+12,RY+11,L.StoryHeadU,Ivory,0,SX+SW-Pad-(HubX+HubW+12));
                 // Leanings: the members' mean minus the village's, in soul points, in the pole word it leans to.
                 auto Lean=[&](int I){return C.Lean[I]<0?FString():FString::Printf(TEXT("%s %+.0f"),*FolkPoleWord(C.Lean[I],C.LeanBy[I]>=0),C.LeanBy[I]);};
                 const FString Hungry=C.Hungry>=0?FString::Printf(TEXT("hungriest %s %d"),*FolkLabel(M,V,V.Folk[C.Hungry].Life.Id,false),C.Unfed):FString(TEXT("none unfed"));
@@ -2346,7 +2363,7 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
                     for(const auto& E:Cs.Edges)if((E.A==FolkPerson||E.B==FolkPerson)&&I>=0&&Cs.Of[E.A]==I&&Cs.Of[E.B]==I)++Inside;
                     const FString Words=I>=0?FString::Printf(TEXT("circle  around %s (%d):  %d close ties,  %d inside"),*FolkLabel(M,V,V.Folk[Cs.List[I].Hub].Life.Id,false),Cs.List[I].Members.Num(),Cs.Close[FolkPerson],Inside)
                         :FString::Printf(TEXT("circle  none, on their own:  %d close ties"),Cs.Close[FolkPerson]);
-                    if(I>=0)UI.Rect(CX+Pad,Y-5,8,8,FLinearColor::FromSRGBColor(L.House[Cs.List[I].Hue]));
+                    if(I>=0)UI.Rect(CX+Pad,Y-5,8,8,FLinearColor::FromSRGBColor(FolkCircleColour(Cs.List[I].Hue)));
                     UI.Text(Words,CX+Pad+(I>=0?12:0),Y,13,Ivory,0,CW-Pad*2-12);
                 }
                 Y+=Line;
@@ -2518,11 +2535,11 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
             const auto& Cs=Near.Circles;
             if(Cs.Village!=FolkVisit)break;
             for(int I=0;I<FMath::Min(Cs.List.Num(),FFolkNearLaw::Tints-1);I++)
-                Items.Add({L.House[Cs.List[I].Hue],FString::Printf(TEXT("around %s  %d"),*FolkLabel(M,V,V.Folk[Cs.List[I].Hub].Life.Id,false),Cs.List[I].Members.Num()),ESwatch::Disc});
-            if(Cs.List.Num()>FFolkNearLaw::Tints-1)Items.Add({L.Plain,FString::Printf(TEXT("%d more circles"),Cs.List.Num()-(FFolkNearLaw::Tints-1)),ESwatch::Disc});
+                Items.Add({FolkCircleColour(Cs.List[I].Hue),FString::Printf(TEXT("around %s  %d"),*FolkLabel(M,V,V.Folk[Cs.List[I].Hub].Life.Id,false),Cs.List[I].Members.Num()),ESwatch::Disc});
+            if(Cs.List.Num()>FFolkNearLaw::Tints-1)Items.Add({L.Plain,FString::Printf(TEXT("%d other circles"),Cs.List.Num()-(FFolkNearLaw::Tints-1)),ESwatch::Disc});
             Items.Add({L.Alone,FString::Printf(TEXT("on their own  %d"),Cs.Alone),ESwatch::Disc});
             int Feuds=0;for(const auto& Lk:Cs.Links)Feuds+=Lk.Cold>=L.FeudMin;
-            Links.Add({L.House[0],FString::Printf(TEXT("close both ways  %d"),Cs.Edges.Num()),ESwatch::Line});
+            Links.Add({L.Plain,FString::Printf(TEXT("close both ways, inside a circle  %d"),Cs.Edges.Num()),ESwatch::Line});
             Links.Add({L.Feud,FString::Printf(TEXT("grudges between circles (strongest %d of %d)"),FMath::Min(Feuds,L.FeudLines),Feuds),ESwatch::Dashed});
             break;
         }
