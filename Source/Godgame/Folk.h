@@ -54,6 +54,7 @@ struct FFolkLaw
     double TiredRecovery=18,TiredDrag=.45,ComfortC=12,ColdPerDegree=3,WarmRecovery=26,Insulation=.85,CareWarmth=.5;
     // Shelter.
     double HutBeds=3,HutSamples=2,ShelterDecayPerYear=.08;
+    int RoofSteps=2; // household beds: providers a roofless person''s search climbs (a parent, then a grandparent)
     // Family.
     double BirthsPerYear=.38,BirthSpacingYears=1.6;
     int MutationQ=60,CareDays=3;
@@ -337,6 +338,7 @@ struct FFolkMap
     void Upbring(FSettlement& V,int Raiser,int Child);           // a raising day nudges the child toward the raiser's current soul
     void Homes(FSettlement& V) const; // each person's Cover from their household's beds and members (household beds only)
     int HouseholdOf(const FSettlement& V,int Slot) const; // the slot whose beds the person sleeps under (themselves, partner pair's lower slot, or their provider's)
+    int RoofOf(const FSettlement& V,int Slot,int Step) const; // HouseholdOf's search, Step providers up
     void Meters(FSettlement& V,int Slot,bool& Event); // daily (Live): meters rise and household eases land; a crossed wake wakes a decision
     // Ties. Regard is the derived kinship base plus the stored event part, faded to today. Target is packed (TieTarget);
     // Hint is the target person's slot if known (-1 looks it up from the store or the ledger).

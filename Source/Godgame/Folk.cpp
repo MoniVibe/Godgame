@@ -1576,20 +1576,43 @@ void FFolkMap::Drift(FSettlement& V,int Slot,int Row,int32 About)
 }
 int FFolkMap::HouseholdOf(const FSettlement& V,int Slot) const
 {
-    // A household is who sleeps under one roof: a couple shares their beds (held under the lower slot of the two);
-    // a child, or an adult without beds of their own or a partner's, sleeps under their provider's roof (mother, father,
-    // keeper; for an adult, a living parent). One step only: a provider's own household is where the line ends.
-    auto PartnerOf=[&](int S){
-        const auto& X=V.Folk[S];
-        return V.Folk.IsValidIndex(X.Partner)&&V.Folk[X.Partner].Alive()&&V.Folk[X.Partner].Partner==S?int(X.Partner):-1;
+    // A household is who sleeps under one roof: a couple shares their beds (held under the lower slot of the two). One
+    // without beds of their own or a partner's sleeps under the roof of their provider (mother, father, keeper), and an
+    // adult whose providers have no roof lodges with a grown child or a sibling who has one: kin take kin in. A search
+    // climbs at most FolkLaw.RoofSteps providers.
+    return RoofOf(V,Slot,0);
+}
+int FFolkMap::RoofOf(const FSettlement& V,int S,int Step) const
+{
+    auto PartnerOf=[&](int X_){
+        const auto& X=V.Folk[X_];
+        return V.Folk.IsValidIndex(X.Partner)&&V.Folk[X.Partner].Alive()&&V.Folk[X.Partner].Partner==X_?int(X.Partner):-1;
     };
-    auto Couple=[&](int S){const int P=PartnerOf(S);return P>=0?FMath::Min(S,P):S;};
-    const auto& F=V.Folk[Slot];
-    const int P=PartnerOf(Slot);
-    if(Adult(F)&&F.Beds+(P>=0?V.Folk[P].Beds:0.f)>0)return Couple(Slot);
-    const TPair<int16,int32> Ups[]={{F.Mother,F.Life.Parent},{F.Sire,F.Father},{F.Kept,F.Keeper}};
-    for(const auto& Up:Ups)if(Up.Value&&Linked(V,Up.Key,Up.Value)&&Adult(V.Folk[Up.Key]))return Couple(Up.Key);
-    return Couple(Slot);
+    auto Couple=[&](int X){const int P=PartnerOf(X);return P>=0?FMath::Min(X,P):X;};
+    auto Bedded=[&](int X){const int P=PartnerOf(X);return V.Folk[X].Beds+(P>=0?V.Folk[P].Beds:0.f)>0;};
+    {
+        const auto& F=V.Folk[S];
+        if(Adult(F)&&Bedded(S))return Couple(S);
+        const TPair<int16,int32> Ups[]={{F.Mother,F.Life.Parent},{F.Sire,F.Father},{F.Kept,F.Keeper}};
+        if(Step<FolkLaw.RoofSteps)for(const auto& Up:Ups)if(Up.Value&&Linked(V,Up.Key,Up.Value)&&Adult(V.Folk[Up.Key])){
+            const int R=RoofOf(V,Up.Key,Step+1);
+            if(Bedded(R))return R;
+        }
+        if(Adult(F)){
+            // A grown child first, then a sibling (a shared mother or father), the lowest slot of each.
+            int Child=-1,Sibling=-1;
+            for(int K=0;K<V.Folk.Num();K++){
+                const auto& C=V.Folk[K];
+                if(K==S||!C.Alive()||!Adult(C)||!Bedded(K))continue;
+                if(Child<0&&(C.Life.Parent==F.Life.Id||C.Father==F.Life.Id))Child=K;
+                if(Sibling<0&&((F.Life.Parent&&C.Life.Parent==F.Life.Parent)||(F.Father&&C.Father==F.Father)))Sibling=K;
+            }
+            if(Child>=0)return Couple(Child);
+            if(Sibling>=0)return Couple(Sibling);
+        }
+        for(const auto& Up:Ups)if(Up.Value&&Linked(V,Up.Key,Up.Value)&&Adult(V.Folk[Up.Key]))return Couple(Up.Key);
+        return Couple(S);
+    }
 }
 void FFolkMap::Homes(FSettlement& V) const
 {

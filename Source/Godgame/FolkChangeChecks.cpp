@@ -84,6 +84,7 @@ struct FChangeRun
     // g. Homes by village year.
     TArray<double> Bedless,Mood,Warmth;TArray<int64> YearN;
     int64 Deaths[int(EDeath::Count)]{};double PersonYears=0;
+    int64 Cold[5]{}; // cold deaths: children, adults, with no cover at all, in a household with no beds, adults with no living parent
 };
 struct FChangeVillage
 {
@@ -94,6 +95,7 @@ struct FChangeVillage
     int64 Offers=0,Declines=0,WidowOffers=0,WidowDeclines=0,Pairings=0,Births=0,Picked=0,PickedSame=0,Drifts=0,Ups=0,Limit=0;
     int Starved[2][10]{},Deaths[2][10]{},BirthsBy[2][10]{},Gifts[2][10]{},Taught[2][10]{};
     int64 Died[int(EDeath::Count)]{};
+    int64 Cold[5]{};
 };
 void RunChange(FFolkMap& M,int Days,FChangeRun& R,const double Cuts[2][9])
 {
@@ -148,6 +150,11 @@ void RunChange(FFolkMap& M,int Days,FChangeRun& R,const double Cuts[2][9])
         auto& X=Per[Index(V)];
         const auto& F=V.Folk[Slot];
         X.Died[int(Cause)]++;
+        if(Cause==EDeath::Exposure){
+            const int H=M.HouseholdOf(V,Slot);
+            X.Cold[M.Adult(F)?1:0]++;X.Cold[2]+=F.Cover==0;X.Cold[3]+=V.Folk[H].Beds<=0;
+            X.Cold[4]+=M.Adult(F)&&!(F.Life.Parent&&FFolkMap::Linked(V,F.Mother,F.Life.Parent))&&!(F.Father&&FFolkMap::Linked(V,F.Sire,F.Father));
+        }
         for(int W=0;W<2;W++){const int T=Tenth(F,W);X.Deaths[W][T]++;X.Starved[W][T]+=Cause==EDeath::Starved;}
         if(V.Folk.IsValidIndex(F.Partner)&&V.Folk[F.Partner].Alive()&&V.Folk[F.Partner].Partner==Slot)X.Widowed.Add(V.Folk[F.Partner].Life.Id,M.Day);
     };
@@ -228,6 +235,7 @@ void RunChange(FFolkMap& M,int Days,FChangeRun& R,const double Cuts[2][9])
         R.Offers+=X.Offers;R.Declines+=X.Declines;R.WidowOffers+=X.WidowOffers;R.WidowDeclines+=X.WidowDeclines;R.Pairings+=X.Pairings;R.Births+=X.Births;
         R.Picked+=X.Picked;R.PickedSame+=X.PickedSame;R.Repair.Append(X.Repair);
         for(int K=0;K<int(EDeath::Count);K++)R.Deaths[K]+=X.Died[K];
+        for(int K=0;K<5;K++)R.Cold[K]+=X.Cold[K];
         for(int T=0;T<10;T++)for(int W=0;W<2;W++){
             auto& B=(W?R.ByLearning:R.ByStrength)[T];
             B.Starved+=X.Starved[W][T];B.Deaths+=X.Deaths[W][T];B.Births+=X.BirthsBy[W][T];B.Gifts+=X.Gifts[W][T];B.Taught+=X.Taught[W][T];
@@ -294,7 +302,8 @@ void LogChange(const FString& Label,FChangeRun& R)
     FString H;for(int Y=0;Y<R.YearN.Num();Y++){const double N=FMath::Max<int64>(1,R.YearN[Y]);H+=FString::Printf(TEXT(" y%d[bedless=%.3f mood=%.1f warmth=%.0f]"),Y+1,R.Bedless[Y]/N,R.Mood[Y]/N,R.Warmth[Y]/N);}
     UE_LOG(LogTemp,Display,TEXT("Folk change lab %s g_homes_by_year%s"),*Label,*H);
     FString D;for(int K=0;K<int(EDeath::Count);K++)D+=FString::Printf(TEXT(" %d(%.2f)"),int(R.Deaths[K]),R.Deaths[K]*1000./FMath::Max(1.,R.PersonYears));
-    UE_LOG(LogTemp,Display,TEXT("Folk change lab %s h_deaths_by_cause(per_kpy; EDeath order starved,cold,age,mishap,taken,injury,wear,sickness)%s person_years=%.0f"),*Label,*D,R.PersonYears);
+    UE_LOG(LogTemp,Display,TEXT("Folk change lab %s g_exposure_deaths children=%lld adults=%lld no_cover=%lld household_without_beds=%lld adults_without_a_living_parent=%lld"),*Label,R.Cold[0],R.Cold[1],R.Cold[2],R.Cold[3],R.Cold[4]);
+    UE_LOG(LogTemp,Display,TEXT("Folk change lab %s h_deaths_by_cause(per_kpy; EDeath order starved,exposure,age,mishap,taken,injury,wear,sickness)%s person_years=%.0f"),*Label,*D,R.PersonYears);
 }
 }
 
@@ -320,12 +329,12 @@ bool FFolkChangeCheck::RunTest(const FString& Params)
         auto GodActOf=[&](const FString& N){return Rules.Acts.IndexOfByPredicate([&](const FFolkActRow& A){return A.Id==N;});};
         struct FCase {const TCHAR* From;const TCHAR* To;const TCHAR* Expect;};
         const FCase Cases[]={
-            {TEXT("{ \"axis\": \"veng\", \"amount\": 6, \"from\": 2 }"),TEXT("{ \"axis\": \"veng\", \"amount\": 16, \"from\": 2 }"),TEXT("folk-mind.json: robbed drift 0: amount:")},
-            {TEXT("{ \"axis\": \"veng\", \"amount\": 6, \"from\": 2 }"),TEXT("{ \"axis\": \"vengeance\", \"amount\": 6, \"from\": 2 }"),TEXT("folk-mind.json: robbed drift 0: axis: unknown axis")},
-            {TEXT("{ \"axis\": \"veng\", \"amount\": 6, \"from\": 2 }"),TEXT("{ \"axis\": \"veng\", \"amount\": 6, \"from\": 0 }"),TEXT("folk-mind.json: robbed drift 0: from:")},
+            {TEXT("{ \"axis\": \"veng\", \"amount\": 12, \"from\": 1 }"),TEXT("{ \"axis\": \"veng\", \"amount\": 16, \"from\": 1 }"),TEXT("folk-mind.json: robbed drift 0: amount:")},
+            {TEXT("{ \"axis\": \"veng\", \"amount\": 12, \"from\": 1 }"),TEXT("{ \"axis\": \"vengeance\", \"amount\": 12, \"from\": 1 }"),TEXT("folk-mind.json: robbed drift 0: axis: unknown axis")},
+            {TEXT("{ \"axis\": \"veng\", \"amount\": 12, \"from\": 1 }"),TEXT("{ \"axis\": \"veng\", \"amount\": 12, \"from\": 0 }"),TEXT("folk-mind.json: robbed drift 0: from:")},
             {TEXT("\"cause\": \"robbed\","),TEXT(""),TEXT("folk-mind.json: robbed: cause: missing")},
-            {TEXT("\"upbringing\": { \"share\": 0.01"),TEXT("\"upbringing\": { \"share\": 0"),TEXT("folk-mind.json: upbringing: share:")},
-            {TEXT("\"most\": 2 }"),TEXT("\"most\": 20 }"),TEXT("folk-mind.json: upbringing: most:")},
+            {TEXT("\"upbringing\": { \"share\": 0.02"),TEXT("\"upbringing\": { \"share\": 0"),TEXT("folk-mind.json: upbringing: share:")},
+            {TEXT("\"most\": 3 }"),TEXT("\"most\": 20 }"),TEXT("folk-mind.json: upbringing: most:")},
         };
         int Right=0,Count=0;
         for(const auto& C:Cases){

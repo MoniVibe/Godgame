@@ -1,11 +1,11 @@
 {
   "schemaKind": "GodgameFolkKindsV1",
   "schemaVersion": 1,
-  "$comment": "Kinds are rows that seed genes, never code. Per kind: founders = share of founders drawn as this kind; houseFrom = father or mother, whose house a child takes (a founding couple's house is founded by the partner the woman's kind names); plan = the body plan in folk-bodies.json; kinBar = a shared ancestor within this many generations bars courting (1: parent, child, sibling, half-sibling; 2 adds grandparent, aunt, uncle, first cousin; the stricter of two kinds applies); poolSpread = a village's offset per gene, +- byte units; default = mean and spread (+-, uniform) of a founder's copies for every gene not listed in genes. For a high-wins or low-wins gene the mean sits a third of the spread off 128 (32 at spread 96) so the expressed mean is about 128. pairs: two different kinds, the chance multiplier of conceiving and the child's kind; an unlisted pair cannot conceive. The child mixes gene by gene whatever its kind. First-pass numbers.",
+  "$comment": "Kinds are rows that seed genes, never code. Per kind: founders = share of founders drawn as this kind; houseFrom = father or mother, whose house a child takes (a founding couple's house is founded by the partner the woman's kind names); plan = the body plan in folk-bodies.json; kinBar = a shared ancestor within this many generations bars courting (1: parent, child, sibling, half-sibling; 2 adds grandparent, aunt, uncle, first cousin; the stricter of two kinds applies); poolSpread = a village's offset per gene, +- byte units; default = mean and spread (+-, uniform) of a founder's copies for every gene not listed in genes. For a high-wins or low-wins gene the mean sits a third of the spread off 128 (32 at spread 96, 13 at 40) so the expressed mean is about 128. The genes of survival (frost, vigour: hardiness; span: pace of ageing; brood: fertility) keep the narrower spread 40: at 96 wear and sickness deaths doubled (SoulsLab/ChangeOldSpread and README). pairs: two different kinds, the chance multiplier of conceiving and the child's kind; an unlisted pair cannot conceive. The child mixes gene by gene whatever its kind. First-pass numbers.",
   "kinds": [
     { "id": "folk", "label": "Folk", "names": "folk", "founders": 1, "houseFrom": "father", "kinBar": 2, "plan": "humanoid", "poolSpread": 24,
       "default": { "mean": 128, "spread": 96 },
-      "genes": { "frost": { "mean": 96 }, "hand": { "mean": 96 }, "vigour": { "mean": 160 }, "eye": { "mean": 160 } } }
+      "genes": { "frost": { "mean": 115, "spread": 40 }, "vigour": { "mean": 141, "spread": 40 }, "span": { "spread": 40 }, "brood": { "spread": 40 }, "hand": { "mean": 96 }, "eye": { "mean": 160 } } }
   ],
   "pairs": []
 }
