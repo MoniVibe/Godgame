@@ -9,9 +9,10 @@
 namespace Biosphere
 {
 // Stories to watch: what a row reads from stored state; a row of the table below says which and in what words.
-enum class EStoryRead:uint8 { Mood,Grief,Regarded,Resented,Hungry,Orphaned,NewParent,NewPair,Ties,Lonely,Oldest,HouseHead,CircleSplit,CircleMerged,CircleNew,Bridge };
+enum class EStoryRead:uint8 { Mood,Grief,Regarded,Resented,Hungry,Orphaned,NewParent,NewPair,Ties,Lonely,Oldest,HouseHead,CircleSplit,CircleMerged,CircleNew,Bridge,Stat,Skilled,Worn };
 // Highest: the largest value fits best (else the smallest). Need: a need row by id (folk-needs.json) the row also reads.
-struct FStoryRow { const TCHAR* Id;EStoryRead Read;bool Highest;const TCHAR* Head;const TCHAR* Need=nullptr; };
+// Stat: a stat row by id (folk-stats.json) a Stat row reads (its points now).
+struct FStoryRow { const TCHAR* Id;EStoryRead Read;bool Highest;const TCHAR* Head;const TCHAR* Need=nullptr;const TCHAR* Stat=nullptr; };
 // Ground distances in metres, rates in metres per real second, heights in metres. First pass.
 struct FFolkNearLaw
 {
@@ -136,7 +137,7 @@ struct FFolkNearLaw
     int CardMemories=6;             // memories listed at most, strongest first; the rest are counted
     int CardLog=6;                  // lines of a watched person's days on the card, newest first
     // Stories to watch (O): one person per row, the best fit not already listed. Adding a story is a row.
-    static constexpr int StoryRows=17;
+    static constexpr int StoryRows=21;
     FStoryRow Stories[StoryRows]{
         {TEXT("lowest-mood"),EStoryRead::Mood,false,TEXT("lowest mood")},
         {TEXT("highest-mood"),EStoryRead::Mood,true,TEXT("highest mood")},
@@ -145,7 +146,7 @@ struct FFolkNearLaw
         {TEXT("circles-merged"),EStoryRead::CircleMerged,true,TEXT("two circles merged")}, // the latest merge; the hub of the merged circle
         {TEXT("new-circle"),EStoryRead::CircleNew,true,TEXT("a new circle")},          // the latest new circle; its hub
         {TEXT("bridge"),EStoryRead::Bridge,true,TEXT("a bridge between circles")},    // close ties in two circles: the most in the second
-        {TEXT("most-regarded"),EStoryRead::Regarded,true,TEXT("most regarded")}, // standing
+        {TEXT("most-esteemed"),EStoryRead::Regarded,true,TEXT("most esteemed")}, // standing: others' esteem (earned)
         {TEXT("most-resented"),EStoryRead::Resented,true,TEXT("most resented")}, // stored ties toward them with cold regard
         {TEXT("hungriest-household"),EStoryRead::Hungry,true,TEXT("hungriest household")}, // unfed days summed over the household
         {TEXT("orphaned"),EStoryRead::Orphaned,true,TEXT("lost their provider")}, // a child's strongest felt orphaned memory
@@ -154,9 +155,14 @@ struct FFolkNearLaw
         {TEXT("best-connected"),EStoryRead::Ties,true,TEXT("best connected")},    // stored ties held plus held toward them
         {TEXT("loneliest"),EStoryRead::Lonely,true,TEXT("loneliest adult"),TEXT("company")}, // fewest ties, then the need fullest
         {TEXT("oldest"),EStoryRead::Oldest,true,TEXT("oldest living")},
-        {TEXT("house-head"),EStoryRead::HouseHead,true,TEXT("head of the leading house")}}; // its founder if living, else its most regarded
+        {TEXT("house-head"),EStoryRead::HouseHead,true,TEXT("head of the leading house")}, // its founder if living, else its most regarded
+        {TEXT("mightiest"),EStoryRead::Stat,true,TEXT("strongest"),nullptr,TEXT("might")},   // the highest Might now (the stat sheet)
+        {TEXT("sharpest"),EStoryRead::Stat,true,TEXT("sharpest wits"),nullptr,TEXT("wits")}, // the highest Wits now
+        {TEXT("most-skilled"),EStoryRead::Skilled,true,TEXT("most skilled at their calling")}, // the highest skill in their calling's trade
+        {TEXT("worn"),EStoryRead::Worn,true,TEXT("worn or wounded")}}; // the most points a stat now lies below inborn (any stat)
     float StoriesU=360;             // the stories panel's width, design units
     float StoryHeadU=15,StoryLineU=13,StoryRowU=40; // stories and circles panel rows: heading and fact text heights, row height
+    float CircleRowU=56;            // a circles panel row: heading, mood and leanings, calling and stat
     // Circles: groups read from stored ties. An edge joins two living people of a village who each regard the other at or above
     // the simulation's "close" word (folk-ties.json words.close), kinship base included; its weight is the weaker regard.
     // Communities by weighted label propagation (Raghavan, Albert and Kumara 2007) in id order, ties to the lowest label,
@@ -183,12 +189,22 @@ struct FFolkNearLaw
     int HeadlineDeaths=2;           // deaths named (name, age, cause) at most
     float CaptionU=17;              // a film's caption line, text height
     FColor NeedBar{150,160,180},NeedPressing{255,170,60},WakeTick{255,255,255};
+    // The self. Esteem: the esteem part of a warm regard line is a pale core along it, as wide as esteem's share of the regard.
+    FColor Esteem{255,246,205};
+    float EsteemMinU=.8f;           // a core is at least this wide when there is any esteem
+    int CardEsteemers=3;            // the people who esteem the selected person most, listed on the card
+    int CardWhy=3;                  // stats lowered by a mark explained under the sheet at most (the costliest first)
+    // Colour by a stat (N picks which): a diverging scale around the stat row's points at a multiplier of 1 (folk-stats.json
+    // points, 10 today), cut at these offsets in points: below -2, -2 to -1, 0, +1 to +2, +3 and up.
+    int StatCuts[ScaleStops-1]{-2,0,1,3};
+    FColor StatScale[ScaleStops]{{178,24,43},{239,138,98},{235,235,235},{103,169,207},{33,102,172}};
 };
 inline constexpr FFolkNearLaw FolkNearLaw{};
 // What the circle's colour shows: nothing, house (line of descent), what they are doing, unfed days.
 // Standing: how regarded each is in the village; Regard: how each regards the selected person (offered while one is);
 // HouseRegard: how each who holds a stored tie toward the shown house regards it (offered while a house is shown).
-enum class EFolkTint:uint8 { None,House,Doing,Hunger,Standing,Regard,HouseRegard,Mood,Circle,Count };
+// Stat: each person's points now in one stat of the sheet (N steps through them).
+enum class EFolkTint:uint8 { None,House,Doing,Hunger,Standing,Regard,HouseRegard,Mood,Circle,Stat,Count };
 // What the lines from the selected person show: family, regard, both, or the memories they still feel.
 enum class EFolkLines:uint8 { Family,Regard,Both,Memory,Count };
 // The label of a person on screen, through the simulation's name function (FolkNames.h): "Mira Velkwick #6602", or the bare
@@ -196,6 +212,10 @@ enum class EFolkLines:uint8 { Family,Regard,Both,Memory,Count };
 // decides reads them.
 FString FolkLabel(const FFolkMap& M,const FSettlement& V,int32 Id,bool WithId=true);
 FString FolkHouseLabel(const FFolkMap& M,const FSettlement& V,int32 Founder);
+// A trade's word ("brewer"), as the calling names it; "worker" for a trade no study names.
+FString FolkTradeWord(int Trade);
+// Whether a memory row records an esteem deed: some tie event row for its event and holder moves esteem toward the other person.
+bool FolkEsteemMemory(const FFolkRules& R,int MemoryRow);
 // A line from the selected person. Each kind reads one stored link (FFolkNear::Stored states which).
 enum class EFolkLink:uint8 { Partner,Mother,Father,Child,Keeper,Kept,With,Asked,Count };
 static_assert(int(EFolkLink::Count)==FFolkNearLaw::LinkKinds,"one colour per kind of link");
@@ -222,7 +242,7 @@ struct FFolkNearDisc
 // still feel, strongest first. Lines: one per living person a felt memory is about (the strongest about them).
 struct FFolkRecall
 {
-    struct FNeed{int Row=-1,Level=0,Wake=0;bool Pressing=false,Shown=false;}; // Shown: the row weighs on mood or is a stored meter
+    struct FNeed{int Row=-1,Level=0,Wake=0;bool Pressing=false,Shown=false;}; // Shown: the needs file marks the row felt
     struct FItem{FFolkMemory Memory;int Felt=0;int16 Slot=-1;bool Person=false;}; // Person: about a person (living if Slot >= 0)
     const FFolkMap* Map=nullptr;
     int Village=-1,Slot=-1,Day=-1,Stored=-1;
@@ -232,7 +252,9 @@ struct FFolkRecall
     TArray<FItem> Felt;
     TArray<int> Lines;  // indices into Felt
     int AboutDead=0;    // felt memories about someone who has died: listed, no line
-    int Hidden=0;       // need rows not shown (neither a mood weight nor a stored meter: context that options read)
+    TArray<FFolkStat> Sheet; // the stat sheet (FolkSheet), in folk-stats.json order
+    TArray<FString> Why;     // per stat: the costly mark in the simulation's words (FolkStatWhy), "" when now equals inborn
+    FString Calling;         // FolkCalling, "" before the first rank
     double Ms=0;
 };
 // Circles read from stored ties (FolkNearLaw: CircleMinPeople and the rest). Built when the village, its day, its tie list, a
@@ -248,6 +270,8 @@ struct FFolkCircle
     double Mood=0;                       // mean MoodOf
     int Lean[2]{-1,-1};double LeanBy[2]{}; // the two soul axes where the members' mean differs most from the village's, and by how much
     int16 Hungry=-1;int Unfed=0;         // the hungriest member of the household with the most unfed days inside the circle, and those days
+    int Calling=-1,CallingCount=0;       // the commonest calling's trade among members with a calling (of equals the lowest trade), how many
+    int Stat=-1;double StatMean=0,StatBy=0; // the stat whose members' mean points now differ most from the village's, that mean, and by how much
     FVector2D Centre=FVector2D::ZeroVector; // mean of the members' places on the ground (metres), as last drawn
 };
 struct FFolkCircleEvent {ECircleEvent Kind=ECircleEvent::New;int Day=0;int32 Circle=0;TArray<int32,TInlineAllocator<4>> Parts;int Size=0;};
@@ -320,7 +344,12 @@ struct FFolkFamily
 // person, the day or the tie list changes.
 struct FFolkWeb
 {
-    struct FLine{int32 To=-1;int16 Regard=0;bool Theirs=false;}; // Theirs: To holds it toward the selected person
+    struct FLine{int32 To=-1;int16 Regard=0,Esteem=0;bool Theirs=false;}; // Theirs: To holds it toward the selected person; Esteem: the tie's esteem part (FFolkMap::Esteem)
+    // Those who esteem the selected person most (largest esteem first, of equals the lowest slot), with the deed in the
+    // words of the one esteemed: their strongest felt memory about the selected person whose row is an esteem row (a tie
+    // event row with esteem for that event and holder), "" when no such memory is held.
+    struct FEsteemer{int16 Slot=-1;int Esteem=0;FString Deed;};
+    TArray<FEsteemer> Esteemers;
     const FFolkMap* Map=nullptr;
     int Village=-1,Slot=-1,Day=-1,TieCount=-1,Applied=-1;
     int32 Id=0;
@@ -474,7 +503,9 @@ struct FFolkNear
     static void Webs(const FFolkMap& M,int Village,int Slot,FFolkWeb& Out);
     // Whether the colour shows a diverging regard (toward the selected person or the shown house).
     bool Diverging() const{return ShadedTint==EFolkTint::Regard||ShadedTint==EFolkTint::HouseRegard;}
-    static bool Valued(EFolkTint T){return T==EFolkTint::Standing||T==EFolkTint::Regard||T==EFolkTint::HouseRegard||T==EFolkTint::Mood;} // a value per circle
+    static bool Valued(EFolkTint T){return T==EFolkTint::Standing||T==EFolkTint::Regard||T==EFolkTint::HouseRegard||T==EFolkTint::Mood||T==EFolkTint::Stat;} // a value per circle
+    int StatPick=0;                       // the stat colour by stat shows (folk-stats.json row)
+    int16 StatMid=10;                     // that row's points at a multiplier of 1, at the last shading
     int16 MoodEdge[FFolkNearLaw::ScaleStops]{}; // the mood steps' lower edges at the last shading (from MoodCuts and the mood scale)
     // The selected person's mind, read from stored state: MoodOf, each need row's level, the memories still felt.
     static void Recalls(const FFolkMap& M,int Village,int Slot,FFolkRecall& Out);
@@ -550,7 +581,7 @@ namespace Biosphere
 // What one painting drew: lines from the selected person (family and regard), leader pips, close and resent marks.
 // Descent: parent-to-child lines of the shown house; Founder: its founder's mark; SelectedPip: where the selected person's
 // leader pip went (above their selection ring), if they lead.
-struct FFolkNearPainted {int Lines=0,Family=0,Regard=0,Memory=0,Pips=0,Extremes=0,Descent=0,Founder=0,Rings=0,CircleEdges=0,Hidden=0,Faded=0;bool SelectedLeads=false;FVector2D SelectedPip=FVector2D::ZeroVector;};
+struct FFolkNearPainted {int Lines=0,Family=0,Regard=0,Memory=0,Pips=0,Extremes=0,Descent=0,Founder=0,Rings=0,CircleEdges=0,Hidden=0,Faded=0;TArray<TPair<int32,float>> Cores;bool SelectedLeads=false;FVector2D SelectedPip=FVector2D::ZeroVector;};
 // Lines says what the selected person's lines show; Web is their regard web (lines and colour modes need it); Tree is the
 // shown house (its rings, descent lines and founder show whatever the lines show).
 int PaintFolkNear(Illumination::FBrush& Brush,float Unit,FVector2D Size,const FFolkNear& Near,const FFolkFamily* Family,int Hover,

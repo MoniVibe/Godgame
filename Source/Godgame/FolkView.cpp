@@ -213,6 +213,12 @@ void AGenesis::TickVillage(float Dt)
         while((!Someone&&FolkTint==uint8(Biosphere::EFolkTint::Regard))||(!(Someone&&FolkHouseShown)&&FolkTint==uint8(Biosphere::EFolkTint::HouseRegard)));
     }
     if(Key(EKeys::L))FolkLines=uint8((FolkLines+1)%int(Biosphere::EFolkLines::Count));
+    // Colour by a stat: N steps through the sheet's stats (and turns the colour to it).
+    if(Key(EKeys::N)){
+        const int Stats=Folk?Folk->Catalogue().Sheet.Stats.Num():0;
+        if(FolkTint==uint8(Biosphere::EFolkTint::Stat)&&Stats>0)FolkStat=uint8((FolkStat+1)%Stats);
+        FolkTint=uint8(Biosphere::EFolkTint::Stat);
+    }
     // Stories to watch: a list of people worth following now, each clickable.
     if(Key(EKeys::O)){FolkStories=!FolkStories;if(FolkStories)FolkCirclesShown=false;if(FolkClose)EnterFolkClose(false);}
     // Circles read from mutual regard, in the same place as the stories (one at a time).
@@ -683,7 +689,7 @@ void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
     const FString Rate=FString::Printf(TEXT("Days x%d"),FolkNearLaw.DayRates[FMath::Clamp<int>(FolkRate,0,FFolkNearLaw::Rates-1)]);
     if(FolkClose)
         UI.Dock({{TEXT("Up"),TEXT("Village")},{TEXT("Click"),TEXT("Person")},{TEXT("Tab"),TEXT("Next")},{TEXT("F"),FolkFollow?TEXT("Let go"):TEXT("Follow")},
-            {TEXT("WASD"),TEXT("Pan")},{TEXT("V"),TEXT("Overview")},{TEXT("C"),TEXT("Colour")},{TEXT("L"),TEXT("Lines")},{TEXT("B"),FolkHouseShown?TEXT("Hide house"):TEXT("House")},{TEXT("O"),TEXT("Stories")},{TEXT("G"),TEXT("Circles")},{TEXT("I"),FolkPanels?TEXT("Fold panels"):TEXT("Panels")},
+            {TEXT("WASD"),TEXT("Pan")},{TEXT("V"),TEXT("Overview")},{TEXT("C"),TEXT("Colour")},{TEXT("L"),TEXT("Lines")},{TEXT("B"),FolkHouseShown?TEXT("Hide house"):TEXT("House")},{TEXT("O"),TEXT("Stories")},{TEXT("G"),TEXT("Circles")},{TEXT("N"),TEXT("Stat")},{TEXT("I"),FolkPanels?TEXT("Fold panels"):TEXT("Panels")},
             {TEXT("-  ="),*Rate},{TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},{TEXT("Esc"),Esc}});
     else // the overview has no folded panels and no discs to pick
         UI.Dock({{TEXT("Up"),TEXT("Next village")},{TEXT("Down"),TEXT("Previous")},{TEXT("Tab"),FolkJournal?TEXT("Next person"):TEXT("Journal")},

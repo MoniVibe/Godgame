@@ -1300,7 +1300,7 @@ bool FFolkNearCheck::RunTest(const FString& Params)
         {
             const auto& R0=Aged.Catalogue();
             const auto& Mind=R0.Mind;
-            // e. Card needs: a row shows exactly when it has a mood weight or is a stored meter; the hidden count is the rest.
+            // e. Card needs: a row shows exactly when the needs file marks it felt, under its label.
             int64 NeedRows=0,ShownWrong=0,HiddenWrong=0,ShownRows=0;
             // a. Stories.
             int64 Lists=0,Listed=0,StoryWrong=0,Extreme=0,Dupes=0,Agains=0,Skipped=0,SkipWrong=0;
@@ -1319,7 +1319,7 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                 switch(E.Kind){
                 case EFolkEvent::Bond: case EFolkEvent::Grudge: return E.Whom==TieTarget(ETieTarget::Person,Id);
                 case EFolkEvent::Birth: case EFolkEvent::Caught: case EFolkEvent::Lesson: case EFolkEvent::Given: case EFolkEvent::Refused:
-                case EFolkEvent::TakenIn: case EFolkEvent::Taken: case EFolkEvent::Paired: case EFolkEvent::Inherited: return E.Whom==Id&&Id;
+                case EFolkEvent::TakenIn: case EFolkEvent::Taken: case EFolkEvent::Paired: case EFolkEvent::Inherited: case EFolkEvent::Visited: return E.Whom==Id&&Id;
                 default: return false;
                 }
             };
@@ -1404,9 +1404,9 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                     // e. Card needs, for every living person.
                     if(Step==0)for(int A=0;A<S.Folk.Num();A++)if(S.Folk[A].Alive()){
                         FFolkRecall Rc;FFolkNear::Recalls(Map,Vi,A,Rc);
-                        int Hidden=0;
-                        for(const auto& N:Rc.Needs){++NeedRows;const bool Rule=Mind.Needs[N.Row].Mood!=0||Mind.Needs[N.Row].Meter>=0;ShownWrong+=N.Shown!=Rule;Hidden+=!Rule;ShownRows+=Rule;}
-                        HiddenWrong+=Rc.Hidden!=Hidden;
+                        int FeltRows=0;
+                        for(const auto& N:Rc.Needs){++NeedRows;const bool Rule=Mind.Needs[N.Row].Felt;ShownWrong+=N.Shown!=Rule;FeltRows+=Rule;ShownRows+=Rule;HiddenWrong+=Rule&&Mind.Needs[N.Row].Label.IsEmpty();}
+                        HiddenWrong+=Rc.Needs.Num()!=Mind.Needs.Num()||!FeltRows;
                     }
                     // a. Stories, against values recomputed here.
                     {
@@ -1415,8 +1415,10 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                         const int N=S.Folk.Num();
                         TArray<FFolkHouseRow> Ranked;FFolkNear::RankHouses(Map,S,Ranked);
                         auto Key=[&](int A){return Near.Household.IsValidIndex(A)&&Near.Household[A]?Near.Household[A]:-1-A;};
+                        const TCHAR* StatId=nullptr; // the row's stat (folk-stats.json id), set per row below
                         auto Value=[&](EStoryRead Read,int A,int64& X)->bool{
                             const auto& F=S.Folk[A];
+                            auto SheetOf=[&](){TArray<FFolkStat> Sh;FolkSheet(Map,S,F,Sh);return Sh;};
                             const int32 Id=F.Life.Id;
                             auto TiesOf=[&](){int T=0;for(const auto& Tie:S.Ties)if(SlotOf.Contains(Tie.Who)){T+=Tie.Who==Id;T+=TieKind(Tie.Target)==ETieTarget::Person&&TieId(Tie.Target)==Id;}return T;};
                             auto Strongest=[&](ETieEvent On){int Best=0;bool Any=false;for(const auto& Mm:S.MemoriesOf(Id)){const int Fl=Map.Felt(Mm);if(Fl&&Mind.Memories.IsValidIndex(Mm.Row)&&Mind.Memories[Mm.Row].On==On){Any=true;Best=FMath::Max(Best,FMath::Abs(Fl));}}X=Best;return Any;};
@@ -1454,6 +1456,18 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                                 const int16* Fd=SlotOf.Find(Ranked[0].House);
                                 X=Ranked[0].Standing;return A==(Fd?*Fd:Ranked[0].Top);
                             }
+                            case EStoryRead::Stat:{
+                                const auto Sh=SheetOf();
+                                for(const auto& St1:Sh)if(StatId&&R0.Sheet.Stats[St1.Row].Id==StatId){X=St1.NowPoints;return true;}
+                                return false;
+                            }
+                            case EStoryRead::Skilled:{
+                                int Top=-1;for(int T2=0;T2<Matter::TradeCount;T2++)if(F.Skill[T2]>0&&(Top<0||F.Skill[T2]>F.Skill[Top]))Top=T2;
+                                if(Top<0||R0.Sheet.Ranks.IsEmpty()||F.Skill[Top]<R0.Sheet.Ranks[0].From)return false;
+                                X=F.Skill[Top];return true;
+                            }
+                            case EStoryRead::Worn:{X=0;for(const auto& St1:SheetOf())X=FMath::Max<int64>(X,St1.InbornPoints-St1.NowPoints);return X>0;}
+                            default: break;
                             }
                             return false;
                         };
@@ -1461,6 +1475,7 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                         int Next=0;
                         for(int Row=0;Row<FFolkNearLaw::StoryRows;Row++){
                             const auto& SR=FolkNearLaw.Stories[Row];
+                            StatId=SR.Stat;
                             const bool Has=St.List.IsValidIndex(Next)&&St.List[Next].Row==Row;
                             int Best=-1,Free=-1;int64 BX=0,FX=0;
                             for(int A=0;A<N;A++){
@@ -1516,7 +1531,7 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                 Days,KindWrong,DeathWrong,RunWrong,RunDaysMax,Sentences,Doers,DoerWrong);
             UE_LOG(LogTemp,Display,TEXT("Folk near log watched=%lld events=%lld wrong=%lld missing=%lld died_while_watched=%lld reselects=%lld reselect_wrong=%lld"),
                 Watched,LogEvents,LogWrong,LogMissing,DiedWhileWatched,Resets,ResetWrong);
-            UE_LOG(LogTemp,Display,TEXT("Folk near marks_placed boxes=%lld views_at_cap=%lld overlapping_pairs=%lld card_need_rows=%lld shown=%lld shown_wrong=%lld hidden_count_wrong=%lld"),
+            UE_LOG(LogTemp,Display,TEXT("Folk near marks_placed boxes=%lld views_at_cap=%lld overlapping_pairs=%lld card_need_rows=%lld shown_felt=%lld shown_wrong=%lld label_or_rows_wrong=%lld"),
                 Boxes,CapViews,BoxOverlap,NeedRows,ShownRows,ShownWrong,HiddenWrong);
             TestTrue(TEXT("Stories: every listed person fits its row and is its best fit not already listed; a row is skipped only when nobody fits"),
                 Lists>=20&&Listed>0&&!StoryWrong&&!Extreme&&!Dupes&&!SkipWrong);
@@ -1526,7 +1541,7 @@ bool FFolkNearCheck::RunTest(const FString& Params)
             TestTrue(TEXT("Log: every event naming the watched person since selection, once, newest first, nothing else; a reselect starts again"),
                 Watched>=40&&LogEvents>0&&!LogWrong&&!LogMissing&&Resets>0&&!ResetWrong);
             TestTrue(TEXT("Mark words at the cap never overlap"),Boxes>0&&CapViews>0&&!BoxOverlap);
-            TestTrue(TEXT("Card needs: shown rows are exactly those with a mood weight or a meter; hidden count right"),NeedRows>0&&ShownRows>0&&!ShownWrong&&!HiddenWrong);
+            TestTrue(TEXT("Card needs: shown rows are exactly those the needs file marks felt, each with its label"),NeedRows>0&&ShownRows>0&&!ShownWrong&&!HiddenWrong);
         }
     }
     // r. Circles, the groups that ties already make. Two villages aged CircleYears local years and the live map's first eight,

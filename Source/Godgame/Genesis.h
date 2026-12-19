@@ -386,6 +386,7 @@ public:
     float FolkOpenTop() const;                // design units: the open area's upper edge
     bool FolkStories=false;                   // the stories-to-watch panel is open (O)
     bool FolkCirclesShown=false;              // the circles panel is open (G)
+    uint8 FolkStat=0;          // the stat colour by stat shows (folk-stats.json row); N steps it
     void ShowFolkCircle(int Circle);          // fit the close view to a circle's members (follow lets go)
     float FolkStoriesRightU=0;                // design units: the stories panel's right edge as last drawn (0: none)
     FString FolkCaption;                      // a film's caption line at the bottom (empty: none); set by capture watches only
