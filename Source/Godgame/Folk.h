@@ -265,8 +265,11 @@ struct FFolkMap
     void Happen(FSettlement& V,ETieEvent Event,int Doer,int Done,int32 God=0,double Eased=0,int Act=-1);
     // Worth a tie adds to an option weighed by Holder about Target (a slot or -1), per the option's weight row.
     int Shift(const FSettlement& V,const FFolk& Holder,int Option,int Target) const{
-        const int W=Option>=0&&Option<256?Catalogue().Ties.WeightOf[Option]:INDEX_NONE;
-        return W<0?0:ShiftBy(V,Holder,W,Target);
+        if(Option<0||Option>=256)return 0;
+        const auto& X=Catalogue().Ties;
+        const int W=X.WeightOf[Option];
+        if(W<0||(Target<0&&!X.Weights[W].Village))return 0; // no row, or a row about a person with nobody in mind
+        return ShiftBy(V,Holder,W,Target);
     }
     int ShiftBy(const FSettlement& V,const FFolk& Holder,int Row,int Target) const; // one weight row
     double StandingWeight(const FFolk& Holder) const; // the holder's authority multiplier on others' standing
