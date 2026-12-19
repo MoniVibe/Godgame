@@ -139,7 +139,8 @@ void AGenesis::TickVillage(float Dt)
     auto Down=[&](FKey K){return UIDown(*PC,K);};
     if(InSystem||ActiveWorld<0||!Folk||!Folk->Villages.IsValidIndex(FolkVisit)){FolkVisit=-1;FolkJournal=false;return;}
     if(Key(EKeys::Escape)){
-        if(FolkFollow)FolkFollow=false;
+        if(FolkTableShown){FolkTableShown=false;Requested=Biosphere::FolkView.ViewHeightM;}
+        else if(FolkFollow)FolkFollow=false;
         else if(FolkJournal)FolkJournal=false;
         else{FolkVisit=-1;Refresh();return;}
     }
@@ -164,6 +165,10 @@ void AGenesis::TickVillage(float Dt)
         for(const auto& B:FolkCovers)Panel|=B.IsInsideOrOn(Mouse);
         const bool Ground=FolkClose&&!Panel;
         FolkPointer=Ground?Mouse:FVector2D(-1,-1);
+        // All villages: a click on a row or a dot visits that village (the history starts there).
+        if(FolkTableShown&&Key(EKeys::LeftMouseButton)&&Mouse.X>=0){
+            for(const auto& Hit:FolkTableHits)if(Hit.Key.IsInsideOrOn(Mouse)){FolkTableShown=false;VisitVillage(Hit.Value);Requested=Biosphere::FolkView.ViewHeightM;return;}
+        }
         // The tree panel and the leading houses list take their own clicks; the ground takes the rest.
         if(FolkClose&&Key(EKeys::LeftMouseButton)&&FolkPanelClick(Mouse)){}
         if(FolkTreePress.X>=0){
@@ -219,24 +224,41 @@ void AGenesis::TickVillage(float Dt)
         if(FolkTint==uint8(Biosphere::EFolkTint::Stat)&&Stats>0)FolkStat=uint8((FolkStat+1)%Stats);
         FolkTint=uint8(Biosphere::EFolkTint::Stat);FolkCardSoul=false;
     }
+    // All villages at a glance (T): the overview from orbit, the table, the planet's villages coloured by a measure.
+    if(Key(EKeys::T)){
+        FolkTableShown=!FolkTableShown;
+        if(FolkTableShown){FolkClose=FolkFollow=FolkSteer=false;Requested=OrbitHeight();}else Requested=Biosphere::FolkView.ViewHeightM;
+    }
+    if(FolkTableShown){
+        if(Key(EKeys::Q))FolkMeasure=uint8((FolkMeasure+1)%int(Biosphere::EFolkMeasure::Count));
+        if(Key(EKeys::X))FolkMeasureUp=!FolkMeasureUp;
+        if(Key(EKeys::K)){if(FolkMeasure==uint8(Biosphere::EFolkMeasure::Soul))FolkSoulAxis=uint8((FolkSoulAxis+1)%Biosphere::SoulAxes);FolkMeasure=uint8(Biosphere::EFolkMeasure::Soul);}
+    }
+    // The village's history (Z), in the stories' place (one panel at a time); from the overview it goes close.
+    if(Key(EKeys::Z)){
+        FolkHistoryShown=!FolkHistoryShown;
+        if(FolkHistoryShown){FolkStories=FolkCirclesShown=FolkSoulShown=false;if(FolkTableShown){FolkTableShown=false;}if(!FolkClose)EnterFolkClose(true);}
+        if(FolkClose)EnterFolkClose(false);
+    }
     // Colour by a soul axis: K steps through the ten axes (and turns the colour and the card's sheet to the soul).
-    if(Key(EKeys::K)){
+    if(Key(EKeys::K)&&!FolkTableShown){
         if(FolkTint==uint8(Biosphere::EFolkTint::Soul))FolkSoulAxis=uint8((FolkSoulAxis+1)%Biosphere::SoulAxes);
         FolkTint=uint8(Biosphere::EFolkTint::Soul);FolkCardSoul=true;
     }
     // The card's sheet: the stats or the soul.
     if(Key(EKeys::Y))FolkCardSoul=!FolkCardSoul;
     // The village's souls, in the stories' place (one panel at a time).
-    if(Key(EKeys::M)){FolkSoulShown=!FolkSoulShown;if(FolkSoulShown)FolkStories=FolkCirclesShown=false;if(FolkClose)EnterFolkClose(false);}
+    if(Key(EKeys::M)){FolkSoulShown=!FolkSoulShown;if(FolkSoulShown)FolkStories=FolkCirclesShown=FolkHistoryShown=false;if(FolkClose)EnterFolkClose(false);}
     // Stories to watch: a list of people worth following now, each clickable.
-    if(Key(EKeys::O)){FolkStories=!FolkStories;if(FolkStories)FolkCirclesShown=FolkSoulShown=false;if(FolkClose)EnterFolkClose(false);}
+    if(Key(EKeys::O)){FolkStories=!FolkStories;if(FolkStories)FolkCirclesShown=FolkSoulShown=FolkHistoryShown=false;if(FolkClose)EnterFolkClose(false);}
     // Circles read from mutual regard, in the same place as the stories (one at a time).
-    if(Key(EKeys::G)){FolkCirclesShown=!FolkCirclesShown;if(FolkCirclesShown)FolkStories=FolkSoulShown=false;else if(FolkNear)FolkNear->CircleFocus=0;if(FolkClose)EnterFolkClose(false);}
+    if(Key(EKeys::G)){FolkCirclesShown=!FolkCirclesShown;if(FolkCirclesShown)FolkStories=FolkSoulShown=FolkHistoryShown=false;else if(FolkNear)FolkNear->CircleFocus=0;if(FolkClose)EnterFolkClose(false);}
     // The selected person's house: its tree panel along the bottom, its lines on the ground; the view fits above the panel.
     if(Key(EKeys::B)){FolkHouseShown=!FolkHouseShown;if(FolkClose)EnterFolkClose(false);}
     // How fast local days pass here: - slower, = faster, through the law's fixed rates.
     if(Key(EKeys::Hyphen)&&FolkRate>0)--FolkRate;
     if(Key(EKeys::Equals)&&FolkRate+1<Biosphere::FFolkNearLaw::Rates)++FolkRate;
+    if(FolkRate<Biosphere::FFolkNearLaw::SlowRates)FolkDayCarry=0;
     ClockControls();
     TickVillageDay(Dt);
     TickFolkNear(Dt);
@@ -244,6 +266,7 @@ void AGenesis::TickVillage(float Dt)
     // Over the house's tree panel the wheel zooms the tree instead.
     int Wheel=int(Key(EKeys::MouseScrollDown))-int(Key(EKeys::MouseScrollUp));
     if(Wheel&&FolkClose&&FolkTreeWheel(FolkMouse,-Wheel))Wheel=0;
+    if(Wheel&&FolkTableShown&&FolkTableBox.bIsValid&&FolkTableBox.IsInsideOrOn(FolkMouse)){FolkTableFirst=FMath::Max(0,FolkTableFirst+Wheel*3);Wheel=0;}
     const double Steps=Wheel+(int(Down(EKeys::E))-int(Down(EKeys::R)))*Dt*5.2;
     if(Steps){
         const bool Fitted=FolkClose&&FolkFitHeight>0&&FolkNearHeight>0;
@@ -255,13 +278,54 @@ void AGenesis::TickVillage(float Dt)
 }
 void AGenesis::TickVillageDay(float Dt)
 {
-    // The planet's clock at the village's rate: the same clock step as everywhere (TickDay, which takes at most a tenth of a
-    // second), taken as many times as the rate asks. The folk map follows that clock by whole days, so the rate never
-    // changes what happens, only how soon.
-    const int Rate=Biosphere::FolkNearLaw.DayRates[FMath::Clamp<int>(FolkRate,0,Biosphere::FFolkNearLaw::Rates-1)];
-    const float Seconds=FMath::Min(Dt,.1f)*Rate;
-    const int Steps=FMath::Max(1,FMath::CeilToInt(Seconds/.1f));
-    for(int K=0;K<Steps;K++)TickDay(Seconds/Steps);
+    // The planet's clock at the village's rate. Every local day is the simulation's own FFolkMap::Advance of one day, and the
+    // view counts each (history, soul trace) right after it, so no day passes uncounted at any rate; the rate never changes
+    // what happens, only how soon.
+    using namespace Biosphere;
+    const auto& L=FolkNearLaw;
+    const int Step=FMath::Clamp<int>(FolkRate,0,FFolkNearLaw::Rates-1);
+    const int Rate=L.DayRates[Step];
+    const double Now=FPlatformTime::Seconds();
+    if(Folk&&Folk->Villages.IsValidIndex(FolkVisit)&&!FolkNear)FolkNear=MakeShared<FFolkNear>();
+    auto Count=[&]{if(Folk&&FolkNear&&Folk->Villages.IsValidIndex(FolkVisit)){FFolkNear::CountDay(*Folk,FolkVisit,FolkNear->History);FFolkNear::TraceSouls(*Folk,FolkVisit,FolkNear->Trace);}};
+    Count(); // the day the frame's AdvanceFolk landed, if any
+    FolkBudgetBound=false;
+    const bool Live=Folk&&Folk->LocalDay>0&&!ClockPaused&&!Flying&&ActiveWorld>=0&&TimeRate>0&&!AnnualView&&Follow<0&&!DayWatch&&!Gardening&&!Forming&&!Twilight;
+    const double Spin=ActiveWorld>=0?FMath::Abs(SolarWorlds[ActiveWorld].SpinHours)/(24.*RotationSeconds):0.;
+    if(Step<FFolkNearLaw::SlowRates||!Live){
+        // The slow rates: the same clock step as everywhere (TickDay, at most a tenth of a second), as many times as the rate
+        // asks; the folk map follows by whole days. Days the clock passed beyond the next are lived here, counted one by one;
+        // the last is left to the next frame's AdvanceFolk (which saves), and counted then.
+        const float Seconds=FMath::Min(Dt,.1f)*Rate;
+        const int Steps=FMath::Max(1,FMath::CeilToInt(Seconds/.1f));
+        for(int K=0;K<Steps;K++)TickDay(Seconds/Steps);
+        if(Live){
+            const int Goal=int(FMath::FloorToDouble((SystemDays-Folk->Epoch)/Folk->LocalDay+1.e-9));
+            while(Folk->Day<Goal-1&&(FPlatformTime::Seconds()-Now)*1000.<L.DayBudgetMs){Folk->Advance(Folk->Day+1);Count();} // a backlog drains a budget a frame
+        }
+        FolkDayCarry=0;
+    }else{
+        // The fast rates: days lived here while DayBudgetMs lasts; the clock then follows the map at the same time of day.
+        auto& M=*Folk;
+        const double Phase=FMath::Clamp(FMath::Frac((SystemDays-M.Epoch)/M.LocalDay),0.,.999999);
+        const double Wanted=FolkDayCarry+TimeRate*FMath::Min(Dt,.1f)*Rate*Spin/M.LocalDay;
+        const int Whole=int(FMath::Min(Wanted,1.e6));
+        int Lived=0;
+        while(Lived<Whole){
+            if((FPlatformTime::Seconds()-Now)*1000.>=L.DayBudgetMs){FolkBudgetBound=true;break;}
+            M.Advance(M.Day+1);Count();++Lived;
+        }
+        FolkDayCarry=FolkBudgetBound?0.:Wanted-Whole;
+        SetDay(M.Epoch+(M.Day+Phase)*M.LocalDay);
+        if(M.Villages.Num())FolkLiving=M.Living();
+    }
+    // The rate actually achieved: local days lived over the last RateWindowSeconds of real time.
+    const int Day=Folk?Folk->Day:0;
+    FolkRateLog.Add({Now,FolkRateDay>=0?FMath::Max(0,Day-FolkRateDay):0});FolkRateDay=Day;
+    while(FolkRateLog.Num()&&FolkRateLog[0].Key<Now-L.RateWindowSeconds)FolkRateLog.RemoveAt(0);
+    int Days=0;for(int K=1;K<FolkRateLog.Num();K++)Days+=FolkRateLog[K].Value; // the days lived after the window's first frame
+    const double Span=FolkRateLog.Num()>1?FMath::Max(Now-FolkRateLog[0].Key,1.e-3):L.RateWindowSeconds;
+    FolkRateAchieved=FolkRateLog.Num()>1?Days/Span:0.;
 }
 const FFolkPanel& AGenesis::BuildVillagePanel()
 {
@@ -679,6 +743,8 @@ void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
             Strip(UI.W-Theme.Margin-StripW,Panel.Name,Panel.Who,Doing.IsEmpty()?FString(TEXT("Tab next person")):Doing,
                 FolkFollow?FString(TEXT("Following    /    F or Esc lets go")):FString(TEXT("F follow    /    I full journal")),Aqua);
         }
+    }else if(FolkTableShown){
+        DrawFolkTable(UI,Left,Top,Dock-8);
     }else{
     const float Base=Card(Left,Top,PanelW,Panel.Title,Panel.Habitat,Panel.Clock,Panel.Rows,&Panel.Feed,Gold,Dock-62);
     // God acts from the data table, one button per row.
@@ -704,12 +770,18 @@ void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
     }
     Cover(0,UI.H-82,UI.W,82); // the dock's band
     const TCHAR* Esc=FolkFollow?TEXT("Let go"):FolkJournal?TEXT("Close journal"):TEXT("Leave");
-    const FString Rate=FString::Printf(TEXT("Days x%d"),FolkNearLaw.DayRates[FMath::Clamp<int>(FolkRate,0,FFolkNearLaw::Rates-1)]);
+    const int RateStep=FMath::Clamp<int>(FolkRate,0,FFolkNearLaw::Rates-1);
+    // Past the slow rates the dock says the rate achieved: local days lived per real second, and if the budget held it back.
+    const FString Rate=RateStep<FFolkNearLaw::SlowRates?FString::Printf(TEXT("Days x%d"),FolkNearLaw.DayRates[RateStep]):
+        FString::Printf(TEXT("x%d: %.0f days/s%s"),FolkNearLaw.DayRates[RateStep],FolkRateAchieved,FolkBudgetBound?TEXT(" (all it can)"):TEXT(""));
     if(FolkClose)
         UI.Dock({{TEXT("Up"),TEXT("Village")},{TEXT("Click"),TEXT("Person")},{TEXT("Tab"),TEXT("Next")},{TEXT("F"),FolkFollow?TEXT("Let go"):TEXT("Follow")},
-            {TEXT("WASD"),TEXT("Pan")},{TEXT("V"),TEXT("Overview")},{TEXT("C"),TEXT("Colour")},{TEXT("L"),TEXT("Lines")},{TEXT("B"),FolkHouseShown?TEXT("Hide house"):TEXT("House")},{TEXT("O"),TEXT("Stories")},{TEXT("G"),TEXT("Circles")},{TEXT("N  K"),TEXT("Stat, soul")},{TEXT("M"),TEXT("Souls")},{TEXT("I"),FolkPanels?TEXT("Fold panels"):TEXT("Panels")},
+            {TEXT("WASD"),TEXT("Pan")},{TEXT("V"),TEXT("Overview")},{TEXT("C"),TEXT("Colour")},{TEXT("L"),TEXT("Lines")},{TEXT("B"),FolkHouseShown?TEXT("Hide house"):TEXT("House")},{TEXT("O"),TEXT("Stories")},{TEXT("G"),TEXT("Circles")},{TEXT("N  K"),TEXT("Stat, soul")},{TEXT("M"),TEXT("Souls")},{TEXT("Z"),TEXT("History")},{TEXT("T"),TEXT("Villages")},{TEXT("I"),FolkPanels?TEXT("Fold panels"):TEXT("Panels")},
             {TEXT("-  ="),*Rate},{TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},{TEXT("Esc"),Esc}});
+    else if(FolkTableShown)
+        UI.Dock({{TEXT("Click"),TEXT("Visit")},{TEXT("Q"),TEXT("Measure")},{TEXT("X"),FolkMeasureUp?TEXT("Highest first"):TEXT("Lowest first")},{TEXT("K"),TEXT("Soul axis")},
+            {TEXT("T"),TEXT("Close table")},{TEXT("-  ="),*Rate},{TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},{TEXT("Esc"),TEXT("Close table")}});
     else // the overview has no folded panels and no discs to pick
         UI.Dock({{TEXT("Up"),TEXT("Next village")},{TEXT("Down"),TEXT("Previous")},{TEXT("Tab"),FolkJournal?TEXT("Next person"):TEXT("Journal")},
-            {TEXT("Left"),TEXT("Person")},{TEXT("V"),TEXT("Close up")},{TEXT("C"),TEXT("Colour")},{TEXT("-  ="),*Rate},{TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},{TEXT("Esc"),Esc}});
+            {TEXT("Left"),TEXT("Person")},{TEXT("V"),TEXT("Close up")},{TEXT("C"),TEXT("Colour")},{TEXT("T"),TEXT("Villages")},{TEXT("Z"),TEXT("History")},{TEXT("-  ="),*Rate},{TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},{TEXT("Esc"),Esc}});
 }

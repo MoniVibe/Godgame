@@ -2631,6 +2631,8 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
                 }
             }
         }
+        // The village's history (Z), in the same place.
+        if(Close&&FolkHistoryShown){const float Right=DrawFolkHistory(UI,SX,SY,Floor);if(Right>0)FolkStoriesRightU=Right;}
         if(FMath::Abs(FolkStoriesRightU-Was)>L.RefitLegendU&&!FolkSteer&&!FolkFollow&&FMath::IsNearlyEqual(Requested,FolkFitHeight,1.))FolkRefit=true;
     }
     // Feuds: the pairs of circles with the most grudges across, dashed between their centres with the count.
