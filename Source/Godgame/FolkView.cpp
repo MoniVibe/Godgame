@@ -117,9 +117,11 @@ void AGenesis::PlaceVillageCamera(double Blend)
 {
     if(!Folk||!Folk->Villages.IsValidIndex(FolkVisit))return;
     // Stand south of the village and look down at it, so it sits mid-screen between the panels.
-    const FVector Village=Folk->Villages[FolkVisit].Direction;
+    // All villages from orbit look down on the table's first village (the worst or best by the measure), the others round it.
+    const auto* Glance=FolkTableShown&&FolkNear&&FolkNear->Table.Map==Folk.Get()&&FolkNear->Table.Order.Num()?&FolkNear->Table:nullptr;
+    const FVector Village=Folk->Villages[Glance&&Folk->Villages.IsValidIndex(Glance->Order[0])?Glance->Order[0]:FolkVisit].Direction;
     Altitude=FMath::Exp(FMath::Lerp(FMath::Loge(Altitude),FMath::Loge(Requested),Blend));
-    const double LookDeg=FolkClose?Biosphere::FolkNearLaw.CloseLookDeg:Biosphere::FolkView.LookDeg,Look=FMath::DegreesToRadians(LookDeg);
+    const double LookDeg=FolkClose?Biosphere::FolkNearLaw.CloseLookDeg:FolkTableShown?0.:Biosphere::FolkView.LookDeg,Look=FMath::DegreesToRadians(LookDeg); // all villages: straight down on the planet
     FVector Up=(FVector::UpVector-Village*Village.Z).GetSafeNormal();
     if(Up.IsNearlyZero())Up=FVector::ForwardVector;
     const FVector2D Aim=FolkClose?FolkAim:FVector2D::ZeroVector; // the close view aims where the whole layout fits the open screen
@@ -305,7 +307,9 @@ void AGenesis::TickVillageDay(float Dt)
         }
         FolkDayCarry=0;
     }else{
-        // The fast rates: days lived here while DayBudgetMs lasts; the clock then follows the map at the same time of day.
+        // The fast rates: days lived here while DayBudgetMs lasts; the clock then follows the map at the same time of day by the
+        // sun. A local day is one turn of the planet (SpinHours), so the sun stands a share LocalDay / YearDays of a turn
+        // further round after each; the clock's place in the map's new day moves by that share, staying in that day.
         auto& M=*Folk;
         const double Phase=FMath::Clamp(FMath::Frac((SystemDays-M.Epoch)/M.LocalDay),0.,.999999);
         const double Wanted=FolkDayCarry+TimeRate*FMath::Min(Dt,.1f)*Rate*Spin/M.LocalDay;
@@ -316,7 +320,9 @@ void AGenesis::TickVillageDay(float Dt)
             M.Advance(M.Day+1);Count();++Lived;
         }
         FolkDayCarry=FolkBudgetBound?0.:Wanted-Whole;
-        SetDay(M.Epoch+(M.Day+Phase)*M.LocalDay);
+        const double Year=Poses.IsValidIndex(ActiveWorld)?Poses[ActiveWorld].YearDays:0.;
+        const double Sun=Year>0?FMath::Frac(Phase+(SolarWorlds[ActiveWorld].SpinHours>=0?1.:-1.)*Lived*M.LocalDay/Year):Phase;
+        SetDay(M.Epoch+(M.Day+FMath::Clamp(Sun,0.,.999999))*M.LocalDay);
         if(M.Villages.Num())FolkLiving=M.Living();
     }
     // The rate actually achieved: local days lived over the frames of the last RateWindowSeconds (frame times as the game
@@ -710,7 +716,7 @@ void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
     const bool Journal=FolkJournal&&!Panel.Name.IsEmpty();
     const float LegendLeft=Folded?Left+StripW+16:Left+PanelW+20;
     const float LegendRight=Folded?UI.W-Theme.Margin-(Journal?StripW+16:0):UI.W-Theme.Margin-(FolkJournal?460:0)-20;
-    DrawFolkNear(UI,LegendLeft,LegendRight);
+    if(!FolkTableShown)DrawFolkNear(UI,LegendLeft,LegendRight); // from orbit no disc shows; the table has its own legend
     if(Folded){
         auto Strip=[&](float X,const FString& Caption,const FString& Head,const FString& Sub,const FString& Foot,FLinearColor Accent){
             const float Height=FolkNearLaw.BandU;
@@ -745,7 +751,7 @@ void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
                 FolkFollow?FString(TEXT("Following    /    F or Esc lets go")):FString(TEXT("F follow    /    I full journal")),Aqua);
         }
     }else if(FolkTableShown){
-        DrawFolkTable(UI,Left,Top,Dock-8);
+        DrawFolkTable(UI,Left,Top,Dock-48);
     }else{
     const float Base=Card(Left,Top,PanelW,Panel.Title,Panel.Habitat,Panel.Clock,Panel.Rows,&Panel.Feed,Gold,Dock-62);
     // God acts from the data table, one button per row.

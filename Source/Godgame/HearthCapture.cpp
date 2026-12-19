@@ -1751,9 +1751,9 @@ public:
 #endif
                 if(Frame>=0&&(Frame%30==0||Frame==Frames-1)&&Near&&World->Folk){
                     const auto& H=Near->History;
-                    UE_LOG(LogTemp,Display,TEXT("Folk history frame=%d day=%d lived=%d years=%.1f living=%d planet=%d rows=%d missed=%lld rate=%d achieved_days_per_s=%.1f budget_bound=%d draw_ms=%.3f table_ms=%.3f count_ms=%.4f meteor=%d plenty=%d"),
+                    UE_LOG(LogTemp,Display,TEXT("Folk history frame=%d day=%d lived=%d years=%.1f living=%d planet=%d rows=%d missed=%lld rate=%d achieved_days_per_s=%.1f budget_bound=%d draw_ms=%.3f table_ms=%.3f count_ms=%.4f meteor=%d plenty=%d sun=%.2f"),
                         Frame,World->Folk->Day,Lived,Lived/double(Per),World->Folk->Villages[World->FolkVisit].Living,World->Folk->Living(),H.Days.Num(),H.Missed,World->FolkRate,World->FolkRateAchieved,
-                        World->FolkBudgetBound,World->FolkDrawMs,Near->Table.Ms,H.Ms,MeteorDay,PlentyDay);
+                        World->FolkBudgetBound,World->FolkDrawMs,Near->Table.Ms,H.Ms,MeteorDay,PlentyDay,World->Poses[World->ActiveWorld].LocalSun|World->Folk->Villages[World->FolkVisit].Direction);
                 }
             }else if(Watch==TEXT("folksoul")||Watch==TEXT("folkdrift")){
                 // Souls on the circles (30 s), picked by rule after SoulYears local years: the village whose least-like-their-village

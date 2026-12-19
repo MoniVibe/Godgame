@@ -174,7 +174,7 @@ float AGenesis::DrawFolkHistory(Illumination::FSheet& UI,float X,float Y,float B
         X+Pad,Y+Pad+9,L.StoryHeadU,Ivory,0,W-Pad*2);
     UI.Text(FString::Printf(TEXT("every day counted: %lld missed;  bars a local year (dim: not a whole year),  bands the lowest to highest day;  figures: %s"),
         H.Missed,Whole?*FString::Printf(TEXT("year %d"),Whole->Year+1):TEXT("no whole year yet")),X+Pad,Y+Pad+28,L.StoryLineU,Slate*1.25f,0,W-Pad*2);
-    const float CX=X+W-Pad-CW;
+    const float CX=X+W-Pad-CW-28; // room at the right for each chart's top and bottom figure
     auto Xof=[&](double Day){return CX+CW*float((Day-First)/FMath::Max(1.,double(Last-First)));};
     // God acts on this village since watching began.
     TArray<TPair<int,int>> Gifts;for(const auto& A:M.Acts)if(A.Village==FolkVisit&&A.Day>=H.Since)Gifts.Add({A.Day,A.Act});
