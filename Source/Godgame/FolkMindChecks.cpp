@@ -353,6 +353,8 @@ struct FLifeBook
     bool Dead=false;
     TMap<int32,int> Visited,Hosted,GaveTo,GotFrom,Taught,Learned;
     int Made=0,Asked=0;
+    // Takings within a season, per person: the first is told on its day, the rest are counted into the season line.
+    TMap<int32,TPair<int,float>> RobbedBy,Robbed;
     TMap<int32,FString> Why;      // the last thing that passed between them, in words
     TMap<int32,EDeath> Cause;     // the cause of each death in the village, as it happens
     // Soul drift, from the drift hook (exact receipts): this season's moves per axis and cause, and the whole life's.
@@ -380,7 +382,14 @@ FString SoulSummary(FLifeBook& B,const FFolk& F)
 {
     // Born with, now, and what moved it: the sum of the drift hook's receipts equals now minus born on every axis.
     const FString Inborn=FolkSoulWords(F.Born),Now=FolkSoulWords(F.Soul),Moves=SoulMoves(B.Life_,B.LifeTimes);
-    return FString::Printf(TEXT("  Soul: born %s; at the end %s.%s"),Inborn.IsEmpty()?TEXT("even-tempered"):*Inborn,Now.IsEmpty()?TEXT("even-tempered"):*Now,
+    // The strongest three words can hide a large move on a fourth axis: name every axis that moved a tenth of its scale.
+    TArray<FString> Shift;
+    for(int A=0;A<SoulAxes;A++){
+        const int Was=F.Born.Q[A],Is=F.Soul.Q[A];
+        if(FMath::Abs(Is-Was)>=100)Shift.Add(FString::Printf(TEXT("%s from %+d to %+d"),*::FolkPoleWord(A,true),Was,Is));
+    }
+    return FString::Printf(TEXT("  Soul: born %s; at the end %s%s.%s"),Inborn.IsEmpty()?TEXT("even-tempered"):*Inborn,Now.IsEmpty()?TEXT("even-tempered"):*Now,
+        Shift.IsEmpty()?TEXT(""):*(TEXT(" (on the scale of -1000 to +1000: ")+FString::Join(Shift,TEXT(", "))+TEXT(")")),
         Moves.IsEmpty()?TEXT(" Life did not move it."):*(TEXT(" Over their life they grew ")+Moves+TEXT(".")));
 }
 void Flush(FLifeBook& B,const FFolkMap& M,const FSettlement& V)
@@ -398,6 +407,8 @@ void Flush(FLifeBook& B,const FFolkMap& M,const FSettlement& V)
     if(B.GotFrom.Num())Parts.Add(TEXT("was given food by ")+Tally(R,V,B.GotFrom));
     if(B.Asked)Parts.Add(FString::Printf(TEXT("asked for food %s"),*Times(B.Asked)));
     if(B.Made)Parts.Add(FString::Printf(TEXT("made things %s"),*Times(B.Made)));
+    for(const auto& K:B.RobbedBy)if(K.Value.Key>1)Parts.Add(FString::Printf(TEXT("had food taken from their pantry by %s %s, %.0f food in all"),*FolkName(R,V,K.Key),*Times(K.Value.Key),K.Value.Value));
+    for(const auto& K:B.Robbed)if(K.Value.Key>1)Parts.Add(FString::Printf(TEXT("took food from %s's pantry %s, %.0f food in all"),*FolkName(R,V,K.Key),*Times(K.Value.Key),K.Value.Value));
     const int Year=FMath::Max(1,M.DaysPerYear);
     FString Line=FString::Printf(TEXT("  %s of year %d, aged %d:"),SeasonWords[B.Season%4],B.Season/4+1,M.Age(F)/Year);
     if(R.Mind.Active){
@@ -417,7 +428,7 @@ void Flush(FLifeBook& B,const FFolkMap& M,const FSettlement& V)
     if(!Moves.IsEmpty())Line+=TEXT(" Grew ")+Moves+TEXT(".");
     for(int A=0;A<SoulAxes;A++){B.Season_[A].Reset();B.SeasonTimes[A].Reset();}
     B.Line(Line);
-    B.Visited.Reset();B.Hosted.Reset();B.GaveTo.Reset();B.GotFrom.Reset();B.Taught.Reset();B.Learned.Reset();B.Made=B.Asked=0;
+    B.Visited.Reset();B.Hosted.Reset();B.GaveTo.Reset();B.GotFrom.Reset();B.Taught.Reset();B.Learned.Reset();B.RobbedBy.Reset();B.Robbed.Reset();B.Made=B.Asked=0;
 }
 void Attach(FLifeBook& B,FFolkMap& M)
 {
@@ -458,8 +469,10 @@ void Attach(FLifeBook& B,FFolkMap& M)
             if(E.Who==Me){B.Why.Add(E.Whom,TEXT("whom they had turned away"));B.Line(Day()+FString::Printf(TEXT("turned %s away empty-handed."),*Name(V,E.Whom)));}
             break;
         case EFolkEvent::Taken:
-            if(E.Whom==Me){B.Why.Add(E.Who,TEXT("who had robbed them"));B.Line(Day()+FString::Printf(TEXT("%s took %.1f food from their pantry."),*Name(V,E.Who),E.Amount));}
-            if(E.Who==Me){B.Why.Add(E.Whom,TEXT("whom they had robbed"));B.Line(Day()+FString::Printf(TEXT("hungry, took %.1f food from %s's pantry."),E.Amount,*Name(V,E.Whom)));}
+            if(E.Whom==Me){B.Why.Add(E.Who,TEXT("who had robbed them"));auto& N=B.RobbedBy.FindOrAdd(E.Who);
+                if(!N.Key++)B.Line(Day()+FString::Printf(TEXT("%s took %.1f food from their pantry."),*Name(V,E.Who),E.Amount));N.Value+=E.Amount;}
+            if(E.Who==Me){B.Why.Add(E.Whom,TEXT("whom they had robbed"));auto& N=B.Robbed.FindOrAdd(E.Whom);
+                if(!N.Key++)B.Line(Day()+FString::Printf(TEXT("hungry, took %.1f food from %s's pantry."),E.Amount,*Name(V,E.Whom)));N.Value+=E.Amount;}
             break;
         case EFolkEvent::TakenIn:
             if(E.Whom==Me){B.Why.Add(E.Who,TEXT("who had taken them in"));B.Line(Day()+FString::Printf(TEXT("orphaned, was taken in by %s."),*Name(V,E.Who)));}
@@ -613,7 +626,7 @@ FString WriteLife(const AGenesis& P,const FFolkRules& Rules,int Salt,int Years,c
     while(M.Day<Days){
         M.Advance(M.Day+1);
         const int Season=M.Day*4/FMath::Max(1,M.DaysPerYear);
-        if(Season!=B.Season&&!B.Dead){Flush(B,M,M.Villages[Village]);B.Season=Season;}
+        if(Season!=B.Season&&!B.Dead&&M.Day<Days){Flush(B,M,M.Villages[Village]);B.Season=Season;}
     }
     const auto& V=M.Villages[Village];
     if(!B.Dead){

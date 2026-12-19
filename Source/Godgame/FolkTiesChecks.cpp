@@ -190,8 +190,9 @@ struct FVillageBook
 {
     int Village=INDEX_NONE,Season=-1;
     FString Text;
-    int Gifts=0,Lessons=0;
-    TMap<int32,int> Gave,Taught;
+    int Gifts=0,Lessons=0,Refusals=0;
+    TMap<int32,int> Gave,Taught,Refuser,Refused;
+    TMap<TPair<int32,int32>,TPair<int,float>> Takings; // taker and robbed -> times and food this season; the first is told on its day
     TArray<FString> Bonds; // the season's new friendships, told together at its end
     int BondCount=0;
     TMap<FString,int> Moved[SoulAxes]; // the year's soul drift in the village per axis and cause (the drift hook's receipts)
@@ -220,6 +221,14 @@ void Flush(FVillageBook& C,const FFolkMap& M,const FSettlement& V)
         if(C.BondCount>C.Bonds.Num())L+=FString::Printf(TEXT("; and %d more"),C.BondCount-C.Bonds.Num());
         C.Line(L+TEXT("."));
     }
+    // Refusals between plain neighbours are told as a season tally (the personal ones were told on their day).
+    if(C.Refusals){
+        const auto Rf=Most(C.Refuser),Rd=Most(C.Refused);
+        C.Line(FString::Printf(TEXT("  Turned away when they asked for food, by neighbours with no tie to them: %d times (most often by %s, %d; most often turned away: %s, %d)."),
+            C.Refusals,*Who(M,V,Rf.Key),Rf.Value,*Who(M,V,Rd.Key),Rd.Value));
+    }
+    for(const auto& K:C.Takings)if(K.Value.Key>1)
+        C.Line(FString::Printf(TEXT("  %s kept taking from %s's pantry: %d times this season, %.0f food in all."),*Who(M,V,K.Key.Key),*Who(M,V,K.Key.Value),K.Value.Key,K.Value.Value));
     C.Line(FString::Printf(TEXT("  Gifts asked for and given: %d%s. Lessons: %d%s."),C.Gifts,
         G.Value?*FString::Printf(TEXT(" (most by %s, %d times)"),*Who(M,V,G.Key),G.Value):TEXT(""),C.Lessons,
         T.Value?*FString::Printf(TEXT(" (most sought teacher %s, %d)"),*Who(M,V,T.Key),T.Value):TEXT("")));
@@ -246,13 +255,15 @@ void Flush(FVillageBook& C,const FFolkMap& M,const FSettlement& V)
         if(Best>=0){
             TArray<TPair<FString,int>> Causes;for(const auto& K:C.Moved[Best])Causes.Add({K.Key,K.Value});
             Causes.Sort([](const TPair<FString,int>& X,const TPair<FString,int>& Y){return FMath::Abs(X.Value)>FMath::Abs(Y.Value);});
-            FString Leading;for(int K=0;K<FMath::Min(3,Causes.Num());K++)Leading+=FString::Printf(TEXT("%s%s %+d"),K?TEXT(", "):TEXT(""),*Causes[K].Key,Causes[K].Value);
-            What=FString::Printf(TEXT(" Most moved this year: %s, by %+.1f a head (%s)."),*FolkPoleWord(Best,BestSum>0),FMath::Abs(BestSum)/double(FMath::Max(1,N)),*Leading);
+            // Every figure a head and toward the named pole, so the causes add up to the move (a cause pulling the other way is negative).
+            const double Heads=FMath::Max(1,N),Way=BestSum>0?1.:-1.;
+            FString Leading;for(int K=0;K<FMath::Min(3,Causes.Num());K++)Leading+=FString::Printf(TEXT("%s%s %+.1f"),K?TEXT(", "):TEXT(""),*Causes[K].Key,Way*Causes[K].Value/Heads);
+            What=FString::Printf(TEXT(" Most moved by life this year: toward %s, %.1f a head (%s)."),*FolkPoleWord(Best,BestSum>0),FMath::Abs(BestSum)/Heads,*Leading);
         }
         C.Line(FString::Printf(TEXT("  Souls at the year's end (mean, +1000 at the first pole): %s.%s"),*Means,*What));
         for(auto& Mv:C.Moved)Mv.Reset();
     }
-    C.Gifts=C.Lessons=C.BondCount=0;C.Gave.Reset();C.Taught.Reset();C.Bonds.Reset();
+    C.Gifts=C.Lessons=C.BondCount=C.Refusals=0;C.Gave.Reset();C.Taught.Reset();C.Bonds.Reset();C.Refuser.Reset();C.Refused.Reset();C.Takings.Reset();
 }
 void Tell(FVillageBook& C,const FFolkMap& M,const FSettlement& V,const FFolkEvent& E)
 {
@@ -289,14 +300,15 @@ void Tell(FVillageBook& C,const FFolkMap& M,const FSettlement& V,const FFolkEven
     case EFolkEvent::Refused:{
         const int S=SlotOf(V,E.Who),A=SlotOf(V,E.Whom);
         const int R=S>=0?M.Regard(V,V.Folk[S],E.Whom,A):0;
-        const FString How=R==X.Base[int(ETieKin::Village)]?FString(TEXT("no more than neighbours")):FString::Printf(TEXT("regard %d"),R);
-        C.Line(FString::Printf(TEXT("  Day %d: %s refused %s food (%s)."),E.Day,*Who(M,V,E.Who),*Who(M,V,E.Whom),*How));
+        if(R==X.Base[int(ETieKin::Village)]){C.Refusals++;C.Refuser.FindOrAdd(E.Who)++;C.Refused.FindOrAdd(E.Whom)++;break;}
+        C.Line(FString::Printf(TEXT("  Day %d: %s refused %s food (regard %d)."),E.Day,*Who(M,V,E.Who),*Who(M,V,E.Whom),R));
         break;
     }
     case EFolkEvent::Taken:{
         const int S=SlotOf(V,E.Who),A=SlotOf(V,E.Whom);
         const int R=S>=0?M.Regard(V,V.Folk[S],E.Whom,A):0;
-        C.Line(FString::Printf(TEXT("  Day %d: %s took %.1f food from %s's pantry (regard %d)."),E.Day,*Who(M,V,E.Who),E.Amount,*Who(M,V,E.Whom),R));
+        auto& N=C.Takings.FindOrAdd({E.Who,E.Whom});N.Value+=E.Amount;
+        if(!N.Key++)C.Line(FString::Printf(TEXT("  Day %d: %s took %.1f food from %s's pantry (regard %d)."),E.Day,*Who(M,V,E.Who),E.Amount,*Who(M,V,E.Whom),R));
         break;
     }
     case EFolkEvent::TakenIn: C.Line(FString::Printf(TEXT("  Day %d: %s took in the orphan %s."),E.Day,*Who(M,V,E.Who),*Who(M,V,E.Whom)));break;
