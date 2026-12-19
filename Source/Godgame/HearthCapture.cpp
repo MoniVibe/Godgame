@@ -1692,12 +1692,13 @@ public:
                         Frame,World->Folk->Day,World->FolkRate,World->FolkPerson,World->FolkFollow,Near->Stories.List.Num(),Near->Stories.Builds,Near->Headline.Day,Near->Headline.RunDays,
                         Near->Log.Since,Near->Log.Events.Num(),Near->Happenings.Num(),World->FolkDrawMs,OnScreen,Under,*World->FolkCaption);
                 }
-            }else if(Watch==TEXT("folksoul")){
+            }else if(Watch==TEXT("folksoul")||Watch==TEXT("folkdrift")){
                 // Souls on the circles (30 s), picked by rule after SoulYears local years: the village whose least-like-their-village
                 // story has the largest distance, in daylight, fitted:
                 //  0 s coloured by Warlike / Peaceful; 5 s the village soul panel opens and a year passes, YearStep days a frame,
                 //  the time of day kept, so the traces move; 15 s the person least like their village (picked then) with the
-                //  card's soul sheet; 21 s their kindred lines; 26 s colour by Good / Evil.
+                //  card's soul sheet; 21 s their kindred lines; 26 s colour by Good / Evil. folkdrift picks instead the living person
+                //  whose soul moved furthest from the one they were born with (current minus inborn over the ten axes).
                 using namespace Biosphere;
                 constexpr int SoulYears=20;
                 static int SoulVillage=0;static double SoulBack=0;
@@ -1759,7 +1760,12 @@ public:
                 if(Frame==Pick&&Near){
                     for(int K=0;K<64&&World->Folk->Day+1<int((World->SystemDays-World->Folk->Epoch)/World->Folk->LocalDay);K++)World->AdvanceFolk(World->SystemDays); // the folk map catches up with the clock
                     Daylight();World->TickFolkNear(0);
-                    const int16 Who=StoryOf(EStoryRead::Unlike);
+                    int16 Who=StoryOf(EStoryRead::Unlike);
+                    if(Watch==TEXT("folkdrift")){
+                        const auto& V=World->Folk->Villages[World->FolkVisit];int64 Far=-1;
+                        for(int S=0;S<V.Folk.Num();S++)if(V.Folk[S].Alive()){int64 D2=0;for(int A=0;A<SoulAxes;A++){const int64 D=V.Folk[S].Soul.Q[A]-V.Folk[S].Born.Q[A];D2+=D*D;}if(D2>Far){Far=D2;Who=int16(S);}}
+                        UE_LOG(LogTemp,Display,TEXT("Folk soul moved_most slot=%d distance=%.0f"),Who,FMath::Sqrt(double(Far)));
+                    }
                     World->FolkPerson=Who;World->FolkJournal=true;World->FolkCardSoul=true;World->FolkLines=uint8(EFolkLines::Family);
                     World->FolkSteer=false;World->EnterFolkClose(false);
                     World->FolkCaption=TEXT("The person least like their village: their soul against the village's middle half and mean");

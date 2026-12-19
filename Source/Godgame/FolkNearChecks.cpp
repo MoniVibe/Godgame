@@ -1994,6 +1994,7 @@ bool FFolkNearCheck::RunTest(const FString& Params)
         const auto Kept=P.Folk;
         ON_SCOPE_EXIT{P.Folk=Kept;P.FolkVisit=-1;P.FolkNear.Reset();};
         FFolkMap AgedSoul;AgedSoul.Found(P,2,Members);AgedSoul.Advance(SoulYears*P.Folk->DaysPerYear);
+        int64 InbornChecked=0,InbornWrong=0,MovedLines=0,MovedWrong=0;
         int64 SoulPeople=0,SoulRowWrong=0,LeanWrong=0,SoulVillages=0,BandWrong=0,ColourValues=0,ColourWrong=0,BandStepWrong=0;
         int64 Panels=0,PanelWrong=0,LeanWordWrong=0,GroupWrong=0,Groups=0,AlikeWrong=0;
         int64 KinChecked=0,KinWrong=0,KinLines=0;
@@ -2067,7 +2068,20 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                     ++SoulPeople;
                     FFolkRecall Rc;FFolkNear::Recalls(Map,Vi,A,Rc);
                     SoulRowWrong+=Rc.Soul.Num()!=SoulAxes;
-                    for(int K=0;K<Rc.Soul.Num();K++)SoulRowWrong+=Rc.Soul[K].Axis!=K||Rc.Soul[K].Now!=F.Soul.Q[K]||Rc.Soul[K].HasInborn||!Rc.Soul[K].Moved.IsEmpty();
+                    // Inborn is the stored F.Born; each axis's "what moved it" is the simulation's own line for that axis: the
+                    // lines come largest move first, and each names its axis's pole and the move, recomputed here.
+                    TArray<FString> Changed;FolkDriftWords(Map.Catalogue(),S,F,Changed);
+                    TArray<int> ByMove;for(int K=0;K<SoulAxes;K++)if(FMath::Abs(F.Soul.Q[K]-F.Born.Q[K])>=10)ByMove.Add(K);
+                    Algo::Sort(ByMove,[&](int X,int Y){const int Dx=FMath::Abs(F.Soul.Q[X]-F.Born.Q[X]),Dy=FMath::Abs(F.Soul.Q[Y]-F.Born.Q[Y]);return Dx!=Dy?Dx>Dy:X<Y;});
+                    InbornChecked+=SoulAxes;MovedLines+=Changed.Num();MovedWrong+=Changed.Num()!=ByMove.Num();
+                    for(int K=0;K<Rc.Soul.Num();K++){
+                        SoulRowWrong+=Rc.Soul[K].Axis!=K||Rc.Soul[K].Now!=F.Soul.Q[K];
+                        InbornWrong+=!Rc.Soul[K].HasInborn||Rc.Soul[K].Inborn!=F.Born.Q[K];
+                        const int Rank=ByMove.Find(K);
+                        if(Rank==INDEX_NONE){MovedWrong+=!Rc.Soul[K].Moved.IsEmpty();continue;}
+                        const int D=F.Soul.Q[K]-F.Born.Q[K];
+                        MovedWrong+=Rank>=Changed.Num()||Rc.Soul[K].Moved!=Changed[Rank]||!Rc.Soul[K].Moved.StartsWith(FString::Printf(TEXT("grew more %s (%+d)"),*FolkPoleWord(K,D>0),D));
+                    }
                     TArray<int> Order;for(int K=0;K<SoulAxes;K++)Order.Add(K);
                     Algo::Sort(Order,[&](int X,int Y){return FMath::Abs(int(F.Soul.Q[X]))!=FMath::Abs(int(F.Soul.Q[Y]))?FMath::Abs(int(F.Soul.Q[X]))>FMath::Abs(int(F.Soul.Q[Y])):X<Y;});
                     Order.SetNum(FolkNearLaw.CardLeanings);
@@ -2109,15 +2123,23 @@ bool FFolkNearCheck::RunTest(const FString& Params)
         // d. The trace over day turns in an aged village: every sample is that day's mean; between samples the sum moves by
         // exactly the souls born minus the souls that died (souls do not drift on this build); another village starts again.
         // f. Read-only: the map advanced with the trace, panel, sheet, colour and kindred read every day equals one advanced alone.
-        int64 Samples=0,SampleWrong=0,MoveWrong=0,Born=0,Died=0,ResetWrong=0;double Moved=0;
+        int64 Samples=0,SampleWrong=0,MoveWrong=0,Born=0,Died=0,ResetWrong=0,Drifts=0,LivingWrong=0,FromBirthDeath=0,FromLiving=0;double Moved=0;
         bool TraceBytes=true;
         {
             FFolkMap Watched=AgedSoul,Alone=AgedSoul;
             const int Vi=0;
+            // The day's changes to souls, from the simulation's own receipts (drift landings and upbringing, Row -1), per
+            // holder id, gathered in village order through Later. Only the test sets the hook.
+            TMap<int32,TArray<int>> DayDrift;
+            Watched.Drifted=[&](const FSettlement& V,const FFolk& H,int,int32,int Axis,int Delta,int){
+                if(&V!=&Watched.Villages[Vi])return;
+                Watched.Later(V,[&DayDrift,&Drifts,Id=H.Life.Id,Axis,Delta]{auto& D=DayDrift.FindOrAdd(Id);if(D.Num()!=SoulAxes)D.SetNumZeroed(SoulAxes);D[Axis]+=Delta;++Drifts;});
+            };
             FFolkSoulTrace Tr;FFolkSoulVillage So;FFolkCircles Cs;FFolkKindred Kn;FFolkRecall Rc;FFolkNear Shader;
             TMap<int32,FSoul> Prev;
             const int Start=Watched.Day;
             for(int D=0;D<=TraceDays;D++){
+                DayDrift.Reset();
                 if(D){Watched.Advance(Watched.Day+1);Alone.Advance(Alone.Day+1);}
                 const auto& S=Watched.Villages[Vi];
                 const bool Took=FFolkNear::TraceSouls(Watched,Vi,Tr);
@@ -2134,7 +2156,21 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                     int64 Expect[SoulAxes];for(int A=0;A<SoulAxes;A++)Expect[A]=Was.Sum[A];
                     for(const auto& Pv:Prev)if(!Now.Contains(Pv.Key)){++Died;for(int A=0;A<SoulAxes;A++)Expect[A]-=Pv.Value.Q[A];}
                     for(const auto& Nw:Now)if(!Prev.Contains(Nw.Key)){++Born;for(int A=0;A<SoulAxes;A++)Expect[A]+=Nw.Value.Q[A];}
-                    for(int A=0;A<SoulAxes;A++){MoveWrong+=Expect[A]!=Sm.Sum[A];Moved=FMath::Max(Moved,FMath::Abs(Sm.Mean[A]-Was.Mean[A]));}
+                    int64 Bd[SoulAxes];for(int A=0;A<SoulAxes;A++)Bd[A]=Expect[A]-Was.Sum[A];
+                    // The living's change: the receipts of those alive on both days (a newborn's or the dead's own receipts
+                    // already sit in the soul added or taken away), and the same measured directly from their souls.
+                    int64 Receipts[SoulAxes]{},Direct[SoulAxes]{};
+                    for(const auto& Nw:Now){
+                        const FSoul* Was_=Prev.Find(Nw.Key);if(!Was_)continue;
+                        const TArray<int>* Dd=DayDrift.Find(Nw.Key);
+                        for(int A=0;A<SoulAxes;A++){Direct[A]+=Nw.Value.Q[A]-Was_->Q[A];Receipts[A]+=Dd?(*Dd)[A]:0;}
+                    }
+                    for(int A=0;A<SoulAxes;A++){
+                        Expect[A]+=Receipts[A];
+                        MoveWrong+=Expect[A]!=Sm.Sum[A];LivingWrong+=Receipts[A]!=Direct[A];
+                        FromBirthDeath+=FMath::Abs(Bd[A]);FromLiving+=FMath::Abs(Receipts[A]);
+                        Moved=FMath::Max(Moved,FMath::Abs(Sm.Mean[A]-Was.Mean[A]));
+                    }
                 }
                 Prev=MoveTemp(Now);
                 // The rest of the soul view read every day (display only).
@@ -2148,6 +2184,7 @@ bool FFolkNearCheck::RunTest(const FString& Params)
             ResetWrong+=Tr.Village!=1||Tr.Samples.Num()!=1||Tr.Since!=Watched.Day||Tr.Dropped;
             FFolkNear::TraceSouls(Watched,Vi,Tr);
             ResetWrong+=Tr.Village!=Vi||Tr.Samples.Num()!=1;
+            Watched.Drifted=nullptr;
             TraceBytes=Bytes(Watched)==Bytes(Alone);
         }
         // f. Source scan: in the view's files, reads of a soul stand only in the functions that read for drawing.
@@ -2180,14 +2217,16 @@ bool FFolkNearCheck::RunTest(const FString& Params)
             ColourValues,ColourWrong,BandStepWrong,SoulSteps[0],SoulSteps[1],SoulSteps[2],SoulSteps[3],SoulSteps[4],SoulLo,SoulHi);
         UE_LOG(LogTemp,Display,TEXT("Folk near soul_panel villages=%lld wrong=%lld lean_words_wrong=%lld groups=%lld group_wrong=%lld alike_word_wrong=%lld alike_range=%.3f..%.3f"),
             Panels,PanelWrong,LeanWordWrong,Groups,GroupWrong,AlikeWrong,AlikeLo,AlikeHi);
-        UE_LOG(LogTemp,Display,TEXT("Folk near soul_trace samples=%lld wrong=%lld born=%lld died=%lld move_wrong=%lld largest_daily_move=%.3f reset_wrong=%lld identical_bytes_with_view=%d"),
-            Samples,SampleWrong,Born,Died,MoveWrong,Moved,ResetWrong,TraceBytes);
+        UE_LOG(LogTemp,Display,TEXT("Folk near soul_trace samples=%lld wrong=%lld born=%lld died=%lld drift_receipts=%lld move_wrong=%lld living_receipts_vs_souls_wrong=%lld moved_by_births_and_deaths=%lld moved_by_change_in_the_living=%lld (thousandths summed over axes and days) largest_daily_move=%.3f reset_wrong=%lld identical_bytes_with_view=%d"),
+            Samples,SampleWrong,Born,Died,Drifts,MoveWrong,LivingWrong,FromBirthDeath,FromLiving,Moved,ResetWrong,TraceBytes);
+        UE_LOG(LogTemp,Display,TEXT("Folk near soul_inborn values=%lld wrong=%lld moved_lines=%lld moved_wrong=%lld"),InbornChecked,InbornWrong,MovedLines,MovedWrong);
         UE_LOG(LogTemp,Display,TEXT("Folk near kindred people=%lld lines=%lld wrong=%lld"),KinChecked,KinLines,KinWrong);
         TestTrue(TEXT("The card's soul sheet is the stored soul, its leanings the largest, the village's band and mean right; the view reads souls only to draw"),
             SoulPeople>=1000&&!SoulRowWrong&&!LeanWrong&&!BandWrong&&SoulReads>0&&SoulOutside.IsEmpty());
         TestTrue(TEXT("Colour by each soul axis: values, bands and colours right"),ColourValues>0&&!ColourWrong&&!BandStepWrong);
         TestTrue(TEXT("The village soul panel equals recomputation"),Panels>0&&!PanelWrong&&!LeanWordWrong&&Groups>0&&!GroupWrong&&!AlikeWrong);
-        TestTrue(TEXT("The trace samples each day's mean, moves by exactly the born and the dead, starts again for another village"),Samples>0&&!SampleWrong&&!MoveWrong&&(Born+Died)>0&&!ResetWrong);
+        TestTrue(TEXT("The trace samples each day's mean, moves by exactly the born, the dead and the living's receipted changes, starts again for another village"),Samples>0&&!SampleWrong&&!MoveWrong&&!LivingWrong&&(Born+Died)>0&&!ResetWrong);
+        TestTrue(TEXT("The card's inborn marks are the stored inborn soul and its moved lines the simulation's own words"),InbornChecked>0&&!InbornWrong&&!MovedWrong);
         TestTrue(TEXT("Kindred lines equal a brute-force ranking"),KinChecked>0&&KinLines>0&&!KinWrong);
         TestTrue(TEXT("Reading souls leaves the saved bytes identical, trace included"),SoulBytes&&TraceBytes);
     }

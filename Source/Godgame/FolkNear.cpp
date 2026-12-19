@@ -1427,8 +1427,15 @@ void FFolkNear::Recalls(const FFolkMap& M,int InVillage,int Slot,FFolkRecall& Ou
     for(const auto& S:Out.Sheet)Out.Why.Add(S.NowPoints<S.InbornPoints?FolkStatWhy(M,V,F,S):FString());
     Out.Calling=FolkCalling(M.Catalogue(),F);
     Out.MoodWord=FolkMoodWord(M.Catalogue(),Out.Mood);
-    // The soul as stored (display only); the strongest leanings by magnitude.
-    for(int A=0;A<SoulAxes;A++){FFolkRecall::FSoulRow Row;Row.Axis=A;Row.Now=F.Soul.Q[A];Row.Inborn=Row.Now;Out.Soul.Add(Row);}
+    // The soul as stored (display only): current and inborn per axis, and what life changed in the simulation's own words,
+    // one line per axis moved at least its Least, largest first (ties to the lower axis), set on that axis's row.
+    for(int A=0;A<SoulAxes;A++){FFolkRecall::FSoulRow Row;Row.Axis=A;Row.Now=F.Soul.Q[A];Row.Inborn=F.Born.Q[A];Row.HasInborn=true;Out.Soul.Add(Row);}
+    {
+        TArray<FString> Changed;FolkDriftWords(M.Catalogue(),V,F,Changed);
+        int Moves[SoulAxes];for(int A=0;A<SoulAxes;A++)Moves[A]=A;
+        Algo::StableSort(Moves,[&](int X,int Y){return FMath::Abs(int(F.Soul.Q[X])-int(F.Born.Q[X]))>FMath::Abs(int(F.Soul.Q[Y])-int(F.Born.Q[Y]));});
+        for(int K=0;K<Changed.Num()&&K<SoulAxes;K++)Out.Soul[Moves[K]].Moved=MoveTemp(Changed[K]);
+    }
     TArray<int> Order;for(int A=0;A<SoulAxes;A++)Order.Add(A);
     Order.Sort([&](int A,int B){const int Ma=FMath::Abs(int(F.Soul.Q[A])),Mb=FMath::Abs(int(F.Soul.Q[B]));return Ma!=Mb?Ma>Mb:A<B;});
     for(int K=0;K<FMath::Min(FolkNearLaw.CardLeanings,SoulAxes);K++)Out.Leanings.Add(Order[K]);
@@ -2739,7 +2746,7 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
             }
             if(SoulSheet){
                 // Each axis: its pole words, a bar with the village's middle half shaded and its mean, where they sit, the number.
-                UI.Text(TEXT("soul   (shaded: the village's middle half,   | its mean)"),CX+Pad,Y,12,Slate,0,CW-Pad*2);Y+=15;
+                UI.Text(TEXT("soul   (shaded: village's middle half,  | its mean,  grey: born with)"),CX+Pad,Y,12,Slate,0,CW-Pad*2);Y+=15;
                 const auto& So=Near.Soul;
                 const bool Band=So.Map==&M&&So.Village==FolkVisit&&So.Count>0;
                 const float WordW=72,BW=L.SoulBarU,BX=CX+Pad+WordW+4;
@@ -2760,7 +2767,7 @@ void AGenesis::DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float Lege
                     Y+=L.SoulRowU;
                     if(!Row.Moved.IsEmpty()){UI.Text(Row.Moved,BX,Y,11,Slate*1.25f,0,CX+CW-Pad-BX);Y+=14;}
                 }
-                if(!Drifts){UI.Text(TEXT("souls do not change yet: no inborn mark"),CX+Pad,Y,11,Slate,0,CW-Pad*2);Y+=15;}
+                if(!Drifts){UI.Text(TEXT("no inborn soul stored"),CX+Pad,Y,11,Slate,0,CW-Pad*2);Y+=15;}
             }
             // The stat sheet: now, and inborn when a mark holds it lower (orange); under it the costliest marks in the sim's words.
             if(!SoulSheet)for(int K=0;K<Recall.Sheet.Num();K++){
