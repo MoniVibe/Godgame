@@ -6,7 +6,7 @@ if (!(Test-Path -LiteralPath "$maps\Hearthmere.umap")) {
     Expand-Archive -LiteralPath "$PSScriptRoot\..\Maps\Hearthmere.umap.zip" -DestinationPath $maps
 }
 foreach ($scene in @('Genesis','Hearthmere')) {
-    $tests = if ($scene -eq 'Genesis') {'Godgame.Genesis.Surface','Godgame.Genesis.AnatomyActions','Godgame.Genesis.ActiveWeb','Godgame.Genesis.RangeContinuity','Godgame.Genesis.Folk','Godgame.Genesis.FolkLive','Godgame.Genesis.FolkLives','Godgame.Genesis.FolkHeredity','Godgame.Genesis.FolkBody','Godgame.Genesis.FolkTies','Godgame.Genesis.FolkMind','Godgame.Genesis.FolkNear'} else {'Godgame.FirstLight'}
+    $tests = if ($scene -eq 'Genesis') {'Godgame.Genesis.Surface','Godgame.Genesis.AnatomyActions','Godgame.Genesis.ActiveWeb','Godgame.Genesis.RangeContinuity','Godgame.Genesis.Folk','Godgame.Genesis.FolkLive','Godgame.Genesis.FolkLives','Godgame.Genesis.FolkHeredity','Godgame.Genesis.FolkBody','Godgame.Genesis.FolkTies','Godgame.Genesis.FolkMind','Godgame.Genesis.FolkSelf','Godgame.Genesis.FolkNear'} else {'Godgame.FirstLight'}
     $test = $tests -join '+'
     $log = Join-Path $env:TEMP ("Godgame-" + [guid]::NewGuid() + ".log")
     & "$Engine\Binaries\Win64\UnrealEditor-Cmd.exe" $project "/Game/Hearth/$scene" -game -unattended -nullrhi -nosound -nop4 "-abslog=$log" "-ExecCmds=Automation RunTests $test" '-TestExit=Automation Test Queue Empty' | Out-Null

@@ -440,7 +440,9 @@ void Attach(FLifeBook& B,FFolkMap& M)
             if(E.Who==Me){
                 const int S=MindSlot(V,Me);
                 const auto* F=S>=0?&V.Folk[S]:nullptr;
-                const FString While=F&&F->Days&&R.Act.IsValidIndex(F->Option)?FString::Printf(TEXT(" while %s"),FolkDoing(int(R.Act[F->Option]))):FString();
+                // The task only when its own injury row applies to a grown person; otherwise a mishap of the day (the child or any row).
+                const int Act=F&&F->Days&&R.Act.IsValidIndex(F->Option)?int(R.Act[F->Option]):-1;
+                const FString While=Act>=0&&M.Adult(*F)&&R.Body.InjuryOfAct[Act]>=0?FString::Printf(TEXT(" while %s"),FolkDoing(Act)):FString(TEXT(" in a mishap"));
                 B.Line(Day()+FString::Printf(TEXT("was hurt%s."),*While));
             }
             break;

@@ -33,7 +33,7 @@
     { "id": "recovered", "on": "recovered", "holder": "done", "about": "detail", "feeling": 5, "lasts": 4, "keep": 100, "text": "recovered from {what}" },
     { "id": "hungry", "on": "unfed", "holder": "done", "about": "none", "feeling": -10, "lasts": 10, "keep": 300,
       "tilts": [ { "option": "keep-food", "amount": 150 }, { "option": "share-food", "amount": -150 } ], "text": "went hungry" },
-    { "id": "discovered", "on": "discovered", "holder": "done", "about": "detail", "feeling": 8, "lasts": 8, "keep": 400, "text": "worked out which things are {what}" },
+    { "id": "discovered", "on": "discovered", "holder": "done", "about": "detail", "feeling": 8, "lasts": 8, "keep": 200, "text": "worked out which things are {what}" },
     { "id": "became-parent", "on": "parent", "holder": "done", "about": "other", "feeling": 15, "lasts": 30, "keep": 800, "text": "became a parent of {who}", "other": "was born to {holder}" },
     { "id": "paired", "on": "partnered", "holder": "doer", "about": "other", "feeling": 15, "lasts": 30, "keep": 850, "text": "paired with {who}", "other": "paired with {holder}" },
     { "id": "was-courted", "on": "partnered", "holder": "done", "about": "other", "feeling": 15, "lasts": 30, "keep": 850, "text": "paired with {who}", "other": "paired with {holder}" },

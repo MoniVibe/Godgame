@@ -1,0 +1,28 @@
+{
+  "schemaKind": "GodgameFolkNeedsV1",
+  "schemaVersion": 1,
+  "$comment": "Needs are rows (decaying motive meters, as in The Sims and RimWorld's needs). Options name a need row (folk-situations.json need); its level in thousandths scales the option's worth. A row reads its level from a source, an existing mechanic: food (the household food need), rest (tiredness), warmth (cold or missing shelter), craft (gathering and making read their own urge; explore names the row whose level drives handling a material not yet understood), neighbours (the village's unfed share), asker (the food need of whoever asks, read by the one asked), care (floor, the cold of one's child, and young: the level a newborn own child adds, falling to nothing at the care age), constant (level). Or from a meter stored on the person: it rises by rise ticks (0..255 is empty..full) each local day, times (1 + scale x the soul axis / 1000, at least 0), times the trait factor of an EFolkScale rule (trait) to traitPower, times the factor of the last age band begun (ages: from, local years of body age; factor); only while one of risesWhile holds (unpartnered: no living partner; childless: no living own child; household: a partner, an own child or a provider at home; alone: none of them), always when absent. eases: an event (folk-ties.json event names; role doer, done or any) or a finished act lowers it by amount ticks; a while row lowers it every day that condition holds. wake: crossing this level (thousandths) upward is a need crossing its threshold, which wakes a decision. start: founders start anywhere up to this level (spread by id); born: a newborn's level. mood: mood points lost at a full need, counted above from (thousandths). also: other names options may use for the row. label: the need's words; felt: true for a need the person feels (shown in the journal as theirs), false for a context row an option reads (craft, asker, neighbours, a constant). First-pass numbers.",
+  "needs": [
+    { "id": "food", "label": "Food", "felt": true, "source": "food", "mood": { "weight": 40, "from": 300 } },
+    { "id": "rest", "label": "Rest", "felt": true, "source": "rest", "mood": { "weight": 15, "from": 500 } },
+    { "id": "warmth", "label": "Warmth", "felt": true, "source": "warmth", "mood": { "weight": 25, "from": 400 } },
+    { "id": "craft", "label": "Craft", "felt": false, "source": "craft", "explore": "curiosity" },
+    { "id": "neighbours", "label": "Hungry neighbours", "felt": false, "source": "neighbours" },
+    { "id": "asker", "label": "The asker's hunger", "felt": false, "source": "asker" },
+    { "id": "care", "label": "Care for a child", "felt": true, "source": "care", "floor": 0, "young": 800 },
+    { "id": "mentor", "label": "A teacher's pull", "felt": false, "source": "constant", "level": 450 },
+    { "id": "curiosity", "label": "Curiosity", "felt": true, "also": [ "knowledge" ], "source": "meter", "rise": 3, "trait": "learning", "traitPower": 2, "axis": "spirit", "scale": -0.6,
+      "eases": [ { "on": "discovered", "role": "done", "amount": 120 }, { "on": "lesson", "role": "done", "amount": 90 },
+                 { "act": "study", "amount": 40 }, { "act": "explore", "amount": 60 } ],
+      "wake": 600, "start": 700, "born": 300, "mood": { "weight": 8, "from": 600 } },
+    { "id": "longing", "label": "Longing", "felt": true, "also": [ "kin" ], "source": "meter", "rise": 2.5, "risesWhile": [ "unpartnered", "childless" ], "axis": "good", "scale": 0.3,
+      "ages": [ { "from": 0, "factor": 0 }, { "from": 16, "factor": 1 }, { "from": 30, "factor": 0.8 }, { "from": 42, "factor": 0.25 } ],
+      "eases": [ { "on": "partnered", "role": "any", "amount": 200 }, { "on": "parent", "role": "done", "amount": 200 }, { "act": "court", "amount": 30 } ],
+      "wake": 600, "start": 600, "born": 0, "mood": { "weight": 15, "from": 500 } },
+    { "id": "company", "label": "Company", "felt": true, "source": "meter", "rise": 4, "axis": "xeno", "scale": -0.4,
+      "eases": [ { "while": "household", "amount": 3 }, { "on": "lesson", "role": "any", "amount": 60 }, { "on": "given", "role": "done", "amount": 40 },
+                 { "on": "visited", "role": "any", "amount": 120 }, { "on": "partnered", "role": "any", "amount": 100 },
+                 { "act": "raise", "amount": 40 }, { "act": "court", "amount": 60 } ],
+      "wake": 650, "start": 500, "born": 0, "mood": { "weight": 25, "from": 400 } }
+  ]
+}

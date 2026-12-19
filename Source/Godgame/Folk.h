@@ -407,6 +407,7 @@ struct FFolkMap
     static FORCEINLINE bool Linked(const FSettlement& V,int16 Other,int Id){
         return Other>=0&&Other<V.Folk.Num()&&V.Folk[Other].Alive()&&V.Folk[Other].Life.Id==Id;
     }
+    void Inherit(FSettlement& V,int Slot); // the dead's belongings and a share of the regard held for them pass on (public: the self gate calls it on a set-up case)
 private:
     void Live(FSettlement& V,FFolkDayPart& Part);   // the village part of a day: everything up to the births
     void Bear(FSettlement& V,FFolkDayPart& Part);   // the births (ids given out in the ordered part) and the day's tail
@@ -417,7 +418,6 @@ private:
     bool Offer(FSettlement& V,int Slot,int Option,int From);
     int Seek(FSettlement& V,int Slot,EFolkAct Act,TFunctionRef<bool(const FFolk&)> Fits); // best tied or regarded candidate, -1 none
     int Victim(const FSettlement& V,int Slot) const; // whom a hungry person would take from (seize row), -1 none
-    void Inherit(FSettlement& V,int Slot); // the dead's belongings and a share of the regard held for them pass on
     void Raised(FSettlement& V,int Slot);  // a newborn takes a share of its parents' group and god ties
     void Note(FSettlement& V,EFolkEvent Kind,int Who,int Detail,int Whom=0,float Amount=0);
     void Word(FSettlement& V,const FFolk& Holder,int32 Target,int Before,int After); // bond and grudge feed lines

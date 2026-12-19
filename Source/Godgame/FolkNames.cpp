@@ -136,7 +136,13 @@ FString FolkRemembers(const FFolkRules& R,const FSettlement& V,const FFolkMemory
     if(Text.Contains(TEXT("{what}"))){
         FString What=TEXT("?");
         switch(Row.On){
-        case ETieEvent::Injured: if(R.Act.IsValidIndex(M.About))What=FolkDoing(int(R.Act[M.About]));break;
+        case ETieEvent::Injured:{
+            // The task is named only when its own injury row could have hurt them; otherwise it was the child or any row:
+            // a mishap of the day (folk-bodies.json injuries), whatever they were doing.
+            const int Act=R.Act.IsValidIndex(M.About)?int(R.Act[M.About]):-1;
+            What=Act>=0&&R.Body.InjuryOfAct[Act]>=0?FString(FolkDoing(Act)):FString(TEXT("going about the day"));
+            break;
+        }
         case ETieEvent::FellIll: case ETieEvent::Recovered: if(R.Body.Illnesses.IsValidIndex(M.About))What=R.Body.Illnesses[M.About].Label.ToLower();break;
         case ETieEvent::Discovered: if(M.About>=0&&M.About<Matter::StudyCount)What=FString(Matter::Studies[M.About]->Property).ToLower();break;
         default: break;

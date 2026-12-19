@@ -91,6 +91,7 @@ bool FFolkMind::ParseNeeds(const FString& Text,TFunctionRef<int(const FString&)>
             N.Also.Add(Name);
         }
         if(!Row->TryGetStringField(TEXT("label"),N.Label)||N.Label.IsEmpty())return Fail(N.Id,TEXT("label"),TEXT("missing: the need's words"));
+        {const TSharedPtr<FJsonValue> FeltField=Row->TryGetField(TEXT("felt"));if(!FeltField||FeltField->Type!=EJson::Boolean)return Fail(N.Id,TEXT("felt"),TEXT("needs true (a need the person feels) or false (a context row)"));}
         if(!Row->TryGetBoolField(TEXT("felt"),N.Felt))return Fail(N.Id,TEXT("felt"),TEXT("needs true (a need the person feels) or false (a context row)"));
         FString Name;
         int K=0;
