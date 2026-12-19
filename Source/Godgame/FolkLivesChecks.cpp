@@ -15,7 +15,8 @@ namespace
 {
 const TCHAR* CaseNames[]={TEXT("famine"),TEXT("orphan"),TEXT("not_gathered"),TEXT("foraging_short"),TEXT("household_empty"),TEXT("scarce")};
 static_assert(UE_ARRAY_COUNT(CaseNames)==int(EStarveCase::Count));
-const TCHAR* DeathNames[]={TEXT("starved"),TEXT("exposure"),TEXT("age"),TEXT("mishap"),TEXT("taken")};
+const TCHAR* DeathNames[]={TEXT("starved"),TEXT("exposure"),TEXT("age"),TEXT("mishap"),TEXT("taken"),TEXT("injury"),TEXT("wear"),TEXT("sickness")};
+static_assert(UE_ARRAY_COUNT(DeathNames)==int(EDeath::Count));
 const TCHAR* BandNames[]={TEXT("under6"),TEXT("6to13"),TEXT("14to44"),TEXT("45up")};
 const TCHAR* Id(int Option){
     const auto& R=FFolkRules::Shared();
@@ -189,9 +190,15 @@ void FolkLabLog(const FString& Label,const FFolkCohort& C)
     const auto& R=FFolkRules::Shared();
     const double KPY=FMath::Max(1e-9,C.PersonYears/1000.);
     int Starved=0;for(int S:C.Starve)Starved+=S;
-    UE_LOG(LogTemp,Display,TEXT("Folk lab %s days=%d founded=%d living=%d births=%d person_years=%.0f starved=%d exposure=%d age=%d mishap=%d per_kpy starved=%.1f exposure=%.1f age=%.1f mishap=%.1f all=%.1f studies=%d heads=%d made=%lld asks=%lld gifts=%lld refusals=%lld taken_in=%lld ms_per_day=%.3f"),
-        *Label,C.Days,C.Founded,C.Living,C.Births,C.PersonYears,C.Deaths[0],C.Deaths[1],C.Deaths[2],C.Deaths[3],
-        C.Deaths[0]/KPY,C.Deaths[1]/KPY,C.Deaths[2]/KPY,C.Deaths[3]/KPY,(C.Deaths[0]+C.Deaths[1]+C.Deaths[2]+C.Deaths[3])/KPY,
+    // Every cause but taken (a test's removal): counts, then per 1,000 person-years.
+    FString Counts,PerKpy;
+    int All=0;
+    for(int D=0;D<int(EDeath::Count);D++){
+        if(D==int(EDeath::Taken))continue;
+        Counts+=FString::Printf(TEXT(" %s=%d"),DeathNames[D],C.Deaths[D]);PerKpy+=FString::Printf(TEXT(" %s=%.1f"),DeathNames[D],C.Deaths[D]/KPY);All+=C.Deaths[D];
+    }
+    UE_LOG(LogTemp,Display,TEXT("Folk lab %s days=%d founded=%d living=%d births=%d person_years=%.0f%s per_kpy%s all=%.1f studies=%d heads=%d made=%lld asks=%lld gifts=%lld refusals=%lld taken_in=%lld ms_per_day=%.3f"),
+        *Label,C.Days,C.Founded,C.Living,C.Births,C.PersonYears,*Counts,*PerKpy,All/KPY,
         C.Studies,C.Heads,C.Made,C.Asks,C.Gifts,C.Refusals,C.TakenIn,C.MsPerDay);
     for(int K=0;K<int(EStarveCase::Count);K++)
         UE_LOG(LogTemp,Display,TEXT("Folk lab %s starve case=%s count=%d share=%.3f per_kpy=%.1f"),*Label,CaseNames[K],C.Starve[K],

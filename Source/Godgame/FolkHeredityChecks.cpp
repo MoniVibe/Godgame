@@ -179,7 +179,7 @@ void KindsCohort(FFolkMap& M,int Days,FKindLives& K)
         K.Deaths[F.Kind]++;
         const double Years=double(M.Age(F))/M.DaysPerYear;
         if(Years>=FolkLaw.AdultYears){K.AdultDeaths[F.Kind]++;K.AdultYearsAtDeath[F.Kind]+=Years;}
-        if(Cause==EDeath::Age){K.AgeDeaths[F.Kind]++;K.AgeYearsAtDeath[F.Kind]+=double(M.Age(F))/M.DaysPerYear;}
+        if(Cause==EDeath::Wear){K.AgeDeaths[F.Kind]++;K.AgeYearsAtDeath[F.Kind]+=double(M.Age(F))/M.DaysPerYear;}
     };
     while(M.Day<Days){
         M.Advance(M.Day+1);
@@ -194,7 +194,7 @@ void LogKinds(const FString& Label,const FFolkHeredity& H,const FKindLives& K)
 {
     for(int Kind=0;Kind<H.Kinds.Num();Kind++){
         const double KPY=FMath::Max(1e-9,K.PersonYears[Kind]/1000.);
-        UE_LOG(LogTemp,Display,TEXT("Folk heredity %s kind=%s founded=%d living=%d person_years=%.0f deaths_per_kpy=%.2f age_deaths_per_kpy=%.2f age_deaths=%d mean_age_at_age_death=%.1f adult_deaths=%d mean_age_at_adult_death=%.1f yield_factor=%.4f ration=%.4f age_risk_per_kpy=%.3f"),
+        UE_LOG(LogTemp,Display,TEXT("Folk heredity %s kind=%s founded=%d living=%d person_years=%.0f deaths_per_kpy=%.2f wear_deaths_per_kpy=%.2f wear_deaths=%d mean_age_at_wear_death=%.1f adult_deaths=%d mean_age_at_adult_death=%.1f yield_factor=%.4f ration=%.4f wear_chance_per_kpy=%.3f"),
             *Label,*H.Kinds[Kind].Id,K.Founded[Kind],K.Living[Kind],K.PersonYears[Kind],K.Deaths[Kind]/KPY,K.AgeDeaths[Kind]/KPY,K.AgeDeaths[Kind],
             K.AgeDeaths[Kind]?K.AgeYearsAtDeath[Kind]/K.AgeDeaths[Kind]:0.,K.AdultDeaths[Kind],K.AdultDeaths[Kind]?K.AdultYearsAtDeath[Kind]/K.AdultDeaths[Kind]:0.,K.Yield[Kind],K.Ration[Kind],K.AgeRisk[Kind]);
     }
@@ -378,9 +378,9 @@ bool FFolkHeredityCheck::RunTest(const FString& Params)
             const bool Apart=!Copy.Kin(V,A1,B1);
             // Cousins: their parents (in the ledger) share a mother.
             const int32 G=Copy.Next+10,M1=Copy.Next+11,F2=Copy.Next+12;
-            V.Dead.Add({G,0,0,G,-2000,-10,uint8(Folk),uint8(EDeath::Age)});
-            V.Dead.Add({M1,G,0,G,-1500,-5,uint8(Folk),uint8(EDeath::Age)});
-            V.Dead.Add({F2,G,0,G,-1500,-5,uint8(Folk),uint8(EDeath::Age)});
+            V.Dead.Add({G,0,0,G,-2000,-10,uint8(Folk),uint8(EDeath::Wear)});
+            V.Dead.Add({M1,G,0,G,-1500,-5,uint8(Folk),uint8(EDeath::Wear)});
+            V.Dead.Add({F2,G,0,G,-1500,-5,uint8(Folk),uint8(EDeath::Wear)});
             A1.Life.Parent=M1;A1.Mother=-1;B1.Father=F2;B1.Sire=-1;
             const bool Cousins2=Copy.Kin(V,A1,B1);
             A1.Kind=B1.Kind=uint8(Stout); // stout: kinBar 1
@@ -403,7 +403,7 @@ bool FFolkHeredityCheck::RunTest(const FString& Params)
         const int Folk=LH.Kind(TEXT("folk")),Stout=LH.Kind(TEXT("stout")),Fey=LH.Kind(TEXT("fey"));
         auto AgeRate=[&](int Kind){return K.AgeDeaths[Kind]/FMath::Max(1e-9,K.PersonYears[Kind]/1000.);};
         TestTrue(TEXT("Stout yield more and eat more than folk, fey less"),K.Yield[Stout]>K.Yield[Folk]&&K.Yield[Folk]>K.Yield[Fey]&&K.Ration[Stout]>K.Ration[Folk]&&K.Ration[Folk]>K.Ration[Fey]);
-        TestTrue(TEXT("Stout die of age sooner than folk, fey later"),AgeRate(Stout)>AgeRate(Folk)&&AgeRate(Folk)>AgeRate(Fey)&&K.AgeRisk[Stout]>K.AgeRisk[Folk]&&K.AgeRisk[Folk]>K.AgeRisk[Fey]);
+        TestTrue(TEXT("Stout die of wear sooner than folk, fey later"),AgeRate(Stout)>AgeRate(Folk)&&AgeRate(Folk)>AgeRate(Fey)&&K.AgeRisk[Stout]>K.AgeRisk[Folk]&&K.AgeRisk[Folk]>K.AgeRisk[Fey]);
         TestTrue(TEXT("The infertile pair has no children though such couples exist"),K.Couples[Stout][Fey]+K.Couples[Fey][Stout]>0&&!K.Births[Stout][Fey]&&!K.Births[Fey][Stout]);
         TestTrue(TEXT("The fertile pair's children are mixed with one copy of every gene from each parent"),K.MixedBirths>0&&!K.ChildKindWrong&&!K.CopiesForeign);
         FRandomStream Sample(92);
@@ -415,7 +415,7 @@ bool FFolkHeredityCheck::RunTest(const FString& Params)
     // f. No dead trait: each trait's genes forced low against forced high moves the rule the trait feeds.
     {
         const int Sign[int(EFolkScale::Count)]={+1,-1,+1,-1,+1,+1,+1,-1,+1}; // the rule's recorded value rises (+) or falls (-) with the trait
-        const TCHAR* RuleNames[]={TEXT("yield_factor"),TEXT("tiredness_per_work_day"),TEXT("ration"),TEXT("mishap_chance"),TEXT("age_risk"),TEXT("conceive_chance"),TEXT("handling_per_study"),TEXT("days_per_product"),TEXT("find_chance")};
+        const TCHAR* RuleNames[]={TEXT("yield_factor"),TEXT("tiredness_per_work_day"),TEXT("ration"),TEXT("injury_chance"),TEXT("wear_chance"),TEXT("conceive_chance"),TEXT("handling_per_study"),TEXT("days_per_product"),TEXT("find_chance")};
         int Moved=0;
         for(int T=0;T<H.Traits.Num();T++){
             const int Rule=int(H.Traits[T].Rule);

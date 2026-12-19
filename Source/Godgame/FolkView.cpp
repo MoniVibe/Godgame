@@ -54,8 +54,22 @@ const TCHAR* TradeName(int Trade)
     for(int I=0;I<Matter::StudyCount;I++)if(Matter::StudyTable.Trade[I]==Trade)return Matter::Studies[I]->Trade;
     return TEXT("?");
 }
-const TCHAR* DeathNames[]={TEXT("starved"),TEXT("cold"),TEXT("old age"),TEXT("mishap"),TEXT("taken")};
+const TCHAR* DeathNames[]={TEXT("starved"),TEXT("cold"),TEXT("old age"),TEXT("mishap"),TEXT("taken"),TEXT("injury"),TEXT("worn out"),TEXT("sickness")};
 static_assert(UE_ARRAY_COUNT(DeathNames)==int(EDeath::Count));
+const TCHAR* MarkWords[]={TEXT("wounded"),TEXT("scarred"),TEXT("lost"),TEXT("bleeding"),TEXT("worn"),TEXT("sick"),TEXT("immune")};
+static_assert(UE_ARRAY_COUNT(MarkWords)==int(EMark::Count));
+// The plan of a person by id: the living, else the ledger; the first plan if neither knows them.
+int PlanOf(const FFolkRules& R,const FSettlement& V,int32 Id)
+{
+    for(const auto& F:V.Folk)if(F.Alive()&&F.Life.Id==Id)return R.Plan[F.Kind];
+    if(const auto* D=V.Buried(Id))return R.Plan[D->Kind];
+    return 0;
+}
+FString PartName(const FFolkRules& R,int Plan,int Part)
+{
+    const auto& P=R.Body.Plans[Plan].Parts;
+    return P.IsValidIndex(Part)?P[Part].Label:FString(TEXT("?"));
+}
 const TCHAR* ReasonNames[]={TEXT("utility"),TEXT("commitment"),TEXT("tie"),TEXT("only option"),TEXT("no options"),TEXT("invalid")};
 FString Whole(double V){return FString::FormatAsNumber(FMath::RoundToInt(V));}
 FString OptionName(const FFolkRules& R,int Option)
@@ -64,12 +78,26 @@ FString OptionName(const FFolkRules& R,int Option)
     const auto& O=R.Policy.Options[Option];
     return O.Label.IsEmpty()?O.Id:O.Label;
 }
-FString Event(const FFolkMap& M,const FFolkEvent& E)
+FString Event(const FFolkMap& M,const FSettlement& V,const FFolkEvent& E)
 {
-    const auto& R=FFolkRules::Shared();
+    const auto& R=M.Catalogue();
     switch(E.Kind){
     case EFolkEvent::Birth: return FString::Printf(TEXT("#%d born, a %s"),E.Who,E.Detail?TEXT("girl"):TEXT("boy"));
-    case EFolkEvent::Death: return FString::Printf(TEXT("#%d died: %s"),E.Who,E.Detail<UE_ARRAY_COUNT(DeathNames)?DeathNames[E.Detail]:TEXT("?"));
+    case EFolkEvent::Death:{
+        FString Line=FString::Printf(TEXT("#%d died: %s"),E.Who,E.Detail<UE_ARRAY_COUNT(DeathNames)?DeathNames[E.Detail]:TEXT("?"));
+        // A body death names what failed, from the ledger.
+        if(const auto* D=V.Buried(E.Who);D&&D->Failed!=255&&R.Body.Capacities.IsValidIndex(D->Failed))
+            Line+=FString::Printf(TEXT(", %s failed (%s)"),*R.Body.Capacities[D->Failed].Label.ToLower(),*PartName(R,R.Plan[D->Kind],D->Part).ToLower());
+        return Line;
+    }
+    case EFolkEvent::Injured: return FString::Printf(TEXT("#%d hurt: %s %d%%"),E.Who,*PartName(R,PlanOf(R,V,E.Who),E.Detail).ToLower(),E.Whom*100/255);
+    case EFolkEvent::Caught:{
+        const FString Name=R.Body.Illnesses.IsValidIndex(E.Detail)?R.Body.Illnesses[E.Detail].Label.ToLower():FString(TEXT("?"));
+        return E.Whom?FString::Printf(TEXT("#%d caught %s from #%d"),E.Who,*Name,E.Whom):FString::Printf(TEXT("#%d fell ill: %s"),E.Who,*Name);
+    }
+    case EFolkEvent::Recovered:
+        if(E.Whom)return FString::Printf(TEXT("#%d recovered from %s"),E.Who,R.Body.Illnesses.IsValidIndex(E.Detail)?*R.Body.Illnesses[E.Detail].Label.ToLower():TEXT("?"));
+        return FString::Printf(TEXT("#%d healed: %s"),E.Who,*PartName(R,PlanOf(R,V,E.Who),E.Detail).ToLower());
     case EFolkEvent::Discovery: return FString::Printf(TEXT("#%d discovered %s"),E.Who,E.Detail<Matter::StudyCount?Matter::Studies[E.Detail]->Property:TEXT("?"));
     case EFolkEvent::Lesson: return FString::Printf(TEXT("#%d learned %s"),E.Who,E.Detail<Matter::StudyCount?Matter::Studies[E.Detail]->Property:TEXT("?"));
     case EFolkEvent::Made: return FString::Printf(TEXT("#%d made %s"),E.Who,R.Products.IsValidIndex(E.Detail)?Matter::Studies[R.Products[E.Detail].Study]->Product:TEXT("?"));
@@ -195,9 +223,15 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
     double Pantries=0;
     int Known[Matter::StudyCount]{};
     TMap<int32,int> Houses; // living members of each house
+    int Hurt=0,Sick=0,Unable=0;
     for(const auto& F:V.Folk)if(F.Alive()){
         Pantries+=F.Food;
         Houses.FindOrAdd(F.House)++;
+        if(F.Flags&FFolk::BodyFlag){
+            bool H=false,S=false;
+            for(const auto& K:V.MarksOf(F.Life.Id)){H|=K.Kind!=EMark::Sick&&K.Kind!=EMark::Immune;S|=K.Kind==EMark::Sick;}
+            Hurt+=H;Sick+=S;Unable+=M.Unable(F);
+        }
         for(uint32 Bits=F.Known;Bits;Bits&=Bits-1)Known[FMath::CountTrailingZeros(Bits)]++;
     }
     auto Row=[&](const TCHAR* Label)->TArray<FString>&{return Out.Rows.Add_GetRef({Label,{}}).Items;};
@@ -208,7 +242,9 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
     int Shown=0;
     for(const auto& House:Houses){if(Shown++==FolkView.HousesShown)break;Lines.Add(FString::Printf(TEXT("#%d %d"),House.Key,House.Value));}
     auto& Deaths=Row(TEXT("Deaths"));
-    for(int D=0;D<int(EDeath::Count);D++)Deaths.Add(FString::Printf(TEXT("%s %d"),DeathNames[D],V.Deaths[D]));
+    for(int D=0;D<int(EDeath::Count);D++)if(V.Deaths[D])Deaths.Add(FString::Printf(TEXT("%s %d"),DeathNames[D],V.Deaths[D]));
+    if(Deaths.IsEmpty())Deaths.Add(TEXT("none"));
+    Row(TEXT("Health"))={FString::Printf(TEXT("%d hurt"),Hurt),FString::Printf(TEXT("%d sick"),Sick),FString::Printf(TEXT("%d unable to work"),Unable)};
     Row(TEXT("Food"))={FString::Printf(TEXT("granary %s"),*Whole(V.Granary)),FString::Printf(TEXT("pantries %s"),*Whole(Pantries)),
         FString::Printf(TEXT("forage %s of %s"),*Whole(V.Forage),*Whole(V.ForageCap)),TEXT("food units")};
     Row(TEXT("Shelter"))={FString::Printf(TEXT("%s beds for %d"),*Whole(V.Beds),V.Living),FString::Printf(TEXT("store keeps %s food units"),*Whole(V.Keep))};
@@ -232,7 +268,7 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
     if(Made.IsEmpty())Made.Add(TEXT("nothing yet"));
     for(int K=0;K<FMath::Min<int>(V.EventCount,FolkView.FeedLines);K++){
         const auto& E=V.Events[(V.EventNext-1-K+FFolkLaw::Events*2)%FFolkLaw::Events];
-        Out.Feed.Add(FString::Printf(TEXT("Day %d    %s"),E.Day,*Event(M,E)));
+        Out.Feed.Add(FString::Printf(TEXT("Day %d    %s"),E.Day,*Event(M,V,E)));
     }
     if(Person>=0&&V.Folk.IsValidIndex(Person)&&V.Folk[Person].Alive()){
         const auto& F=V.Folk[Person];
@@ -299,8 +335,30 @@ const FFolkPanel& AGenesis::BuildVillagePanel()
             }
             Doing.Add(FString::Printf(TEXT("%d %s left"),F.Days,F.Days==1?TEXT("day"):TEXT("days")));
         }else Doing.Add(TEXT("waiting for a need or an event"));
-        Line(TEXT("Body"))={FString::Printf(TEXT("pantry %.1f food units"),F.Food),FString::Printf(TEXT("tired %d%%"),F.Tired*100/255),
+        Line(TEXT("Needs"))={FString::Printf(TEXT("pantry %.1f food units"),F.Food),FString::Printf(TEXT("tired %d%%"),F.Tired*100/255),
             FString::Printf(TEXT("cold %d%%"),F.Cold*100/255),FString::Printf(TEXT("unfed %d days"),F.Life.Lean)};
+        // The body as a list: each mark on a part with its state and days to heal, then each capacity below full.
+        auto& Body=Line(TEXT("Body"));
+        const int Plan=M.Plan(F);
+        for(const auto& K:V.MarksOf(F.Life.Id)){
+            const int Days=M.HealDays(F,K);
+            const FString Heal=Days>0?FString::Printf(TEXT(", %d %s"),Days,Days==1?TEXT("day"):TEXT("days")):FString();
+            switch(K.Kind){
+            case EMark::Sick:
+                Body.Add(FString::Printf(TEXT("%s %s %d%%%s"),*PartName(R,Plan,K.Part),R.Body.Illnesses.IsValidIndex(K.Row)?*R.Body.Illnesses[K.Row].Label.ToLower():TEXT("sick"),K.Severity*100/255,*Heal));break;
+            case EMark::Immune:
+                Body.Add(FString::Printf(TEXT("immune to %s%s"),R.Body.Illnesses.IsValidIndex(K.Row)?*R.Body.Illnesses[K.Row].Label.ToLower():TEXT("?"),*Heal));break;
+            case EMark::Loss: Body.Add(FString::Printf(TEXT("%s lost"),*PartName(R,Plan,K.Part)));break;
+            case EMark::Bleed:
+                Body.Add(FString::Printf(TEXT("%s %d%% (from %s)%s"),MarkWords[int(K.Kind)],K.Severity*100/255,*PartName(R,Plan,K.Row).ToLower(),*Heal));break;
+            default: Body.Add(FString::Printf(TEXT("%s %s %d%%%s"),*PartName(R,Plan,K.Part),MarkWords[int(K.Kind)],K.Severity*100/255,*Heal));break;
+            }
+        }
+        if(const auto* B=M.BodyOf(F)){
+            for(int C=0;C<R.Body.Capacities.Num();C++)if(B->Cap[C]<255)Body.Add(FString::Printf(TEXT("%s %d%%"),*R.Body.Capacities[C].Label,B->Cap[C]*100/255));
+            if(B->Unable)Body.Add(TEXT("cannot work"));
+        }
+        if(Body.IsEmpty())Body.Add(TEXT("Whole"));
         // The SoulSketcher receipt stored when this person last decided.
         Line(TEXT("Choice"))={FString::Printf(TEXT("picked %s"),*OptionName(R,F.Pick)),FString::Printf(TEXT("over %s"),*OptionName(R,F.Runner)),
             FString::Printf(TEXT("margin %d"),F.Margin),F.Reason<UE_ARRAY_COUNT(ReasonNames)?ReasonNames[F.Reason]:TEXT("?")};

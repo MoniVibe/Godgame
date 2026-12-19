@@ -1,0 +1,16 @@
+{
+  "schemaKind": "GodgameFolkKindsV1",
+  "schemaVersion": 1,
+  "$comment": "Lab-only what-if (SoulsLab/Hearts, Godgame.Genesis.FolkBody check h): two founding kinds with the same genes, folk on the baseline humanoid plan and twohearts on the twohearted plan from this folder's folk-bodies.json. They may marry; their children are folk. Every other file is read from Souls.",
+  "kinds": [
+    { "id": "folk", "label": "Folk", "founders": 1, "houseFrom": "father", "kinBar": 2, "plan": "humanoid", "poolSpread": 8,
+      "default": { "mean": 128, "spread": 40 },
+      "genes": { "frost": { "mean": 115 }, "hand": { "mean": 115 }, "vigour": { "mean": 141 }, "eye": { "mean": 141 } } },
+    { "id": "twohearts", "label": "Twohearts", "founders": 1, "houseFrom": "father", "kinBar": 2, "plan": "twohearted", "poolSpread": 8,
+      "default": { "mean": 128, "spread": 40 },
+      "genes": { "frost": { "mean": 115 }, "hand": { "mean": 115 }, "vigour": { "mean": 141 }, "eye": { "mean": 141 } } }
+  ],
+  "pairs": [
+    { "a": "folk", "b": "twohearts", "chance": 1, "child": "folk" }
+  ]
+}

@@ -41,6 +41,7 @@ struct FFolkKind
     double Founders=0; // share of founders drawn as this kind
     EFolkLine House=EFolkLine::Father;
     int KinBar=1;      // shared ancestor within this many generations bars courting (1: parent, sibling; 2: grandparent, aunt, cousin)
+    FString Plan;      // body plan id in folk-bodies.json, resolved when the rules load
 };
 struct FFolkHeredity
 {

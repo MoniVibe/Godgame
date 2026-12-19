@@ -22,7 +22,13 @@ const TCHAR* NeedNames[]={TEXT("none"),TEXT("food"),TEXT("rest"),TEXT("warmth"),
     TEXT("knowledge"),TEXT("neighbours"),TEXT("asker")};
 static_assert(UE_ARRAY_COUNT(ActNames)==int(EFolkAct::Leave)+1&&UE_ARRAY_COUNT(NeedNames)==int(EFolkNeed::Asker)+1);
 const TCHAR* EffectNames[]={TEXT("tools"),TEXT("baskets"),TEXT("keep"),TEXT("shelter")};
-const TCHAR* GiftNames[]={TEXT("ground"),TEXT("granary")};
+const TCHAR* GiftNames[]={TEXT("ground"),TEXT("granary"),TEXT("mend")};
+// The trait rule beside each body-fed rule (Count: no trait feeds it).
+constexpr EFolkScale TraitOf[]={EFolkScale::Yield,EFolkScale::Yield,EFolkScale::Yield,EFolkScale::Making,EFolkScale::Finding,
+    EFolkScale::Tiredness,EFolkScale::Rations,EFolkScale::Learning,EFolkScale::Learning,EFolkScale::Count,EFolkScale::Count,
+    EFolkScale::Count,EFolkScale::Fertility};
+static_assert(UE_ARRAY_COUNT(TraitOf)==int(EBodyRule::Count));
+uint8 ToByte(double V){return uint8(FMath::Clamp(FMath::RoundToInt(V*255),0,255));}
 template<int N> int Named(const TCHAR* (&Names)[N],const FString& Name)
 {
     for(int I=0;I<N;I++)if(Name==Names[I])return I;
@@ -137,6 +143,14 @@ static bool LoadRules(FFolkRules& R,const FString& Folder,FString& Error)
     if(!ReadSeed(Folder,TEXT("folk-genes.json"),Text,Error)||!ReadSeed(Folder,TEXT("folk-kinds.json"),Kinds,Error)||
        !R.Heredity.Parse(Text,Kinds,Error))return false;
     Ids+=R.Heredity.Ids;
+    // Bodies: capacities, plans, injuries, wear and illness; each kind names its plan.
+    if(!ReadSeed(Folder,TEXT("folk-bodies.json"),Text,Error)||!R.Body.Parse(Text,[](const FString& Name){return Named(ActNames,Name);},Error))return false;
+    for(int K=0;K<R.Heredity.Kinds.Num();K++){
+        const int Plan=R.Body.Plan(R.Heredity.Kinds[K].Plan);
+        if(Plan<0){Error=FString::Printf(TEXT("folk-kinds.json: %s: plan: unknown plan %s"),*R.Heredity.Kinds[K].Id,*R.Heredity.Kinds[K].Plan);return false;}
+        R.Plan[K]=uint8(Plan);
+    }
+    Ids+=R.Body.Ids;
     R.Catalog=FCrc::StrCrc32(*Ids);
     return true;
 }
@@ -147,6 +161,7 @@ bool FFolkRules::Load(const FString& Folder,FFolkRules& Out)
     if(!Out.Valid)UE_LOG(LogTemp,Error,TEXT("Folk rules unavailable from %s: %s"),*Folder,*Out.Error);
     return Out.Valid;
 }
+int FFolkRules::ActIndex(const FString& Name){return Named(ActNames,Name);}
 const FFolkRules& FFolkRules::Shared()
 {
     static const FFolkRules& Rules=From(TEXT("Souls"));
@@ -206,12 +221,24 @@ FArchive& operator<<(FArchive& Ar,FSettlement& S)
     if(Dead<0||Dead>1<<24){Ar.SetError();return Ar;}
     if(Ar.IsLoading())S.Dead.SetNum(Dead);
     for(auto& D:S.Dead)Ar<<D;
+    int Marks=S.Marks.Num();
+    Ar<<Marks;
+    if(Marks<0||Marks>1<<22){Ar.SetError();return Ar;}
+    if(Ar.IsLoading())S.Marks.SetNum(Marks);
+    for(auto& M:S.Marks){Ar<<M;if(uint8(M.Kind)>=uint8(EMark::Count)){Ar.SetError();return Ar;}}
     return Ar;
 }
 const FFolkDeath* FSettlement::Buried(int32 Id) const
 {
     const int I=Algo::LowerBoundBy(Dead,Id,&FFolkDeath::Id);
     return Dead.IsValidIndex(I)&&Dead[I].Id==Id?&Dead[I]:nullptr;
+}
+TArrayView<const FFolkMark> FSettlement::MarksOf(int32 Id) const
+{
+    const int First=Algo::LowerBoundBy(Marks,Id,&FFolkMark::Who);
+    int Last=First;
+    while(Last<Marks.Num()&&Marks[Last].Who==Id)++Last;
+    return TArrayView<const FFolkMark>(Marks.GetData()+First,Last-First);
 }
 bool FSettlement::Has(int Substance) const{return Supply(Substance)>=1.;}
 double FSettlement::Supply(int Substance) const
@@ -239,7 +266,7 @@ int FFolkMap::Found(const AGenesis& P,int Count,int Members,int Salt,const FFolk
     const auto& L=FolkLaw;
     Rules=With?With:&FFolkRules::Shared();
     const auto& Heredity=Rules->Heredity;
-    Villages.Reset();Day=0;Next=1;Stats=FFolkStats{};Acts.Reset();Applied=0;
+    Villages.Reset();Day=0;Next=1;Stats=FFolkStats{};Acts.Reset();Applied=0;Bodies.Reset();
     Stats.Chosen.SetNumZeroed(Rules->Policy.Options.Num()*3);
     if(!Rules->Valid||P.ActiveWorld<0||Count<=0||Members<=0||Members>=MAX_int16)return 0;
     World=P.ActiveWorld;Seed=P.Seed;Radius=P.Radius();
@@ -389,7 +416,7 @@ bool FFolkMap::CanMake(const FSettlement& V,int Product) const
     for(const auto& F:V.Folk)if(F.Alive()&&Adult(F)&&(F.Known>>P.Study&1))return true;
     return false;
 }
-void FFolkMap::Remove(FSettlement& V,int Slot,EDeath Cause)
+void FFolkMap::Remove(FSettlement& V,int Slot,EDeath Cause,int Failed,int Part)
 {
     auto& F=V.Folk[Slot];
     if(!F.Alive())return;
@@ -404,17 +431,332 @@ void FFolkMap::Remove(FSettlement& V,int Slot,EDeath Cause)
     V.Granary+=F.Food;F.Food=0;
     V.Note(Day,EFolkEvent::Death,F.Life.Id,int(Cause));
     // The ledger keeps the line: sorted by id, so tracing a parent is a binary search.
-    const FFolkDeath Entry{F.Life.Id,F.Life.Parent,F.Father,F.House,F.Life.Born,Day,F.Kind,uint8(Cause)};
+    const FFolkDeath Entry{F.Life.Id,F.Life.Parent,F.Father,F.House,F.Life.Born,Day,F.Kind,uint8(Cause),
+        uint8(Failed>=0?Failed:255),uint8(Part>=0?Part:255)};
     V.Dead.Insert(Entry,Algo::LowerBoundBy(V.Dead,Entry.Id,&FFolkDeath::Id));
+    // The body goes with them: their marks leave the village list.
+    if(F.Flags&FFolk::BodyFlag){
+        const int First=Algo::LowerBoundBy(V.Marks,F.Life.Id,&FFolkMark::Who);
+        int Last=First;
+        while(Last<V.Marks.Num()&&V.Marks[Last].Who==F.Life.Id)++Last;
+        V.Marks.RemoveAt(First,Last-First,EAllowShrinking::No);
+        Bodies.Remove(F.Life.Id);
+        F.Flags&=~FFolk::BodyFlag;
+    }
     F.Life.Id=0;F.Partner=F.Target=-1;F.Days=0;
     V.Living--;V.Deaths[int(Cause)]++;
     V.Vacant.Add(int16(Slot));
 }
-double FFolkMap::Output(const FFolk& F,int Trade) const
+double FFolkMap::Output(const FFolk& F,int Trade,EBodyRule Rule) const
 {
     const auto& L=FolkLaw;
     return (1.+F.Skill[Trade]/255.*L.SkillBonus)*(1.+(F.Tools?Rules->Bonus[int(EFolkEffect::Tools)]:0.))*(1.-F.Tired/255.*L.TiredDrag)*
-        Scale(F,EFolkScale::Yield);
+        Scale(F,Rule);
+}
+double FFolkMap::Scale(const FFolk& F,EBodyRule Rule) const
+{
+    const EFolkScale T=TraitOf[int(Rule)];
+    double M=T==EFolkScale::Count?1.:Scale(F,T);
+    if(const auto* B=BodyOf(F))M*=B->Factor[int(Rule)];
+    return M;
+}
+// ---- Bodies. Marks are the elk's body events at folk scale; FolkEvaluate turns them into capacities. ----
+bool FFolkMap::AddMark(FSettlement& V,const FFolkMark& M)
+{
+    auto& L=V.Marks;
+    if(!M.Severity||uint8(M.Kind)>=uint8(EMark::Count))return false;
+    const int First=Algo::LowerBoundBy(L,M.Who,&FFolkMark::Who);
+    int Last=First;
+    while(Last<L.Num()&&L[Last].Who==M.Who)++Last;
+    // A lost part takes nothing more; a loss clears what was on that part.
+    for(int I=First;I<Last;I++)if(L[I].Part==M.Part&&L[I].Kind==EMark::Loss&&M.Kind!=EMark::Immune)return false;
+    if(M.Kind==EMark::Loss){
+        for(int I=Last-1;I>=First;I--)if(L[I].Part==M.Part&&L[I].Kind!=EMark::Immune){L.RemoveAt(I,1,EAllowShrinking::No);--Last;}
+        L.Insert(M,Last);
+        return true;
+    }
+    for(int I=First;I<Last;I++){
+        auto& O=L[I];
+        if(O.Kind!=M.Kind)continue;
+        switch(M.Kind){
+        case EMark::Sick: case EMark::Immune:
+            if(O.Row!=M.Row||O.Part!=M.Part)continue;
+            if(M.Severity<=O.Severity)return false;
+            O.Severity=M.Severity;O.Day=M.Day;return true;
+        default:
+            if(O.Part!=M.Part)continue;
+            O.Severity=uint8(FMath::Min(255,O.Severity+M.Severity));O.Day=M.Day;O.Row=M.Row;return true;
+        }
+    }
+    L.Insert(M,Last);
+    return true;
+}
+void FFolkMap::Refresh(FSettlement& V,int Slot)
+{
+    auto& F=V.Folk[Slot];
+    const auto Marks=V.MarksOf(F.Life.Id);
+    if(Marks.IsEmpty()){Bodies.Remove(F.Life.Id);F.Flags&=~FFolk::BodyFlag;return;}
+    auto& B=Bodies.FindOrAdd(F.Life.Id);
+    B.Slot=int16(Slot);
+    FolkEvaluate(Rules->Body,Plan(F),F.Sex,Marks.GetData(),Marks.Num(),B);
+    F.Flags|=FFolk::BodyFlag;
+}
+bool FFolkMap::Settle(FSettlement& V,int Slot,EDeath Cause)
+{
+    Refresh(V,Slot);
+    const auto* B=BodyOf(V.Folk[Slot]);
+    if(!B||B->Failed<0)return false;
+    Remove(V,Slot,Cause,B->Failed,B->FailedPart);
+    return true;
+}
+bool FFolkMap::Hurt(FSettlement& V,int Slot,const FFolkMark& Mark,EDeath Cause,int32 From)
+{
+    if(!V.Folk.IsValidIndex(Slot)||!V.Folk[Slot].Alive())return false;
+    FFolkMark M=Mark;
+    M.Who=V.Folk[Slot].Life.Id;M.Day=Day;
+    if(!AddMark(V,M))return false;
+    if(Marked)Marked(V,M,From);
+    return Settle(V,Slot,Cause);
+}
+bool FFolkMap::Resting(const FFolk& F) const
+{
+    return Unable(F)||!F.Days||F.Option==NoOption||Rules->Act[F.Option]==EFolkAct::Rest;
+}
+int FFolkMap::HealDays(const FFolk& F,const FFolkMark& M) const
+{
+    const auto& A=Catalogue().Body;
+    const auto& P=A.Plans[Plan(F)];
+    const double Heal=Scale(F,EFolkScale::Risk)*(Resting(F)?A.HealRest:1.)*(F.Life.Lean?A.HealUnfed:1.);
+    double PerDay=0; // severity units healed a day
+    switch(M.Kind){
+    case EMark::Wound: case EMark::Bleed: PerDay=255./P.Parts[M.Part].RecoveryDays*Heal;break;
+    case EMark::Sick: PerDay=255.*A.Illnesses[M.Row].Severity/A.Illnesses[M.Row].Days*Heal;break;
+    case EMark::Immune: return M.Severity;
+    default: return -1;
+    }
+    const int Step=FMath::Max(1,FMath::RoundToInt(PerDay));
+    int Rising=0,Severity=M.Severity;
+    if(M.Kind==EMark::Sick&&Day-M.Day<A.Illnesses[M.Row].RiseDays){
+        // Still worsening: the days left to its peak, then the peak to heal.
+        Rising=A.Illnesses[M.Row].RiseDays-(Day-M.Day);
+        Severity=FMath::Max(Severity,int(ToByte(A.Illnesses[M.Row].Severity/Scale(F,EFolkScale::Risk))));
+    }
+    return Rising+(Severity+Step-1)/Step;
+}
+double FFolkMap::InjuryChance(const FFolk& F,bool Grown) const
+{
+    const auto& A=Rules->Body;
+    int Row=A.AnyRow;
+    if(!Grown)Row=A.ChildRow;
+    else if(F.Days&&F.Option!=NoOption&&A.InjuryOfAct[int(Rules->Act[F.Option])]>=0)Row=A.InjuryOfAct[int(Rules->Act[F.Option])];
+    const auto& L=FolkLaw;
+    return A.Injuries[Row].PerYear/DaysPerYear*(F.Tired>=255?L.ExhaustedRisk:1.)*(!Grown&&F.Care?L.CaredChildRisk:1.);
+}
+double FFolkMap::WearAt(int Lived,int Row) const
+{
+    const auto& W=Rules->Body.Wear[Row];
+    return W.PerYear*FMath::Exp((double(Lived)/DaysPerYear-W.OnsetYears)/W.ScaleYears)/DaysPerYear;
+}
+bool FFolkMap::Injure(FSettlement& V,int Slot,bool Grown,FRandomStream& Dice)
+{
+    const auto& A=Rules->Body;
+    auto& F=V.Folk[Slot];
+    int Row=A.AnyRow;
+    if(!Grown)Row=A.ChildRow;
+    else if(F.Days&&F.Option!=NoOption&&A.InjuryOfAct[int(Rules->Act[F.Option])]>=0)Row=A.InjuryOfAct[int(Rules->Act[F.Option])];
+    const auto& J=A.Injuries[Row];
+    const int PlanIndex=Plan(F);
+    const auto& P=A.Plans[PlanIndex];
+    // Where it lands: the row's parts by their exposure; how bad: skewed toward the mild.
+    double Pick=Dice.FRand()*J.Total[PlanIndex];
+    int Part=0;
+    for(int K=0;K<P.Parts.Num();K++){
+        if(J.Weight[PlanIndex][K]<=0)continue;
+        Part=K;
+        if((Pick-=J.Weight[PlanIndex][K])<0)break;
+    }
+    const double S=J.SevLow+(J.SevHigh-J.SevLow)*FMath::Pow(double(Dice.FRand()),double(A.Skew));
+    const int32 Id=F.Life.Id;
+    Stats.Injuries++;
+    V.Note(Day,EFolkEvent::Injured,Id,Part,ToByte(S));
+    auto Land=[&](EMark Kind,int On,double Severity,int RowByte){
+        const FFolkMark M{Id,Day,uint8(On),Kind,ToByte(Severity),uint8(RowByte)};
+        if(M.Severity&&AddMark(V,M)&&Marked)Marked(V,M,0);
+    };
+    if(S>=A.DestroyAt){Land(EMark::Loss,Part,1.,Row);Stats.Losses++;}
+    else if(S>=A.ScarFrom){Land(EMark::Wound,Part,S*(1.-A.ScarShare),Row);Land(EMark::Scar,Part,S*A.ScarShare,Row);}
+    else Land(EMark::Wound,Part,S,Row);
+    // Severe damage bleeds into the pool part; the bleed remembers the part that bled.
+    if(S>=A.BleedAt&&P.Pool>=0){Land(EMark::Bleed,P.Pool,(S-A.BleedAt)/(1.-A.BleedAt)*A.BleedMax,Part);Stats.Bleeds++;}
+    return Settle(V,Slot,EDeath::Injury);
+}
+bool FFolkMap::WearDown(FSettlement& V,int Slot,int Lived,FRandomStream& Dice)
+{
+    const auto& A=Rules->Body;
+    if(A.Wear.IsEmpty())return false;
+    auto& F=V.Folk[Slot];
+    const int PlanIndex=Plan(F);
+    double Total=0;
+    for(int R=0;R<A.Wear.Num();R++)Total+=WearAt(Lived,R);
+    double Pick=Dice.FRand()*Total;
+    int Row=A.Wear.Num()-1;
+    for(int R=0;R<A.Wear.Num();R++)if((Pick-=WearAt(Lived,R))<0){Row=R;break;}
+    const uint32 Parts=A.Wear[Row].Parts[PlanIndex];
+    int Which=Dice.RandRange(0,FMath::CountBits(Parts)-1);
+    uint32 B=Parts;
+    while(Which-->0)B&=B-1;
+    const int Part=FMath::CountTrailingZeros(B);
+    Stats.Wears++;
+    return Hurt(V,Slot,{F.Life.Id,Day,uint8(Part),EMark::Wear,A.Wear[Row].Step,uint8(Row)},EDeath::Wear);
+}
+bool FFolkMap::Catch(FSettlement& V,int Slot,int Row,int32 From,FRandomStream* Dice)
+{
+    const auto& A=Rules->Body;
+    auto& F=V.Folk[Slot];
+    if(!F.Alive())return false;
+    const auto& S=A.Illnesses[Row];
+    for(const auto& M:V.MarksOf(F.Life.Id))if((M.Kind==EMark::Sick||M.Kind==EMark::Immune)&&M.Row==Row)return false;
+    // Hardiness lowers both the chance (the caller's roll) and how hard it strikes. It starts at its first
+    // day's share of the peak and worsens over its rise days.
+    const int Peak=ToByte(S.Severity/Scale(F,EFolkScale::Risk));
+    const uint8 Severity=uint8(S.RiseDays>0?FMath::Max(1,(Peak+S.RiseDays-1)/S.RiseDays):Peak);
+    const int32 Id=F.Life.Id;
+    for(uint32 B=S.Parts[Plan(F)];B;B&=B-1){
+        const FFolkMark M{Id,Day,uint8(FMath::CountTrailingZeros(B)),EMark::Sick,Severity,uint8(Row)};
+        if(AddMark(V,M)&&Marked)Marked(V,M,From);
+    }
+    Stats.Caught++;Stats.Passed+=From!=0;
+    V.Note(Day,EFolkEvent::Caught,Id,Row,From);
+    return Settle(V,Slot,EDeath::Sickness);
+}
+void FFolkMap::Heal(FSettlement& V,FRandomStream& Dice)
+{
+    if(V.Marks.IsEmpty())return;
+    const auto& A=Rules->Body;
+    struct FCatch {int16 Slot;uint8 Row;int32 From;};
+    TArray<FCatch,TInlineAllocator<16>> Catches;
+    TArray<int16,TInlineAllocator<64>> Dirty;
+    TArray<FFolkMark,TInlineAllocator<16>> Immune;
+    auto& L=V.Marks;
+    int Out=0;
+    int32 Who=0;
+    int16 Slot=-1;
+    double Heal=1,Hardy=1;
+    int PlanIndex=0;
+    uint32 Spread=0; // illness rows this person already passed on today
+    for(int I=0;I<L.Num();I++){
+        FFolkMark M=L[I];
+        if(M.Who!=Who){
+            Who=M.Who;Spread=0;
+            const auto* B=Bodies.Find(Who);
+            Slot=B?B->Slot:int16(-1);
+            if(Slot<0||!V.Folk.IsValidIndex(Slot)||V.Folk[Slot].Life.Id!=Who){L[Out++]=M;continue;} // kept as is; Valid() reports it
+            const auto& F=V.Folk[Slot];
+            Hardy=Scale(F,EFolkScale::Risk);
+            Heal=Hardy*(Resting(F)?A.HealRest:1.)*(F.Life.Lean?A.HealUnfed:1.);
+            PlanIndex=Plan(F);
+        }
+        if(Slot<0){L[Out++]=M;continue;}
+        const auto& P=A.Plans[PlanIndex];
+        double PerDay=0;
+        int Rise=-1; // a sickness still worsening: severity added today
+        switch(M.Kind){
+        case EMark::Wound:
+            // An open wound can fester: a wound-caused illness.
+            for(int R=0;R<A.Illnesses.Num();R++){
+                const auto& S=A.Illnesses[R];
+                if(S.Cause==ECatch::Wound&&M.Severity>=S.WoundFrom*255&&Dice.FRand()<S.Catch/Hardy)Catches.Add({Slot,uint8(R),0});
+            }
+            PerDay=255./P.Parts[M.Part].RecoveryDays;break;
+        case EMark::Bleed: PerDay=255./P.Parts[M.Part].RecoveryDays;break;
+        case EMark::Sick:{
+            const auto& S=A.Illnesses[M.Row];
+            PerDay=255.*S.Severity/S.Days;
+            // Worsening: a step toward the peak each day of the rise (a mending lowers where it ends).
+            if(Day-M.Day<S.RiseDays){
+                const int Peak=ToByte(S.Severity/Hardy);
+                Rise=FMath::Max(1,(Peak+S.RiseDays-1)/S.RiseDays);
+                Rise=FMath::Min(Rise,FMath::Max(0,Peak-M.Severity));
+            }
+            // A sick person passes it to their household and a few sampled neighbours: a bounded search.
+            if(S.Passes>0&&!(Spread>>M.Row&1)){
+                Spread|=1u<<M.Row;
+                const auto& F=V.Folk[Slot];
+                const int16 Home[]={F.Partner,F.Mother,F.Sire,F.Child,F.Kept};
+                auto Meet=[&](int C){
+                    if(C!=Slot&&V.Folk.IsValidIndex(C)&&V.Folk[C].Alive()&&Dice.FRand()<S.Passes/Scale(V.Folk[C],EFolkScale::Risk))
+                        Catches.Add({int16(C),M.Row,Who});
+                };
+                for(int16 H:Home)Meet(H);
+                for(int K=0;K<S.Contacts;K++)Meet(Dice.RandRange(0,V.Folk.Num()-1));
+            }
+            break;
+        }
+        case EMark::Immune: PerDay=1./FMath::Max(Heal,1e-6);break; // a day a day
+        default: L[Out++]=M;continue; // scars, losses and wear stay
+        }
+        if(Rise>=0){
+            if(Rise>0){M.Severity=uint8(M.Severity+Rise);if(Dirty.IsEmpty()||Dirty.Last()!=Slot)Dirty.Add(Slot);}
+            L[Out++]=M;continue;
+        }
+        const int Step=FMath::Max(1,FMath::RoundToInt(PerDay*Heal));
+        if(M.Kind!=EMark::Immune&&(Dirty.IsEmpty()||Dirty.Last()!=Slot))Dirty.Add(Slot); // only healing changes a body
+        if(M.Severity>Step){M.Severity=uint8(M.Severity-Step);L[Out++]=M;continue;}
+        if(M.Kind==EMark::Immune&&(Dirty.IsEmpty()||Dirty.Last()!=Slot))Dirty.Add(Slot); // the last mark may go
+        // Healed.
+        if(M.Kind==EMark::Sick){
+            const auto& S=A.Illnesses[M.Row];
+            bool Last=true; // the last part of this illness to clear
+            for(int J=I+1;J<L.Num()&&L[J].Who==Who;J++)Last&=!(L[J].Kind==EMark::Sick&&L[J].Row==M.Row);
+            for(int J=0;J<Out;J++)Last&=!(L[J].Who==Who&&L[J].Kind==EMark::Sick&&L[J].Row==M.Row);
+            if(Last){
+                if(S.ImmuneDays>0)Immune.Add({Who,Day,0,EMark::Immune,uint8(S.ImmuneDays),M.Row});
+                Stats.Recovered++;V.Note(Day,EFolkEvent::Recovered,Who,M.Row,1);
+            }
+        }else if(M.Kind==EMark::Wound){Stats.Recovered++;V.Note(Day,EFolkEvent::Recovered,Who,M.Part,0);}
+    }
+    L.SetNum(Out,EAllowShrinking::No);
+    for(const auto& M:Immune)AddMark(V,M);
+    // Healing never kills; a sickness at its worst can.
+    for(int16 S:Dirty)if(V.Folk[S].Alive())Settle(V,S,EDeath::Sickness);
+    for(const auto& C:Catches)if(V.Folk[C.Slot].Alive())Catch(V,C.Slot,C.Row,C.From);
+}
+void FFolkMap::Mend(FSettlement& V,double Share)
+{
+    const auto& A=Rules->Body;
+    TArray<int16,TInlineAllocator<64>> Dirty;
+    TArray<FFolkMark,TInlineAllocator<16>> Immune;
+    auto& L=V.Marks;
+    int Out=0;
+    for(int I=0;I<L.Num();I++){
+        FFolkMark M=L[I];
+        if(M.Kind==EMark::Wound||M.Kind==EMark::Bleed||M.Kind==EMark::Sick){
+            if(const auto* B=Bodies.Find(M.Who);B&&(Dirty.IsEmpty()||Dirty.Last()!=B->Slot))Dirty.Add(B->Slot);
+            M.Severity=uint8(FMath::RoundToInt(M.Severity*(1.-Share)));
+            Stats.Mended++;
+            if(!M.Severity){
+                if(M.Kind==EMark::Sick&&A.Illnesses[M.Row].ImmuneDays>0)Immune.Add({M.Who,Day,0,EMark::Immune,uint8(A.Illnesses[M.Row].ImmuneDays),M.Row});
+                continue;
+            }
+        }
+        L[Out++]=M;
+    }
+    L.SetNum(Out,EAllowShrinking::No);
+    for(const auto& M:Immune)AddMark(V,M);
+    for(int16 S:Dirty)if(V.Folk.IsValidIndex(S)&&V.Folk[S].Alive())Refresh(V,S);
+}
+void FFolkMap::Rebuild()
+{
+    Bodies.Reset();
+    for(auto& V:Villages){
+        TMap<int32,int16> SlotOf;
+        for(int I=0;I<V.Folk.Num();I++)if(V.Folk[I].Alive()){V.Folk[I].Flags&=~FFolk::BodyFlag;SlotOf.Add(V.Folk[I].Life.Id,int16(I));}
+        int32 Last=0;
+        for(const auto& M:V.Marks)if(M.Who!=Last){
+            Last=M.Who;
+            if(const int16* S=SlotOf.Find(M.Who))Refresh(V,*S);
+        }
+    }
 }
 void FFolkMap::Practice(FFolk& F,int Trade,double Gain) const
 {
@@ -623,15 +965,13 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
     const auto& L=FolkLaw;
     auto& F=V.Folk[Slot];
     int Days=Rules->Days[Option];
-    // A lesson lasts as long as the learner needs: both sides take the learner's days.
-    auto Pair=[&](int Other,int OtherOption,int Topic,const FFolk* Learner=nullptr){
+    // A lesson lasts as long as the learner and teacher need (the learner's pace, the teacher's speech and
+    // thought); a courtship as long as the courter's speech needs. Both sides take those days.
+    auto Pair=[&](int Other,int OtherOption,int Topic,double Pace=0){
         auto& O=V.Folk[Other];
         F.Target=int16(Other);O.Target=int16(Slot);
         int Took=Rules->Days[OtherOption];
-        if(Learner){
-            const double Pace=Scale(*Learner,EFolkScale::Learning);
-            Took=Days=FMath::Max(1,FMath::RoundToInt(Days/Pace));
-        }
+        if(Pace>0)Took=Days=FMath::Clamp(FMath::RoundToInt(Days/Pace),1,255);
         O.Option=uint8(OtherOption);O.Days=uint8(FMath::Clamp(Took,1,255));O.Subject=uint8(Topic);
         F.Subject=uint8(Topic);
         O.Flags&=~EventFlag;
@@ -657,7 +997,7 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
         const auto& P=Rules->Products[Row];
         for(int S=0;S<Matter::SubstanceCount;S++)if((P.Materials>>S&1)&&V.Goods[S]>=P.Samples){V.Goods[S]-=float(P.Samples);break;}
         F.Subject=uint8(Row);
-        Days=FMath::Max(1,FMath::RoundToInt(P.Days*(1.-F.Skill[Matter::StudyTable.Trade[P.Study]]/255.*L.SkillSpeed)/Scale(F,EFolkScale::Making)));
+        Days=FMath::Clamp(FMath::RoundToInt(P.Days*(1.-F.Skill[Matter::StudyTable.Trade[P.Study]]/255.*L.SkillSpeed)/Scale(F,EBodyRule::Making)),1,255);
         Ran(F,EFolkScale::Making,Days);
         break;
     }
@@ -673,7 +1013,7 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
         const int16 Home[]={F.Child,F.Partner};
         const int Other=Search([&](const FFolk& C){return (F.Known&~C.Known)&&!Busy(C);},Home);
         if(Other<0||!Offer(V,Other,LearnOption))return false;
-        Pair(Other,LearnOption,Lesson(F.Known&~V.Folk[Other].Known),&V.Folk[Other]);
+        Pair(Other,LearnOption,Lesson(F.Known&~V.Folk[Other].Known),Scale(V.Folk[Other],EBodyRule::Learning)*Scale(F,EBodyRule::Teaching));
         break;
     }
     case EFolkAct::Learn:{
@@ -681,7 +1021,7 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
         const int16 Home[]={F.Mother,F.Sire,F.Partner};
         const int Other=Search([&](const FFolk& C){return (C.Known&~F.Known)&&!Busy(C)&&Adult(C);},Home);
         if(Other<0||!Offer(V,Other,TeachOption))return false;
-        Pair(Other,TeachOption,Lesson(V.Folk[Other].Known&~F.Known),&F);
+        Pair(Other,TeachOption,Lesson(V.Folk[Other].Known&~F.Known),Scale(F,EBodyRule::Learning)*Scale(V.Folk[Other],EBodyRule::Teaching));
         break;
     }
     case EFolkAct::Court:{
@@ -690,7 +1030,8 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
             return C.Sex!=F.Sex&&C.Partner<0&&BodyAge(C)>=Least&&!Busy(C)&&!Kin(V,F,C);
         },TArrayView<const int16>());
         if(Other<0||!Offer(V,Other,Option))return false;
-        Pair(Other,Option,0);
+        const double Pace=Scale(F,EBodyRule::Courting);
+        Pair(Other,Option,0,Pace<1?Pace:0.);
         break;
     }
     case EFolkAct::Raise: F.Target=F.Child;break;
@@ -724,7 +1065,9 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
             return true;
         };
         for(int16 H:Home)if(!Helped&&V.Folk.IsValidIndex(H))Helped=Ask(H);
-        for(int K=0;K<L.Candidates&&!Helped;K++)Helped=Ask(Dice.RandRange(0,V.Folk.Num()-1));
+        // The asker's body (speech, in folk-bodies.json) sets how many neighbours they reach.
+        const int Reach=FMath::RoundToInt(L.Candidates*Scale(F,EBodyRule::Asking));
+        for(int K=0;K<Reach&&!Helped;K++)Helped=Ask(Dice.RandRange(0,V.Folk.Num()-1));
         if(!Helped)return false;
         break;
     }
@@ -736,7 +1079,7 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
 void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
 {
     auto& F=V.Folk[Slot];
-    const bool Grown=Adult(F);
+    const bool Grown=Adult(F)&&!Unable(F); // children and those whose bodies cannot work are offered no work
     TArray<FSoulChoice,TInlineAllocator<16>> Choices;
     int Subjects[256];
     for(const auto& C:Rules->Policy.Situations[Rules->Day].Options){
@@ -802,7 +1145,7 @@ bool FFolkMap::Provided(const FSettlement& V,const FFolk& F) const
 }
 double FFolkMap::Daily(const FFolk& F) const
 {
-    return ((Adult(F)?1.:FolkLaw.ChildRation)*Scale(F,EFolkScale::Rations)+F.Mouths*.1)*FolkLaw.RationUnits;
+    return ((Adult(F)?1.:FolkLaw.ChildRation)*Scale(F,EBodyRule::Rations)+F.Mouths*.1)*FolkLaw.RationUnits;
 }
 void FFolkMap::Work(FSettlement& V,int Slot,FRandomStream& Dice)
 {
@@ -818,7 +1161,7 @@ void FFolkMap::Work(FSettlement& V,int Slot,FRandomStream& Dice)
     case EFolkAct::Forage:{
         const int Trade=TradeOfSubstance(V.Plant);
         const double Reach=FMath::Clamp(V.Forage/(V.ForageCap*L.DepletionCover),0.,1.);
-        const double Yield=Output(F,Trade);
+        const double Yield=Output(F,Trade,EBodyRule::Foraging);
         const double Got=FMath::Min(V.Forage,L.ForagePerDay*Yield*Carry*Reach);
         V.Forage-=Got;F.Food+=float(Got);Ran(F,EFolkScale::Yield,Yield);
         Handle(V.Plant,1);Practice(F,Trade);Wear(F.Tools);Wear(F.Baskets);
@@ -826,7 +1169,7 @@ void FFolkMap::Work(FSettlement& V,int Slot,FRandomStream& Dice)
     }
     case EFolkAct::Gather:{
         const int S=F.Subject,Trade=TradeOfSubstance(S);
-        const double Yield=Output(F,Trade);
+        const double Yield=Output(F,Trade,EBodyRule::Gathering);
         const double Got=FMath::Min(V.Supply(S),L.GatherPerDay*Yield*Carry);
         Ran(F,EFolkScale::Yield,Yield);
         if(S==V.Plant)V.Forage-=Got*Matter::FoodUnitsPerSample;else V.Ground[S]-=float(Got);
@@ -835,11 +1178,11 @@ void FFolkMap::Work(FSettlement& V,int Slot,FRandomStream& Dice)
         break;
     }
     case EFolkAct::Study:{
-        const int Handling=FMath::RoundToInt(L.StudyHandling*Scale(F,EFolkScale::Learning));
+        const int Handling=FMath::RoundToInt(L.StudyHandling*Scale(F,EBodyRule::Studying));
         Handle(F.Subject,Handling);Practice(F,TradeOfSubstance(F.Subject));Ran(F,EFolkScale::Learning,Handling);
         break;
     }
-    case EFolkAct::Make: Practice(F,Matter::StudyTable.Trade[Rules->Products[F.Subject].Study],Scale(F,EFolkScale::Making));Wear(F.Tools);break;
+    case EFolkAct::Make: Practice(F,Matter::StudyTable.Trade[Rules->Products[F.Subject].Study],Scale(F,EBodyRule::Making));Wear(F.Tools);break;
     case EFolkAct::Build: Handle(F.Subject,1);Practice(F,TradeOfSubstance(F.Subject));Wear(F.Tools);break;
     case EFolkAct::Raise:
         if(V.Folk.IsValidIndex(F.Target)){
@@ -874,7 +1217,7 @@ void FFolkMap::Finish(FSettlement& V,int Slot,FRandomStream& Dice)
         break;
     }
     case EFolkAct::Build:{
-        const double Yield=Output(F,TradeOfSubstance(F.Subject));
+        const double Yield=Output(F,TradeOfSubstance(F.Subject),EBodyRule::Building);
         V.Beds+=L.HutBeds*Yield;Ran(F,EFolkScale::Yield,Yield);
         break;
     }
@@ -890,7 +1233,7 @@ void FFolkMap::Finish(FSettlement& V,int Slot,FRandomStream& Dice)
         }
         break;
     case EFolkAct::Explore:{
-        const double Find=L.ExploreFind*Scale(F,EFolkScale::Finding);
+        const double Find=L.ExploreFind*Scale(F,EBodyRule::Finding);
         Ran(F,EFolkScale::Finding,Find);
         if(V.Found<FFolkLaw::NearbySources&&Dice.FRand()<Find){
             const int J=V.Found++;
@@ -921,6 +1264,9 @@ void FFolkMap::Live(FSettlement& V,FRandomStream& Dice)
     const double Birth=L.BirthsPerYear/DaysPerYear;
     struct FConception {int16 Mother,Father;int32 FatherId;FSoul Soul;FFolk Child;}; // Child: genes, kind, traits and house
     TArray<FConception,TInlineAllocator<16>> Conceived;
+    // Bodies first: wounds, bleeds and sickness heal by yesterday's rest and food; wounds fester; sickness passes on.
+    Heal(V,Dice);
+    const auto& Anatomy=Rules->Body;
     int Hungry=0;
     double Stored=V.Granary;
     const int Count=V.Folk.Num();
@@ -931,27 +1277,33 @@ void FFolkMap::Live(FSettlement& V,FRandomStream& Dice)
         F.Flags&=~EventFlag;
         const int Body=BodyAge(F);
         const bool Grown=Body>=AdultDays;
-        // Eat: own pantry, then a child's parents or keeper (each keeps their own ration), then the village granary.
-        // A provider counts the child's ration among the mouths they feed and hears when it goes unfed.
-        const double Need=(Grown?1.:L.ChildRation)*L.RationUnits*Scale(F,EFolkScale::Rations);
+        const bool Carried=Grown&&Unable(F);
+        // Eat: own pantry, then a dependant's providers (each keeps their own ration), then the village granary.
+        // A child's providers are its parents or keeper; an adult who cannot work is carried by their partner too.
+        // A provider counts the dependant's ration among the mouths they feed and hears when it goes unfed.
+        const double Need=(Grown?1.:L.ChildRation)*L.RationUnits*Scale(F,EBodyRule::Rations);
         Ran(F,EFolkScale::Rations,Need);
         double Ate=FMath::Min<double>(F.Food,Need);
         F.Food-=float(Ate);
-        const int16 Givers[]={F.Mother,F.Sire,F.Kept};
+        const int16 Givers[]={F.Mother,F.Sire,F.Kept,F.Partner};
         const int32 GiverIds[]={F.Life.Parent,F.Father,F.Keeper};
-        bool Fed[3]{};
-        if(!Grown)for(int K=0;K<3;K++)if(GiverIds[K]&&Linked(V,Givers[K],GiverIds[K])){
+        bool Fed[4]{};
+        if(!Grown||Carried)for(int K=0;K<4;K++){
+            const bool Provides=K<3?!Grown&&GiverIds[K]&&Linked(V,Givers[K],GiverIds[K]):
+                Carried&&V.Folk.IsValidIndex(F.Partner)&&V.Folk[F.Partner].Alive()&&V.Folk[F.Partner].Partner==I;
+            if(!Provides)continue;
             auto& P=V.Folk[Givers[K]];
             Fed[K]=true;
             P.Feeding=uint8(FMath::Min(255,P.Feeding+FMath::RoundToInt(Need/L.RationUnits*10)));
             const double Share=FMath::Clamp<double>(P.Food-L.KeepOwnRations*L.RationUnits,0.,Need-Ate);
             P.Food-=float(Share);Ate+=Share;
         }
-        if(Ate<Need){const double Share=FMath::Min(V.Granary,Need-Ate);V.Granary-=Share;Ate+=Share;}
+        bool FromGranary=false;
+        if(Ate<Need){const double Share=FMath::Min(V.Granary,Need-Ate);V.Granary-=Share;Ate+=Share;FromGranary=Share>0;}
         if(Ate>=Need*.999)F.Life.Lean=FMath::Max(0,F.Life.Lean-1);
         else{
             Event|=!F.Life.Lean;F.Life.Lean++;Hungry++;
-            for(int K=0;K<3;K++)if(Fed[K])V.Folk[Givers[K]].Flags|=KinHungryNowFlag|EventFlag;
+            for(int K=0;K<4;K++)if(Fed[K])V.Folk[Givers[K]].Flags|=KinHungryNowFlag|EventFlag;
         }
         F.Food*=float(1.-Spoil);
         // Exposure from the day's temperature against shelter; a raised child is kept warm.
@@ -962,32 +1314,48 @@ void FFolkMap::Live(FSettlement& V,FRandomStream& Dice)
         F.Cold=uint8(Cold);
         if(F.Care)F.Care--;
         if(F.Wait)F.Wait--;
+        // Illness from a cause: the cold need over its threshold, or a meal from a granary that spoils.
+        bool Sickened=false;
+        for(int R=0;R<Anatomy.Illnesses.Num()&&!Sickened;R++){
+            const auto& S=Anatomy.Illnesses[R];
+            const double Chance=S.Cause==ECatch::Cold&&F.Cold>=L.ColdAt?S.Catch:
+                S.Cause==ECatch::Spoil&&FromGranary&&Spoil>0?S.Catch*Spoil/L.SpoilPerDay:0.;
+            if(Chance>0&&Dice.FRand()<Chance/Hardy)Sickened=Catch(V,I,R,0);
+        }
+        if(Sickened)continue;
         const int Tired=F.Tired;
         int Effort=0;
         if(F.Days>0&&F.Option!=NoOption){
             Effort=Rules->Tired[F.Option];
-            if(Effort>0){Effort=FMath::RoundToInt(Effort/Scale(F,EFolkScale::Tiredness));Ran(F,EFolkScale::Tiredness,Effort);}
+            if(Effort>0){Effort=FMath::RoundToInt(Effort/Scale(F,EBodyRule::Tiredness));Ran(F,EFolkScale::Tiredness,Effort);}
             Work(V,I,Dice);
             if(--F.Days==0){Finish(V,I,Dice);Event=true;}
         }
         F.Tired=uint8(FMath::Clamp(Tired+Effort-FMath::RoundToInt(L.TiredRecovery),0,255));
         Event|=Tired<L.TiredAt&&F.Tired>=L.TiredAt;
-        // One draw for every death chance, in a fixed order.
-        const double OldRisk=Body<AgeRisk.Num()?AgeRisk[Body]:AgeRiskAt(Body);
-        const double Mishap=(L.MishapPerYear*(F.Tired>=255?L.ExhaustedRisk:1.)+
-            (Grown?0.:L.ChildRiskPerYear*(F.Care?L.CaredChildRisk:1.)))/DaysPerYear/Hardy;
-        Ran(F,EFolkScale::Ageing,OldRisk);Ran(F,EFolkScale::Risk,Mishap);
+        // One draw for the body's daily chances, in a fixed order: wear of age (body age, hardiness), then an
+        // injury from what the person is doing. Neither kills by itself: death comes when a fatal capacity fails.
+        const double Worn=(Body<WearRisk.Num()?WearRisk[Body]:WearRisk.Last())/Hardy;
+        const double Injury=InjuryChance(F,Grown)/Hardy;
+        Ran(F,EFolkScale::Ageing,Worn);Ran(F,EFolkScale::Risk,Injury);
         const float Roll=Dice.FRand();
         if(F.Life.Lean>=L.StarveDays){Remove(V,I,EDeath::Starved);continue;}
         if(F.Cold>=L.ColdLimit){Remove(V,I,EDeath::Exposure);continue;}
-        if(Roll<OldRisk){Remove(V,I,EDeath::Age);continue;}
-        if(Roll<OldRisk+Mishap){Remove(V,I,EDeath::Mishap);continue;}
+        if(Roll<Worn+Injury){
+            const bool Able=!Unable(F);
+            if(Roll<Worn?WearDown(V,I,Body,Dice):Injure(V,I,Grown,Dice))continue;
+            // Someone who can no longer work drops a task they hold alone and decides again.
+            if(Able&&Unable(F)){
+                if(F.Days&&F.Option!=NoOption&&Rules->Work[F.Option]&&F.Target<0)F.Days=0;
+                Event=true;
+            }
+        }
         if(F.Sex&&F.Partner>=0&&Body>=Fertile&&Body<Barren&&!F.Life.Lean){
             const auto& Mate=V.Folk[F.Partner];
             const bool Spaced=!V.Folk.IsValidIndex(F.Child)||V.Folk[F.Child].Life.Parent!=F.Life.Id||Age(V.Folk[F.Child])>=Spacing;
             if(Mate.Alive()&&!Mate.Life.Lean&&Spaced){
                 // Both bodies and the pair of kinds set the chance; an unlisted pair of kinds cannot conceive.
-                const double Chance=Birth*Scale(F,EFolkScale::Fertility)*Scale(Mate,EFolkScale::Fertility)*Rules->Heredity.Chance[F.Kind][Mate.Kind];
+                const double Chance=Birth*Scale(F,EBodyRule::Conceiving)*Scale(Mate,EBodyRule::Conceiving)*Rules->Heredity.Chance[F.Kind][Mate.Kind];
                 Ran(F,EFolkScale::Fertility,Chance);
                 if(Dice.FRand()<Chance){
                     auto& Conception=Conceived.AddDefaulted_GetRef();
@@ -1031,19 +1399,18 @@ void FFolkMap::Live(FSettlement& V,FRandomStream& Dice)
     V.Hungry=float(Hungry)/FMath::Max(1,V.Living);
     V.Stored=float(Stored);
 }
-double FFolkMap::AgeRiskAt(int Lived) const
-{
-    const auto& L=FolkLaw;
-    return L.AgeRiskPerYear*FMath::Exp((double(Lived)/DaysPerYear-L.OldAgeYears)/L.AgeScaleYears)/DaysPerYear;
-}
 void FFolkMap::Advance(int Goal)
 {
     if(!Rules)Rules=&FFolkRules::Shared();
     if(!Rules->Valid||DaysPerYear<=0)return;
-    // The daily age risk for each age in days, from the same formula.
-    if(AgeRisk.Num()!=Years(FolkLaw.AgeTableYears)){
-        AgeRisk.SetNumUninitialized(Years(FolkLaw.AgeTableYears));
-        for(int D=0;D<AgeRisk.Num();D++)AgeRisk[D]=AgeRiskAt(D);
+    // The daily chance of a wear step for each body age in days, summed over the wear rows (at most one in two).
+    if(WearRisk.Num()!=Years(FolkLaw.AgeTableYears)){
+        WearRisk.SetNumUninitialized(Years(FolkLaw.AgeTableYears));
+        for(int D=0;D<WearRisk.Num();D++){
+            double Sum=0;
+            for(int R=0;R<Rules->Body.Wear.Num();R++)Sum+=WearAt(D,R);
+            WearRisk[D]=FMath::Min(.5,Sum);
+        }
     }
     if(Stats.Chosen.Num()!=Rules->Policy.Options.Num()*3)Stats.Chosen.SetNumZeroed(Rules->Policy.Options.Num()*3);
     while(Day<Goal){
@@ -1066,6 +1433,7 @@ bool FFolkMap::Give(int Village,int Act)
 }
 void FFolkMap::Land()
 {
+    if(!Rules)Rules=&FFolkRules::Shared();
     const auto& R=Catalogue();
     while(Applied<Acts.Num()&&Acts[Applied].Day<=Day){
         const auto& A=Acts[Applied++];
@@ -1075,6 +1443,7 @@ void FFolkMap::Land()
         switch(Row.Effect){
         case EFolkGift::Ground: V.Ground[Row.Substance]+=float(A.Amount);break;
         case EFolkGift::Granary: V.Granary+=A.Amount;break;
+        case EFolkGift::Mend: Mend(V,FMath::Clamp(A.Amount/100.,0.,1.));break; // bodies only: wounds, bleeds and sickness eased
         }
         V.Note(Day,EFolkEvent::Act,Applied-1,A.Act);
     }
@@ -1090,7 +1459,9 @@ bool FFolkMap::Valid() const
            (I&&A.Day<Acts[I-1].Day)||(I<Applied&&A.Day>Day))return false;
     }
     TBitArray<> Seen(false,Next);
+    int People=0; // with marks, against the derived bodies
     for(const auto& V:Villages){
+        int Covered=0;
         if(!FMath::IsFinite(V.Forage)||V.Forage<0||V.Forage>V.ForageCap*1.000001||!FMath::IsFinite(V.Granary)||V.Granary<0||
            !FMath::IsFinite(V.Beds)||V.Beds<0||!FMath::IsFinite(V.Keep)||V.Keep<0||V.Births<0||V.Founders<0)return false;
         for(int S=0;S<Matter::SubstanceCount;S++)
@@ -1109,6 +1480,25 @@ bool FFolkMap::Valid() const
             if(F.Keeper<0||F.Keeper>=Next||(F.Keeper&&!V.Folk.IsValidIndex(F.Kept)))return false;
             if((F.Pick!=NoOption&&F.Pick>=R.Act.Num())||(F.Runner!=NoOption&&F.Runner>=R.Act.Num())||F.Reason>uint8(ESoulReason::Invalid))return false;
             if(F.Kind>=H.Kinds.Num()||F.House<=0||F.House>=Next||!H.Expresses(F))return false;
+            // A body: marked exactly when it has marks; its derived state matches; no fatal capacity at zero.
+            const auto Marks=V.MarksOf(F.Life.Id);
+            const auto* B=Bodies.Find(F.Life.Id);
+            if(((F.Flags&FFolk::BodyFlag)!=0)!=!Marks.IsEmpty()||(B!=nullptr)!=!Marks.IsEmpty())return false;
+            if(B){
+                FFolkBody Fresh;
+                FolkEvaluate(R.Body,R.Plan[F.Kind],F.Sex,Marks.GetData(),Marks.Num(),Fresh);
+                if(B->Slot!=I||Fresh.Failed>=0||FMemory::Memcmp(Fresh.Cap,B->Cap,sizeof(Fresh.Cap))||Fresh.Unable!=B->Unable)return false;
+                for(const auto& M:Marks)if(M.Part>=R.Body.Plans[R.Plan[F.Kind]].Parts.Num())return false;
+                People++;Covered+=Marks.Num();
+            }
+        }
+        if(Covered!=V.Marks.Num())return false;
+        // Marks: sorted by person, every one on a living person, a part of their plan, a known row.
+        for(int K=0;K<V.Marks.Num();K++){
+            const auto& M=V.Marks[K];
+            if(K&&M.Who<V.Marks[K-1].Who)return false;
+            if(uint8(M.Kind)>=uint8(EMark::Count)||(M.Kind!=EMark::Immune&&!M.Severity))return false;
+            if((M.Kind==EMark::Sick||M.Kind==EMark::Immune)&&M.Row>=R.Body.Illnesses.Num())return false;
         }
         for(int16 Free:V.Vacant)if(!V.Folk.IsValidIndex(Free)||V.Folk[Free].Alive())return false;
         if(Alive!=V.Living||int64(V.Founders)+V.Births-Dead!=Alive||V.Dead.Num()!=Dead)return false;
@@ -1116,13 +1506,14 @@ bool FFolkMap::Valid() const
         for(int I=0;I<V.Dead.Num();I++){
             const auto& D=V.Dead[I];
             if(D.Id<=0||D.Id>=Next||Seen[D.Id]||(I&&D.Id<=V.Dead[I-1].Id)||D.Kind>=H.Kinds.Num()||D.Cause>=uint8(EDeath::Count)||D.Died<D.Born||D.Died>Day)return false;
+            if((D.Failed!=255&&D.Failed>=R.Body.Capacities.Num())||(D.Failed!=255)!=(D.Part!=255))return false;
             Seen[D.Id]=true;
         }
     }
-    return true;
+    return People==Bodies.Num();
 }
 void FFolkMap::Write(FArchive& Ar){Ar<<*this;}
-static constexpr uint32 FolkFormat=0x464f4c35; // "FOL5": genes, kind and house per person, ledger of the dead per village
+static constexpr uint32 FolkFormat=0x464f4c36; // "FOL6": body marks per village, what failed in the ledger (FOL5: genes, kind, house, ledger)
 bool FFolkMap::Save()
 {
     if(File.IsEmpty()||Protected||!Valid())return false;
@@ -1152,6 +1543,15 @@ bool FFolkMap::Restore()
     if(In.IsError()||!In.AtEnd()||Sum!=FCrc::MemCrc32(Bytes.GetData(),Bytes.Num()-4))return false;
     // Trait bytes are derived, not saved: express them again, then check the whole map.
     for(auto& V:Loaded.Villages)for(auto& F:V.Folk)if(F.Alive()){if(F.Kind>=Loaded.Rules->Heredity.Kinds.Num())return false;Loaded.Rules->Heredity.Express(F);}
+    // Bodies are derived too: rebuilt from the marks (a mark naming a part the plan lacks fails the check below).
+    for(const auto& V:Loaded.Villages){
+        TSet<int32> Living;
+        for(const auto& F:V.Folk)if(F.Alive())Living.Add(F.Life.Id);
+        for(const auto& M:V.Marks)if(!Living.Contains(M.Who))return false;
+    }
+    for(auto& V:Loaded.Villages)for(auto& F:V.Folk)if(F.Alive())for(const auto& M:V.MarksOf(F.Life.Id))
+        if(M.Part>=Loaded.Rules->Body.Plans[Loaded.Rules->Plan[F.Kind]].Parts.Num())return false;
+    Loaded.Rebuild();
     if(!Loaded.Valid())return false;
     Loaded.File=File;
     Loaded.Stats.Chosen.SetNumZeroed(Loaded.Rules->Policy.Options.Num()*3);
