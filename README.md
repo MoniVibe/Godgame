@@ -379,11 +379,68 @@ Still weak:
 - Nobody nurses the sick, so the sickness row is missing. The chronicle shows no belief because the lab makes no god acts.
 - Every number in the ties file is a first pass.
 - Cost has no headroom left under the old 3 ms line. The four folk cost gates read 2.87 to 2.95 ms on a quiet machine and reached 3.08 and 3.12 run to run. Ties add about 0.5 ms a day to 2.44: seeking a candidate about 0.15, the rest spread over event rows, offers, standing and the behaviour ties cause (more asks, gifts and lessons). The four gates now read one named budget, `FolkLaw.DayBudgetMs` in `Folk.h`, set to 4 ms on 2026-12-19; it comes back down when the day is made cheaper, which is a step of its own.
-- The ties-off control must be named in full: `-FolkData=SoulsLab/NoTies`. A folder name that does not exist currently loads the default rules without an error; that is a defect to fix in the next step.
+- The ties-off control must be named in full: `-FolkData=SoulsLab/NoTies`. A folder name that does not exist loaded the default rules without an error; fixed in the Mind step (a missing folder now fails with its name).
 - With ties, some households grow past what the close view's old night limit allowed (ten people in 205,104 stood 0.09 m outside 22 m). `HomeReachM` in `FolkNear.h` is 24 until the close view derives that distance from the household's size.
 
 **What a village-wide choice would need from standing.** The adversaries step will add the first choice a whole village makes (to flee, fight or pay). Standing already gives it what it needs without a new label: whose regard counts and by how much. A village choice could weigh each person's own pick by their standing, scaled by the listener's `auth` (so authoritarian souls follow the most regarded and egalitarian ones count heads), and the leader in name only would become the person whose pick weighs most. It would need standing refreshed on the day of the choice, a rule for when the most regarded disagree, and a row naming what a choice that goes against someone's pick does to their ties toward those who carried it.
 
+### Mind (2026-12-19)
+
+**Built on.** Needs are decaying motive meters, as in The Sims and RimWorld's needs. Mood is RimWorld's mood: a sum of need states and remembered "thoughts", each fading on its own clock. A memory that refreshes rather than stacks, with a repeat count, follows SoulSketcher's fork-stream canon ("repetition-gated nudge, never a rewrite"), so soul drift can read it next. Names from syllable tables keyed by a seeded hash are the usual procedural-name shape (Dwarf Fortress, Crusader Kings culture name lists). Nothing here is new.
+
+**Needs are rows** (`Content/Seed/Souls/folk-needs.json`). Every option names a need row; the row's level (thousandths) scales the option's worth exactly as before, through SoulSketcher `Evaluate`. A row reads its level either from a **source**, an existing mechanic (food, rest, warmth, craft, neighbours, asker, care, constant), or from a **meter**, a stored 16-bit value on the person that rises each local day and is eased by things that really happen. A meter row has a rise per day, scaled by a soul axis, a trait (`EFolkScale`, to a power) and age bands; a condition it rises under (unpartnered, childless, household, alone); eases (an event from the one event list, or a finished act, with an amount; or a daily ease while a condition holds); and a wake level whose upward crossing is the existing "a need crossed its threshold" event, so people still decide on events. The three constants `KinUrgeQ`, `CuriosityQ`, `CareUrgeQ` are gone:
+- **curiosity** rises while a person learns nothing new (learning trait squared, `spirit` axis), eased by a study, a lesson learned, a discovery, an exploration;
+- **longing** rises for an unpartnered or childless adult (age bands from 16 to 42, `good` axis), eased by courting, partnering, a birth;
+- **company** (new) rises every day and is eased by days spent beside someone (household, lessons either way, courting, raising, being fed) and by a new option, **visit** ("Keep company with someone"; whom: the `visit` seek row in `folk-ties.json`; it moves ties through the new `visited` event rows);
+- **care** comes from the real child: its cold, and a newborn own child's need falling to nothing at the care age.
+
+**Mood** is derived, never stored per person as truth: base 10, minus each unmet need times its row's mood weight (counted above the row's `from`), plus the feelings of the memories the person still feels. Every term is a whole point, so any change of mood closes exactly against its named causes (the gate checks this over two years for every seventh person of a village: 2,700 day-to-day steps, 0 unexplained). `FFolk::Mood` is MoodOf taken when the person last decided; it is saved and only read by the mood rows. Mood acts only through rows in `folk-mind.json` `mood`: a worth tilt per option at low and at high mood (rest +60 and visit +80 when low; teaching, courting, exploring, sharing more when high) and a factor on named rules through `FFolkMap::Scale` (foraging 0.92 low / 1.05 high; gathering, building, making 0.9 / 1.05). No break states. With no row, mood does nothing.
+
+**Memory of one's own life.** A sparse list per village sorted by holder, at most 8 per person (`memory.cap`), flagged by bit 64 in `FFolk::Flags`, saved exactly. A memory is 12 bytes: holder, about whom (a person id, a study, a god, or 0), local day, row, signed feeling (−63..63) and a repeat count (0..7, "8 times or more"). Rows (`folk-mind.json` `memories`, 25 of them) name the event they form on, the holder, whom it is about, the feeling when fresh, `lasts` (local days until the feeling has faded to nothing; the memory stays as part of the story), `keep` (resistance to being pushed out; the lowest keep goes first, oldest first), an optional soul axis, `byRegard` (the feeling scales with the regard held before the event, so losing a loved child weighs more than a distant neighbour), and `tilt` rows that move named options while the feeling lasts (`same`: the task they were doing; hurt while foraging makes foraging worth −150 for a while, less for bold souls; going hungry makes keeping food worth more). Memories form from the one event dispatch that moves ties (`Happen`); the events it now carries, each fired where the thing happens: given, refused, taken, lesson, taken in, partnered, born, shared, granary, god act, bereaved (partner, child, parent, sibling, with the cause), orphaned, injured (with the task), fell ill, recovered (illness), unfed, discovered, became a parent, inherited, visited. A repeat refreshes and counts. Memory is the only place a feeling comes from; no timer makes anyone sad.
+
+**Names** (`folk-names.json`): syllable tables per name table for given names (by sex) and house names; each kind row names its table. A name is derived from id, kind and sex; a house's from its founder's id. Nothing is stored and no rule reads a name (the gate scans the rule sources). `FolkNames.h` has the one function. The view, the feed, the panel, the chronicle and the life story write `Mira Velk #6602`.
+
+**Receipts.** The journal (Tab) shows Felt needs, Mood, and a Remembers block (newest first, with day and what is still felt); each tie line names the newest memory about that person as its reason. `-FolkChronicle` now tells a season's new friendships together with what the holder remembers of the other, and the village's mean mood. `-FolkLife=<id|eldest|most-regarded|most-bereaved>` next to the FolkMind gate writes one person's whole life from the hooks to `Saved/Automation/life-salt<S>-<id>.txt`. The village also keeps every event of the latest day, unsaved, beside its 12-event ring (`FSettlement::LatestDayEvents`), for the view.
+
+**How to add things.** A need: a row in `folk-needs.json` (`source`, or `meter` with `rise`, `axis`/`scale`, `trait`/`traitPower`, `ages`, `risesWhile`, `eases`, `wake`, `start`, `born`, `mood`). A memory: a row in `folk-mind.json` `memories` (`on`, `holder`, `about`, `kin`, `act`, `feeling`, `lasts`, `keep`, `axis`/`scale`, `byRegard`, `tilts`, `text`). A mood effect: a row in `mood.tilts` or `mood.rules`. A name table: a row in `folk-names.json` named by a kind. Loading fails with file, row and field named, for example `folk-mind.json: grieving: on: unknown event wept`; a `-FolkData` folder that does not exist now fails with its name.
+
+`SoulsLab/NoMind` (needs rows that restate the old constants, no meters, mood, memories or visit) reproduces the held-out totals before this step exactly. `MindNoVisit`, `MindNoMemory`, `MindNoMood` and `MindLean` (no host-side visit rows) take one part away each, for the cost split.
+
+**Gate.** `Godgame.Genesis.FolkMind` is in `Tools\Verify.ps1`. It checks the missing-folder failure; `BadMind` and 22 malformed cases; that NoMind is inert; one loop over every need row (11 of 11: rises, axis, wake, eases by event and by act, in range over a year); one loop over every memory row (25 of 25: event, holder, whom, scaled feeling, refresh and count, fade to zero at `lasts`, `byRegard`), the cap and who is pushed out; mood against hand-built sums, every mood row's direction, and mood receipts over a run; determinism, save, restore and continue day by day, FOL8 tag, a FOL7 file refused and untouched; names; the latest day's events (708 kept on a day when the rings held 462; saved bytes unchanged); cost. Save format FOL8 (leaders and the mean standing are saved now: deriving them on restore read a different living set and the restored run drifted).
+
+**Measured.** Tuned on salts 0 to 2; the table is held-out salts 3 to 6, run once (10,000 folk in 40 villages, 5 years; `Saved/Automation/mind-heldout.log`, NoMind control `mind-nomind-heldout.log`).
+
+| Held-out salts 3-6 | NoMind | Mind |
+|---|---|---|
+| Living at the end / births | 45,643 / 8,058 | 45,264 / 7,648 |
+| Deaths per 1,000 person-years: starved / injury / wear / sickness / all | 0.51 / 7.06 / 3.05 / 0.63 / 11.25 | 0.53 / 6.97 / 3.03 / 0.65 / 11.17 |
+| Lessons / known heads / made | 93,712 / 238,869 / 47,361 | 75,587 / 228,037 / 44,965 |
+| Asks / gifts / refusals / takings / taken in | 71,925 / 58,309 / 4,917 / 761 / 118 | 73,384 / 58,805 / 4,571 / 606 / 137 |
+| Ties per person / friendships begun / begun with a visit | 1.97 / 15,131 / 0 | 2.53 / 27,291 / 9,057 (33%) |
+| Share of person-days lonely (company pressing) / grieving | 0 / 0 | 0.002 / 0.036 |
+| Mood: mean, deciles 10..90 | none | 4.1; −8 −1 2 4 7 9 10 10 12 |
+| Mood, kindest five villages / hardest five | none | 3.7 / 4.7 |
+
+| Experience changes choices, held-out (tuning in brackets) | NoMind | Mind |
+|---|---|---|
+| Forage picks after being hurt foraging, against matched unhurt | 0.570 vs 0.540 | 0.462 vs 0.589 (0.467 vs 0.593) |
+| Days until the hurt return to foraging, bold / timid | 3.7 / 4.8 | 4.5 / 6.3 (4.5 / 6.0) |
+| Keep-food picks with a full pantry after going hungry, against matched | 0.958 vs 0.946 | 0.989 vs 0.933 (0.985 vs 0.929) |
+| Study or learn picks by learning-trait third, low / mid / high | .190 / .188 / .189 | .158 / .163 / .170 |
+| After losing a child: mood / rest share / forage share (others) | — / .221 / .308 | −15.6 (4.4) / .272 (.423) / .291 (.170) |
+
+Per person: `sizeof(FFolk)` 196 (budget 256; meters 6, mood 2, a derived felt-until day 4); 12 bytes a memory; 2.7 memories a person after half a local year, 5.4 after a year and a half.
+
+Cost: a day at 10,000 folk, best of three on a quiet machine, 4.39 to 4.47 ms with the mind against 2.96 to 3.07 for NoMind in the same run. That is over the 4 ms day budget (`FolkLaw.DayBudgetMs`), so the six folk cost gates fail on cost alone; the budget was not changed. Where the 1.4 ms goes (what-if folders in the same run, and an in-process stack sample): the visit option and the ties it makes about 0.5 (60% more stored ties), memories about 0.5 (forming them on 1,100 events a day, discoveries the most), mood at each decision about 0.3, meters about 0.25, mood tilts and rules about 0.1. A cost step of its own is next.
+
+Still weak:
+- Over budget, as above.
+- Curiosity differs by learning third, but only by 8% (.158 to .170); people learn about a fifth less than with the old constant, because the meter sits lower on average than 450.
+- Loneliness is rare (0.2% of person-days): the company meter is eased by most of village life, so visits come more from idle choice than from need.
+- The kindest villages are slightly less happy than the hardest (3.7 against 4.7); not explained yet.
+- Some injuries happen while resting (the body file gives rest an injury rate), which reads oddly in a life.
+- Recovery fires for illness only; wounds that heal form no memory.
+- Every number in the needs and mind files is a first pass.
 ## Day Zero · Let there be light
 
 Press **B** at the Aurum star map before selecting a planet. The default 30-second flight starts inside a molecular cloud. Look for a brightening core, a rotating disk, glowing rock collecting in orbit and the gaps opening between bands of dust. A turquoise ring follows the selected world once its core forms. Choose a destination while the material is gathering, then follow it to the ground. The normal planetary controls take over on landing.
