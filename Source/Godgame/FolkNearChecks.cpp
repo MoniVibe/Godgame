@@ -1084,9 +1084,10 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                     const double T0=FPlatformTime::Seconds();
                     for(int F=0;F<Frames;F++){
                         N.Screen(E,N.Discs);
-                        Illumination::FBrush Brush(1.f,N.Discs.Num()*FMath::Max(6,L.DiscSides)*2+N.Tree.Nodes.Num()*40+8192);
+                        Illumination::FBrush Brush(1.f,N.Discs.Num()*FMath::Max(6,L.DiscSides)*2+8192);
                         FFolkNearPainted Out;
                         PaintFolkNear(Brush,1.f,FVector2D(1280,720),N,&N.Kin,FFolkNear::Pick(N.Discs,Open),EFolkLines::Family,nullptr,&Out,&N.Tree);
+                        Brush.Batch.TriangleList.Reset(N.Tree.Nodes.Num()*40+1024); // the panel is its own brush in the game
                         FFolkNear::PlaceTree(N.Tree,Box,N.TreeAt,N.TreeRadius);
                         Nodes=PaintFolkTree(Brush,N,N.Tree,N.TreeAt,N.TreeRadius,FFolkNear::PickTree(N.TreeAt,N.TreeRadius,Box.GetCenter()));
                         Lines=Out.Descent;
@@ -1097,6 +1098,7 @@ bool FFolkNearCheck::RunTest(const FString& Params)
                     const int Frames=30;
                     double T0=FPlatformTime::Seconds();
                     for(int F=0;F<Frames;F++){
+                        N.Screen(E,N.Discs);
                         Illumination::FBrush Brush(1.f,N.Discs.Num()*FMath::Max(6,L.DiscSides)*2+8192);
                         PaintFolkNear(Brush,1.f,FVector2D(1280,720),N,&N.Kin,-1,EFolkLines::Family,nullptr,nullptr,&N.Tree);
                     }

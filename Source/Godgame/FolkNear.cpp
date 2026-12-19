@@ -6,6 +6,7 @@
 #include "SheetBrush.h"
 #include "HAL/PlatformTime.h"
 #include "Algo/Unique.h"
+#include "Algo/StableSort.h"
 
 namespace
 {
@@ -783,18 +784,31 @@ void FFolkNear::Trees(const FFolkMap& M,int InVillage,int Slot,FFolkTree& Out)
         if(N.Id==H)Out.FounderRow=R;
     }
     Out.Members=All.Num();
-    // Generations down the tree parent (the mother if she is of the house, else the father), in id order: a parent's id is
-    // always below their child's.
+    // Generations down the tree parent (the mother if she is of the house, else the father). Ids do not order a line: the
+    // founding generation's parents were given ids after their children. A loop of stored parents (none is expected) is cut
+    // where it closes, so every walk ends.
     All.Sort([](const FNode& A,const FNode& B){return A.Id<B.Id;});
     TMap<int32,int32> Index;Index.Reserve(All.Num());
     for(int I=0;I<All.Num();I++)Index.Add(All[I].Id,I);
     TArray<int32> Up;Up.Init(INDEX_NONE,All.Num());
     for(int I=0;I<All.Num();I++){
-        auto& N=All[I];
+        const auto& N=All[I];
         const int32* P=N.Mother?Index.Find(N.Mother):nullptr;
         if(!P&&N.Father)P=Index.Find(N.Father);
-        if(P&&*P<I){Up[I]=*P;N.Gen=All[*P].Gen+1;}
-        Out.Generations=FMath::Max(Out.Generations,N.Gen+1);
+        if(P&&*P!=I)Up[I]=*P;
+    }
+    {
+        TArray<int32> Gen,Path;Gen.Init(INDEX_NONE,All.Num());
+        for(int I=0;I<All.Num();I++){
+            Path.Reset();
+            int J=I;
+            while(J>=0&&Gen[J]<0&&Path.Num()<=All.Num()){
+                if(Path.Contains(J)){Up[Path.Last()]=INDEX_NONE;break;} // a loop: its last step is cut
+                Path.Add(J);J=Up[J];
+            }
+            for(int K=Path.Num()-1;K>=0;K--){const int32 Q=Path[K];Gen[Q]=Up[Q]>=0&&Gen[Up[Q]]>=0?Gen[Up[Q]]+1:0;}
+        }
+        for(int I=0;I<All.Num();I++){All[I].Gen=Gen[I];Out.Generations=FMath::Max(Out.Generations,Gen[I]+1);}
     }
     // Which members are drawn, at most TreeNodes: the selected person and their line up, the founder, the living, the dead
     // ancestors of the living drawn, then the other dead, latest death first.
@@ -855,13 +869,16 @@ void FFolkNear::Trees(const FFolkMap& M,int InVillage,int Slot,FFolkTree& Out)
         else Roots.Add(K);
     }
     TArray<double> Wide,From;Wide.Init(0,N);From.Init(0,N);
-    for(int K=Own-1;K>=0;K--){ // children come after their parents in id order
+    TArray<int32> Order;for(int K=0;K<Own;K++)Order.Add(K);
+    Algo::StableSortBy(Order,[&](int32 K){return Out.Nodes[K].Gen;}); // parents before their children
+    for(int O=Own-1;O>=0;O--){
+        const int32 K=Order[O];
         double Sum=0;for(const int32 C:Kids[K])Sum+=Wide[C];
         Wide[K]=FMath::Max(Sum,PartnerOf[K]>=0?2.:1.);
     }
     double Left=0;
     for(const int32 R:Roots){From[R]=Left;Left+=Wide[R];}
-    for(int K=0;K<Own;K++){
+    for(const int32 K:Order){
         const double Mid=From[K]+.5*Wide[K];
         const int32 P=PartnerOf[K];
         Out.Nodes[K].X=P>=0?Mid-.5:Mid;
