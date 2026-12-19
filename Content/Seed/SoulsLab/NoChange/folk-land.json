@@ -1,0 +1,8 @@
+{
+  "schemaKind": "GodgameFolkLandV1",
+  "schemaVersion": 1,
+  "$comment": "NoChange control: the old homes rule. Every bed is the village's, no wood grows back, the habitat's own forage.",
+  "beds": "village",
+  "wood": { "regrowthPerYear": 0 },
+  "forage": { "scale": 1 }
+}

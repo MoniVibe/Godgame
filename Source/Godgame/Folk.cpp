@@ -99,6 +99,24 @@ static bool LoadRules(FFolkRules& R,const FString& Folder,FString& Error)
     {Error=TEXT("asked and orphan situations");return false;}
     if(R.Courted>=0&&!Answers(R.Courted,EFolkAct::Court,EFolkAct::Decline))
     {Error=TEXT("folk-situations.json: courted: options: needs court (yes) and decline (no) only, at most 4");return false;}
+    // Homes: who holds beds, and how loose wood grows back (folk-land.json).
+    {
+        TSharedPtr<FJsonObject> Homes;
+        if(!ReadSeed(Folder,TEXT("folk-land.json"),Text,Error))return false;
+        if(!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Homes)||!Homes){Error=TEXT("folk-land.json: file: not JSON");return false;}
+        FString Beds;
+        if(!Homes->TryGetStringField(TEXT("beds"),Beds)||(Beds!=TEXT("household")&&Beds!=TEXT("village")))
+        {Error=TEXT("folk-land.json: file: beds: needs household or village");return false;}
+        R.HouseholdBeds=Beds==TEXT("household");
+        const TSharedPtr<FJsonObject>* Wood=nullptr;
+        if(!Homes->TryGetObjectField(TEXT("wood"),Wood)||!(*Wood)->TryGetNumberField(TEXT("regrowthPerYear"),R.WoodRegrowth)||
+           !FMath::IsFinite(R.WoodRegrowth)||R.WoodRegrowth<0||R.WoodRegrowth>1)
+        {Error=TEXT("folk-land.json: wood: regrowthPerYear: needs a share of the standing wood per local year, 0 to 1");return false;}
+        const TSharedPtr<FJsonObject>* Forage=nullptr;
+        if(!Homes->TryGetObjectField(TEXT("forage"),Forage)||!(*Forage)->TryGetNumberField(TEXT("scale"),R.ForageScale)||!FMath::IsFinite(R.ForageScale)||R.ForageScale<=0||R.ForageScale>10)
+        {Error=TEXT("folk-land.json: forage: scale: needs a multiplier of a site's standing forage, above 0 and at most 10");return false;}
+        Ids+=FString::Printf(TEXT("land:%d:%g:%g|"),R.HouseholdBeds,R.WoodRegrowth,R.ForageScale);
+    }
     if(!ReadSeed(Folder,TEXT("folk-products.json"),Text,Error))return false;
     TSharedPtr<FJsonObject> Root;
     const TArray<TSharedPtr<FJsonValue>>* Rows=nullptr;
@@ -219,7 +237,7 @@ const FFolkRules& FFolkRules::From(const FString& Folder)
 }
 FArchive& operator<<(FArchive& Ar,FFolk& F)
 {
-    Ar<<F.Life<<F.Father<<F.Food<<F.Soul<<F.Born<<F.Known<<F.Keeper<<F.Partner<<F.Target<<F.Mother<<F.Sire<<F.Child<<F.Kept<<F.Margin;
+    Ar<<F.Life<<F.Father<<F.Food<<F.Beds<<F.Soul<<F.Born<<F.Known<<F.Keeper<<F.Partner<<F.Target<<F.Mother<<F.Sire<<F.Child<<F.Kept<<F.Margin;
     for(auto& V:F.Skill)Ar<<V;
     for(auto& V:F.Handled)Ar<<V;
     Ar<<F.Sex<<F.Option<<F.Days<<F.Subject<<F.Tired<<F.Cold<<F.Tools<<F.Baskets<<F.Care<<F.Flags<<F.Wait<<F.Pick<<F.Runner<<F.Reason
@@ -386,7 +404,7 @@ int FFolkMap::Found(const AGenesis& P,int Count,int Members,int Salt,const FFolk
         V.Ground[Matter::SubstanceIndex(&H.Loose)]+=float(H.Loose.SamplesPerSite*L.StockPerSample);
         if(H.Trees>0)V.Ground[Matter::SubstanceIndex(&Matter::Wood)]+=float(Matter::Wood.SamplesPerSite*L.StockPerSample*H.Trees);
         V.ForageCap=L.ForageUnits*FMath::Clamp(H.ForageRate/L.ReferenceForageRate,L.MinForageScale,L.MaxForageScale)*
-            FMath::Clamp(S.Rain/L.RainReference,.5,1.5);
+            FMath::Clamp(S.Rain/L.RainReference,.5,1.5)*Rules->ForageScale;
         V.Forage=V.ForageCap;
         // Deposits within walking range that an explorer can find. Real samples of the planet.
         for(int J=0;J<FFolkLaw::NearbySources;J++){
@@ -470,6 +488,13 @@ int FFolkMap::Found(const AGenesis& P,int Count,int Members,int Salt,const FFolk
         }
         V.Founders=V.Living=Members;
         V.Beds=Members*L.FounderBedsPerHead;
+        if(Rules->HouseholdBeds){
+            // The founders' beds stand in their households: each founder brings their share to the roof they sleep under.
+            TArray<int16,TInlineAllocator<512>> Under;
+            for(int I=0;I<V.Folk.Num();I++)Under.Add(int16(HouseholdOf(V,I)));
+            for(const int16 H:Under)V.Folk[H].Beds+=float(L.FounderBedsPerHead);
+            Homes(V);
+        }
         // Founders' meters: spread up to each row's start by a hash of id and row, so no founding draw moves.
         for(auto& F:V.Folk)for(int M=0;M<Rules->Mind.Meters;M++){
             const int Start=Rules->Mind.Needs[Rules->Mind.MeterRow[M]].Start;
@@ -1231,6 +1256,7 @@ void FFolkMap::Inherit(FSettlement& V,int Slot)
     Heirs(V,Slot,List);
     const double Food=F.Food;
     int Tools=F.Tools,Baskets=F.Baskets;
+    if(!List.IsEmpty()){V.Folk[List[0]].Beds+=F.Beds;F.Beds=0;} // the household's beds pass to the first heir
     // Food to the first heir; tools and baskets fill heirs in order up to what a person keeps; the rest is left unused.
     for(int K=0;K<List.Num();K++){
         auto& H=V.Folk[List[K]];
@@ -1340,7 +1366,9 @@ int FFolkMap::EffectNeed(const FSettlement& V,const FFolk& F,EFolkEffect Effect)
     case EFolkEffect::Tools: return F.Tools?F.Tools<FolkLaw.ToolHold?300:0:1000;
     case EFolkEffect::Baskets: return F.Baskets?F.Baskets<FolkLaw.ToolHold?300:0:1000;
     case EFolkEffect::Keep: return V.Stored>0?FMath::RoundToInt(1000.*(1.-FMath::Min(1.,V.Keep/V.Stored))):0;
-    case EFolkEffect::Shelter: return V.Living?FMath::RoundToInt(1000.*(1.-FMath::Min(1.,V.Beds/V.Living))):0;
+    case EFolkEffect::Shelter:
+        if(Rules->HouseholdBeds)return 1000-F.Cover*1000/255; // one's own household: its beds against its members
+        return V.Living?FMath::RoundToInt(1000.*(1.-FMath::Min(1.,V.Beds/V.Living))):0;
     }
     return 0;
 }
@@ -1544,6 +1572,43 @@ void FFolkMap::Drift(FSettlement& V,int Slot,int Row,int32 About)
         if(!Delta)continue;
         Tally().Drifts++;
         if(Drifted)Drifted(V,F,Row,About,D.Axis,Delta,Times);
+    }
+}
+int FFolkMap::HouseholdOf(const FSettlement& V,int Slot) const
+{
+    // A household is who sleeps under one roof: a couple shares their beds (held under the lower slot of the two);
+    // a child, or an adult without beds of their own or a partner's, sleeps under their provider's roof (mother, father,
+    // keeper; for an adult, a living parent). One step only: a provider's own household is where the line ends.
+    auto PartnerOf=[&](int S){
+        const auto& X=V.Folk[S];
+        return V.Folk.IsValidIndex(X.Partner)&&V.Folk[X.Partner].Alive()&&V.Folk[X.Partner].Partner==S?int(X.Partner):-1;
+    };
+    auto Couple=[&](int S){const int P=PartnerOf(S);return P>=0?FMath::Min(S,P):S;};
+    const auto& F=V.Folk[Slot];
+    const int P=PartnerOf(Slot);
+    if(Adult(F)&&F.Beds+(P>=0?V.Folk[P].Beds:0.f)>0)return Couple(Slot);
+    const TPair<int16,int32> Ups[]={{F.Mother,F.Life.Parent},{F.Sire,F.Father},{F.Kept,F.Keeper}};
+    for(const auto& Up:Ups)if(Up.Value&&Linked(V,Up.Key,Up.Value)&&Adult(V.Folk[Up.Key]))return Couple(Up.Key);
+    return Couple(Slot);
+}
+void FFolkMap::Homes(FSettlement& V) const
+{
+    // Each person's cover: their household's beds against the people sleeping under them (Kin: household).
+    const int N=V.Folk.Num();
+    TArray<int16,TInlineAllocator<512>> Head;Head.SetNumUninitialized(N);
+    TArray<uint16,TInlineAllocator<512>> Members;Members.SetNumZeroed(N);
+    for(int I=0;I<N;I++){
+        if(!V.Folk[I].Alive()){Head[I]=-1;continue;}
+        Head[I]=int16(HouseholdOf(V,I));
+        Members[Head[I]]++;
+    }
+    for(int I=0;I<N;I++){
+        auto& F=V.Folk[I];
+        if(Head[I]<0)continue;
+        const auto& H=V.Folk[Head[I]];
+        double Beds=H.Beds;
+        if(V.Folk.IsValidIndex(H.Partner)&&V.Folk[H.Partner].Alive()&&V.Folk[H.Partner].Partner==Head[I])Beds+=V.Folk[H.Partner].Beds;
+        F.Cover=uint8(FMath::RoundToInt(255.*FMath::Min(1.,Beds/FMath::Max<int>(1,Members[Head[I]]))));
     }
 }
 void FFolkMap::Upbring(FSettlement& V,int Raiser,int Child)
@@ -2116,7 +2181,7 @@ void FFolkMap::Finish(FSettlement& V,int Slot,FRandomStream& Dice)
         case EFolkEffect::Tools: F.Tools=uint8(FMath::Min<int>(L.ToolHold,F.Tools+1));break;
         case EFolkEffect::Baskets: F.Baskets=uint8(FMath::Min<int>(L.ToolHold,F.Baskets+1));break;
         case EFolkEffect::Keep: V.Keep+=P.Amount;break;
-        case EFolkEffect::Shelter: V.Beds+=P.Amount;break;
+        case EFolkEffect::Shelter: V.Beds+=P.Amount;if(Rules->HouseholdBeds)V.Folk[HouseholdOf(V,Slot)].Beds+=float(P.Amount);break;
         }
         Tally().Made[F.Subject]++;V.Made[F.Subject]++;
         Note(V,EFolkEvent::Made,F.Life.Id,F.Subject);
@@ -2125,6 +2190,7 @@ void FFolkMap::Finish(FSettlement& V,int Slot,FRandomStream& Dice)
     case EFolkAct::Build:{
         const double Yield=Output(F,TradeOfSubstance(F.Subject),EBodyRule::Building);
         V.Beds+=L.HutBeds*Yield;Ran(F,EFolkScale::Yield,Yield);
+        if(Rules->HouseholdBeds)V.Folk[HouseholdOf(V,Slot)].Beds+=float(L.HutBeds*Yield); // the builder's household sleeps in what they build
         break;
     }
     case EFolkAct::Teach:
@@ -2175,6 +2241,19 @@ void FFolkMap::Live(FSettlement& V,FFolkDayPart& Part)
         V.Forage=FMath::Min(V.ForageCap,V.Forage+V.ForageCap*L.ForageRegrowth*(Cover+L.SeedBank)*(1.-Cover));
     }
     V.Beds*=1.-L.ShelterDecayPerYear/DaysPerYear;
+    if(Rules->HouseholdBeds){
+        // Beds belong to households: each holder's beds wear the same way; the village count is their sum.
+        double Sum=0;
+        for(auto& F:V.Folk)if(F.Alive()&&F.Beds>0){F.Beds*=float(1.-L.ShelterDecayPerYear/DaysPerYear);Sum+=F.Beds;}
+        V.Beds=Sum;
+        Homes(V);
+    }
+    // Loose wood grows back toward the habitat's standing wood (its canopy, Habitats.h Trees) while it is warm enough to grow.
+    if(Rules->WoodRegrowth>0&&FMath::IsWithinInclusive(C,MinGrowingC,MaxGrowingC)){
+        const double Stand=Matter::Wood.SamplesPerSite*L.StockPerSample*Rule(V.Zone).Trees;
+        float& Wood=V.Ground[Matter::SubstanceIndex(&Matter::Wood)];
+        if(Wood<Stand)Wood=float(FMath::Min(Stand,Wood+(Stand-Wood)*Rules->WoodRegrowth/DaysPerYear));
+    }
     const double Cover=V.Living?FMath::Min(1.,V.Beds/V.Living):1.;
     const double Spoil=L.SpoilPerDay*(1.-(V.Stored>0?FMath::Min(1.,V.Keep/V.Stored):1.));
     V.Granary*=1.-Spoil;
@@ -2231,7 +2310,8 @@ void FFolkMap::Live(FSettlement& V,FFolkDayPart& Part)
         }
         F.Food*=float(1.-Spoil);
         // Exposure from the day's temperature against shelter; a raised child is kept warm.
-        const double Shield=Cover*L.Insulation+(!Grown&&F.Care?(1.-Cover*L.Insulation)*L.CareWarmth:0.);
+        const double Own=Rules->HouseholdBeds?F.Cover/255.:Cover; // one's own household's beds, or the village share
+        const double Shield=Own*L.Insulation+(!Grown&&F.Care?(1.-Own*L.Insulation)*L.CareWarmth:0.);
         const double Hardy=Scale(F,EFolkScale::Risk);
         const int Cold=FMath::Clamp(F.Cold+FMath::RoundToInt(Chill*(1.-Shield)/Hardy-L.WarmRecovery),0,255);
         Event|=F.Cold<L.ColdAt&&Cold>=L.ColdAt;
@@ -2490,7 +2570,7 @@ bool FFolkMap::Valid() const
             const auto& F=V.Folk[I];
             if(!F.Alive())continue;
             ++Alive;
-            if(F.Life.Id<0||F.Life.Id>=Next||Seen[F.Life.Id]||F.Life.Born>Day||F.Life.Lean<0||!FMath::IsFinite(F.Food)||F.Food<0)return false;
+            if(F.Life.Id<0||F.Life.Id>=Next||Seen[F.Life.Id]||F.Life.Born>Day||F.Life.Lean<0||!FMath::IsFinite(F.Food)||F.Food<0||!FMath::IsFinite(F.Beds)||F.Beds<0)return false;
             Seen[F.Life.Id]=true;
             if(F.Partner>=0&&(F.Partner==I||!V.Folk.IsValidIndex(F.Partner)||!V.Folk[F.Partner].Alive()||V.Folk[F.Partner].Partner!=I))return false;
             if((F.Option!=NoOption&&F.Option>=R.Act.Num())||(F.Days&&F.Option==NoOption)||(F.Known>>Matter::StudyCount))return false;
@@ -2613,6 +2693,7 @@ bool FFolkMap::Restore()
     for(auto& V:Loaded.Villages)for(auto& F:V.Folk)if(F.Alive())for(const auto& M:V.MarksOf(F.Life.Id))
         if(M.Part>=Loaded.Rules->Body.Plans[Loaded.Rules->Plan[F.Kind]].Parts.Num())return false;
     Loaded.Rebuild();
+    if(Loaded.Rules->HouseholdBeds)for(auto& V:Loaded.Villages)Loaded.Homes(V); // cover is derived: rebuilt from the saved beds
     // Until when each holder's memories are felt: derived from the memories themselves.
     for(auto& V:Loaded.Villages){
         TMap<int32,int16> Slots;

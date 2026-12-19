@@ -1,0 +1,8 @@
+{
+  "schemaKind": "GodgameFolkLandV1",
+  "schemaVersion": 1,
+  "$comment": "Homes and land. beds: household = the beds a person builds or makes stand in their own household (a couple shares theirs; a child, or an adult with no beds of their own or a partner's, sleeps under their provider's roof) and each person's warmth reads their household's beds against the people under them; beds pass to the first heir. village = every bed is the village's and warmth reads the village share (the old rule). wood.regrowthPerYear: share of the gap to the habitat's standing wood (Habitats.h Trees, the canopy, x wood samples per site x stock per sample: the stock a village is founded with) that grows back per local year, only on days warm enough to grow; 0 = wood never grows back (the old rule). Stone and other loose ground never grow back: exploring finds more. forage.scale: a site's standing forage times this (1 = the habitat's own; what-if folders use it for scarce or rich land). First-pass numbers.",
+  "beds": "tent",
+  "wood": { "regrowthPerYear": 0.3 },
+  "forage": { "scale": 1 }
+}

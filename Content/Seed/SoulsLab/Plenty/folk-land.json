@@ -1,0 +1,8 @@
+{
+  "schemaKind": "GodgameFolkLandV1",
+  "schemaVersion": 1,
+  "$comment": "Plenty what-if: the default rules on rich land, every site holding twice its habitat's standing forage.",
+  "beds": "household",
+  "wood": { "regrowthPerYear": 0.3 },
+  "forage": { "scale": 2 }
+}

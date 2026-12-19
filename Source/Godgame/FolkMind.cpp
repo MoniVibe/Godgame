@@ -1,5 +1,5 @@
-#include "Soul.h"
 #include "FolkMind.h"
+#include "Soul.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"

@@ -13,6 +13,7 @@
 
 // Ties gate (Godgame.Genesis.FolkTies) and its lab section behind -FolkLab, with the village chronicle
 // behind -FolkChronicle=<village index, kindest or hardest; several joined by +>.
+FString FolkPoleWord(int Axis,bool Positive); // FolkView.cpp
 namespace Biosphere
 {
 namespace
@@ -193,6 +194,7 @@ struct FVillageBook
     TMap<int32,int> Gave,Taught;
     TArray<FString> Bonds; // the season's new friendships, told together at its end
     int BondCount=0;
+    TMap<FString,int> Moved[SoulAxes]; // the year's soul drift in the village per axis and cause (the drift hook's receipts)
     void Line(const FString& S){Text+=S;Text+=TEXT("\n");}
 };
 const TCHAR* SeasonNames[]={TEXT("spring"),TEXT("summer"),TEXT("autumn"),TEXT("winter")};
@@ -232,6 +234,24 @@ void Flush(FVillageBook& C,const FFolkMap& M,const FSettlement& V)
     if(M.Catalogue().Mind.Active)for(const auto& F:V.Folk)if(F.Alive()){const int Md=M.MoodOf(V,F);Sum+=Md;Count++;Low+=Md<=-25;}
     const FString Mood=Count?FString::Printf(TEXT(" Mood: %.0f on average, %d low."),Sum/Count,Low):FString();
     C.Line(FString::Printf(TEXT("  Most regarded: %s. %s. Living: %d.%s"),S.IsEmpty()?TEXT("nobody yet"):*S,*Faith,V.Living,*Mood));
+    // At the year's end: the village's mean soul per axis, and what moved it most this year (summed drift receipts / living).
+    if(C.Season%4==3){
+        double Sum_[SoulAxes]{};int N=0;
+        for(const auto& F:V.Folk)if(F.Alive()){N++;for(int A=0;A<SoulAxes;A++)Sum_[A]+=F.Soul.Q[A];}
+        FString Means;
+        for(int A=0;A<SoulAxes;A++)Means+=FString::Printf(TEXT("%s%s %+.0f"),A?TEXT(", "):TEXT(""),*FolkPoleWord(A,true).ToLower(),N?Sum_[A]/N:0.);
+        int Best=-1,BestSum=0;
+        for(int A=0;A<SoulAxes;A++){int Sx=0;for(const auto& K:C.Moved[A])Sx+=K.Value;if(FMath::Abs(Sx)>FMath::Abs(BestSum)){BestSum=Sx;Best=A;}}
+        FString What;
+        if(Best>=0){
+            TArray<TPair<FString,int>> Causes;for(const auto& K:C.Moved[Best])Causes.Add({K.Key,K.Value});
+            Causes.Sort([](const TPair<FString,int>& X,const TPair<FString,int>& Y){return FMath::Abs(X.Value)>FMath::Abs(Y.Value);});
+            FString Leading;for(int K=0;K<FMath::Min(3,Causes.Num());K++)Leading+=FString::Printf(TEXT("%s%s %+d"),K?TEXT(", "):TEXT(""),*Causes[K].Key,Causes[K].Value);
+            What=FString::Printf(TEXT(" Most moved this year: %s, by %+.1f a head (%s)."),*FolkPoleWord(Best,BestSum>0),FMath::Abs(BestSum)/double(FMath::Max(1,N)),*Leading);
+        }
+        C.Line(FString::Printf(TEXT("  Souls at the year's end (mean, +1000 at the first pole): %s.%s"),*Means,*What));
+        for(auto& Mv:C.Moved)Mv.Reset();
+    }
     C.Gifts=C.Lessons=C.BondCount=0;C.Gave.Reset();C.Taught.Reset();C.Bonds.Reset();
 }
 void Tell(FVillageBook& C,const FFolkMap& M,const FSettlement& V,const FFolkEvent& E)
@@ -349,6 +369,10 @@ void RunLab(FFolkMap& M,int Goal,FTiesRun& R,FVillageBook* Chronicle,bool Watch=
             if(F.Food<=0&&!F.Tools&&!F.Baskets)return;
             M.Later(V,[&,K=int64(&V-M.Villages.GetData())<<32|F.Life.Id,H=FHeld{F.Food,F.Tools,F.Baskets}]{Held.Add(K,H);});
         };
+        if(Chronicle)M.Drifted=[&M,Chronicle](const FSettlement& V,const FFolk&,int Row,int32,int Axis,int Delta,int){
+            if(int(&V-M.Villages.GetData())!=Chronicle->Village)return; // the chronicle's village only: per-village state
+            Chronicle->Moved[Axis].FindOrAdd(Row>=0?M.Catalogue().Mind.Memories[Row].Cause:FString(TEXT("upbringing")))+=Delta;
+        };
         M.Told=[&](const FSettlement& V,const FFolkEvent& E){
             const int Index=int(&V-M.Villages.GetData());
             if(Chronicle&&Chronicle->Village==Index)Tell(*Chronicle,M,V,E);
@@ -413,7 +437,7 @@ void RunLab(FFolkMap& M,int Goal,FTiesRun& R,FVillageBook* Chronicle,bool Watch=
     }
     R.MsPerDay=(FPlatformTime::Seconds()-T0)*1000./FMath::Max(1,Goal);
     if(Chronicle&&M.Villages.IsValidIndex(Chronicle->Village))Flush(*Chronicle,M,M.Villages[Chronicle->Village]);
-    M.Dying=nullptr;M.Told=nullptr;
+    M.Dying=nullptr;M.Told=nullptr;M.Drifted=nullptr;
     R.Days=M.Day;R.Living=M.Living();R.Stats=M.Stats;
     // i.
     for(const auto& P:Held){

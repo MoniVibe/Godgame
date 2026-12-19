@@ -121,6 +121,9 @@ struct FFolkRules
     FFolkSheet Sheet; // folk-stats.json: the stat sheet and callings; read by the view and the life story only
     uint8 Plan[FFolkCaps::Kinds]{};      // body plan of each kind
     uint8 NameTable[FFolkCaps::Kinds]{}; // name table of each kind
+    // Homes and land (folk-land.json): beds held by households and read per person, or the village's pool (the old rule); wood
+    // regrowth toward the habitat's standing wood, share of it per local year.
+    bool HouseholdBeds=false;double WoodRegrowth=0,ForageScale=1; // ForageScale: a site's standing forage times this (what-ifs of scarce or rich land)
     int Day=-1,Surplus=-1,Asked=-1,Orphan=-1,Courted=-1; // situations (courted is optional: without it a courtship is offered as before)
     TArray<EFolkAct> Act;
     TArray<int8> Need; // the need row whose level scales each option's worth, -1 none (full urgency)
@@ -150,6 +153,7 @@ struct FFolk
     FResident Life;
     int32 Father=0;
     float Food=0; // own pantry
+    float Beds=0; // beds this person holds for their household (folk-homes.json beds "household"); 0 when beds are the village's
     FSoul Soul;
     FSoul Born; // the soul they were born with (nature); Soul - Born is what life added, the sum of their drift events. Children inherit from Born
     uint32 Known=0; // bit per Matter::Studies index
@@ -168,6 +172,7 @@ struct FFolk
     uint8 Pick=255,Runner=255,Reason=uint8(ESoulReason::NoOptions); // receipt: option ids (255 none) and ESoulReason
     uint8 Mouths=0,Feeding=0; // dependants' rations drawn on this pantry yesterday and today, in tenths of a ration
     uint8 Kind=0;                          // folk-kinds.json row
+    uint8 Cover=255;                       // derived, not saved: the share of their household with a bed (x255), rebuilt each day and on restore
     uint8 Genes[FFolkCaps::Genes][2]{};    // copy 0 from the mother, copy 1 from the father; read only at conception
     static constexpr uint8 BodyFlag=16;    // in Flags: the person has marks in the village list (the village's Bodies hold what they can do)
     static constexpr uint8 TieFlag=32;     // in Flags: the person holds stored ties in the village list
@@ -330,6 +335,8 @@ struct FFolkMap
     void Remember(FSettlement& V,int Slot,int Row,int32 About,int Feeling);
     void Drift(FSettlement& V,int Slot,int Row,int32 About);   // the row's soul drift, when its repeat gate is met
     void Upbring(FSettlement& V,int Raiser,int Child);           // a raising day nudges the child toward the raiser's current soul
+    void Homes(FSettlement& V) const; // each person's Cover from their household's beds and members (household beds only)
+    int HouseholdOf(const FSettlement& V,int Slot) const; // the slot whose beds the person sleeps under (themselves, partner pair's lower slot, or their provider's)
     void Meters(FSettlement& V,int Slot,bool& Event); // daily (Live): meters rise and household eases land; a crossed wake wakes a decision
     // Ties. Regard is the derived kinship base plus the stored event part, faded to today. Target is packed (TieTarget);
     // Hint is the target person's slot if known (-1 looks it up from the store or the ledger).
