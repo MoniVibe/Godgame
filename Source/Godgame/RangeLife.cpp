@@ -254,7 +254,11 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year,con
         FRandomStream Dice(Key+uint32(++Step)*0x9e3779b9u);
         const double Capacity=Founders*R.StorageSteps;
         Grass=FMath::Min(Capacity,Grass+Capacity*R.Regrowth*(Cover()+R.SeedBank)*(1.-Cover())*(1.-R.SeedBank*Dry));
-        Trail.Forage(*this,Key);
+        const double Cycle=FMath::Fmod(Origin/Year+double(Step)/R.StepsPerYear,1.)*Pasture.StepsPerYear;
+        const int Base=FMath::FloorToInt(Cycle);
+        const int Month=(Base+Pasture.StepsPerYear)%Pasture.StepsPerYear;
+        Trail.Forage(*this,Key,FMath::Lerp(Route.SunCycle[Month],
+            Route.SunCycle[(Month+1)%Pasture.StepsPerYear],Cycle-Base));
         const double Date=Origin+Step*Year/R.StepsPerYear;
         Herd.Reset();
         for(int I=0;I<Elk.Num();I++)if(Elk[I].Alive())Herd.Add(I);
@@ -915,7 +919,8 @@ void AGenesis::RecordEncounter()
     const double Meal=FMath::Min(L.Grass,D.Grazed+D.HerdGrazed);
     L.Grass-=Meal;L.Rations+=Meal;
     // Capture attribution before any death clears a resident's id.
-    TArray<int,TInlineAllocator<FFirstDay::Capacity>> Identity;
+    TArray<int> Identity;
+    Identity.Reserve(D.Count);
     for(int I=0;I<D.Count;I++){
         const auto& A=D.Life[I];
         const bool Pack=D.Hunter(I);

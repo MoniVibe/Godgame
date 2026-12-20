@@ -1,5 +1,6 @@
 #include "Genesis.h"
 #include "SmallGame.h"
+#include "TrailHabitat.h"
 
 namespace Biosphere
 {
@@ -52,7 +53,7 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
     const int Count=Small.Num();
     FRandomStream Dice(Key^uint32(L.Step)*0x9e3779b9u^0x4af891d3u);
     Moves.Reset();Moves.AddDefaulted(Count+L.Wolves.Num());
-    double Size[TrailLaw.Places]{};
+    TArray<double,TInlineAllocator<TrailLaw.Places>> Size;Size.SetNumZeroed(Count);
     for(int I=0;I<Count;I++){
         const auto& A=Small[I];
         if(!A.Alive())continue;
@@ -158,7 +159,7 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
     }
     // Animals outside the chase walk to a remembered patch or explore
     // towards home. Never change an already solved contact trajectory.
-    bool Pursued[TrailLaw.Places]{};
+    TArray<uint8,TInlineAllocator<TrailLaw.Places>> Pursued;Pursued.SetNumZeroed(Count);
     for(const auto& M:Moves)if(M.Target>=0)Pursued[M.Target]=true;
     for(int I=0;I<Count;I++){
         const auto& A=Small[I];
@@ -283,8 +284,9 @@ void FTrail::Pass(FRangeLife& L,uint32 Key,double To)
 
 // A living parent pays from its own reserves. Vacancies stay empty when
 // no fed adult survives. Small grazers and elk debit the same grass.
-void FTrail::Forage(FRangeLife& L,uint32 Key)
+void FTrail::Forage(FRangeLife& L,uint32 Key,double LocalSeason)
 {
+    Season=LocalSeason;
     FRandomStream Dice(Key^uint32(L.Step)*0x85ebca6bu);
     const auto& Souls=FFaunaSouls::Shared();
     auto Cost=[](const FTrailAnimal& A){return TrailLaw.Cost(A.Stride)*RelativeBuild(A.Trait);};
@@ -294,23 +296,22 @@ void FTrail::Forage(FRangeLife& L,uint32 Key)
         FVector2D::DistSquared(Position(I),Small[I].Feeding)<=FMath::Square(Habit.PersonalSpaceM))++Returns;
     // Grazers sharing a patch divide its browse. Count once before
     // feeding so siblings cannot each eat the whole patch.
-    constexpr double Length=TrailLaw.FrontM+TrailLaw.RearM,Width=RangeRules.TrailWidthM;
-    constexpr int Across=int(Width/TrailLaw.RoamM)+1,Along=int(Length/TrailLaw.RoamM)+1;
-    int Patch[TrailLaw.Places]{},Mouths[Across*Along]{};
+    const auto& H=TrailHabitat;
+    int Mouths[FTrailHabitat::Patches]{},Neighbours[FTrailHabitat::Patches]{};
+    TArray<int,TInlineAllocator<TrailLaw.Places>> Patch;Patch.SetNumZeroed(Small.Num());
     for(int I=0;I<Small.Num();I++){
         const auto& A=Small[I];
-        if(!A.Alive()||A.Hunter)continue;
-        const auto At=Ground(Position(I));
-        const int X=FMath::Clamp(int(Along*(At.X+TrailLaw.RearM)/Length),0,Along-1);
-        const int Y=FMath::Clamp(int(Across*(At.Y+Width*.5)/Width),0,Across-1);
-        Patch[I]=X*Across+Y;
+        if(!A.Alive())continue;
+        Patch[I]=H.Patch(Ground(Position(I)));
+        ++Neighbours[Patch[I]];
+        if(A.Hunter)continue;
         ++Mouths[Patch[I]];
     }
     for(int I=0;I<Small.Num();I++){
         auto& A=Small[I];
         if(!A.Alive()||A.Hunter)continue;
-        const double Need=TrailLaw.Browse*RelativeBuild(A.Trait);
-        const double Meal=FMath::Min(L.Grass,FMath::Min(Need,TrailLaw.Browse/Mouths[Patch[I]]));
+        const double Need=TrailLaw.Browse*RelativeBuild(A.Trait)/H.Fit(A,Patch[I]);
+        const double Meal=FMath::Min(L.Grass,FMath::Min(Need,TrailLaw.Browse*H.Yield(Patch[I],Season)/Mouths[Patch[I]]));
         L.Grass-=Meal;L.Rations+=Meal;
         if(Meal>0&&float(Meal/Need)*Web.HareStart>=Cost(A)&&A.Food<Web.Reproduce+Cost(A)){
             A.FedStep=L.Step;A.Feeding=Ground(Position(I));
@@ -339,7 +340,7 @@ void FTrail::Forage(FRangeLife& L,uint32 Key)
             Parent->Food-=Gift;A.Food+=Gift;A.Mentor=Parent->Id;++Gifts;
         }
     }
-    TArray<int,TInlineAllocator<TrailLaw.Places>> Parents[2],Free;
+    TArray<int,TInlineAllocator<TrailLaw.Places>> Parents,Free;
     for(int I=0;I<Small.Num();I++){
         auto& A=Small[I];
         if(A.Alive()){
@@ -361,13 +362,15 @@ void FTrail::Forage(FRangeLife& L,uint32 Key)
                         // Only recent use of a patch is known, never the next
                         // position or identity of an animal that fed here.
                         auto Goal=Path.Fleeing?Path.At(Seconds):Path.Start;
-                        if(A.Hunter&&!Path.Fleeing&&!Young){
+                        if(!Path.Fleeing&&!Young){
                             const auto Here=Path.At(Seconds);
                             double Best=0;
-                            for(int P=0;P<Across*Along;P++)if(Mouths[P]){
-                                const FVector2D Centre{(P/Across+.5)*Length/Along-TrailLaw.RearM,
-                                    (P%Across+.5)*Width/Across-Width*.5};
-                                const double Signal=Mouths[P]*(1.-FVector2D::DistSquared(Here,Centre)/FMath::Square(NurseryLaw.WatchM));
+                            for(int P=0;P<H.Patches;P++){
+                                const auto Centre=H.Centre(P);
+                                const double Distance=FVector2D::DistSquared(Here,Centre);
+                                if(Distance>=FMath::Square(NurseryLaw.WatchM))continue;
+                                const double Supply=A.Hunter?double(Mouths[P]):H.Yield(P,Season)/(1+Mouths[P]);
+                                const double Signal=Supply*H.Fit(A,P)*(1.-Distance/FMath::Square(NurseryLaw.WatchM));
                                 if(Signal>Best){Best=Signal;Goal=Centre;}
                             }
                         }
@@ -378,31 +381,36 @@ void FTrail::Forage(FRangeLife& L,uint32 Key)
         }
         // Unclaimed remains decay here, before the slot can be inherited.
         if(!A.Alive()){A.Food=0;Free.Add(I);}
-        else if(L.Step-A.Born>=TrailLaw.MatureSteps&&CanRaise(A))Parents[A.Hunter].Add(I);
+        else if(L.Step-A.Born>=TrailLaw.MatureSteps&&CanRaise(A))Parents.Add(I);
     }
     Moves.Reset();Seconds=0;
-    for(int I:Free){
-        const bool Hunter=Small[I].Hunter;
-        const auto& Adults=Parents[Hunter];
-        if(Adults.IsEmpty())continue;
-        auto& Parent=Small[Adults[Dice.RandRange(0,Adults.Num()-1)]];
-        if(!CanRaise(Parent))continue;
-        // As in the plot, one parent supplies the young's food and soul.
-        if(Dice.FRand()>=Parent.Food/Web.Reproduce)continue;
+    // Only the adults present before births can reproduce this interval.
+    // Each pays from reserves. Neighbours compete for room to rear young.
+    for(int I:Parents){
+        auto& Parent=Small[I];
+        const int Site=H.Patch(Parent.Home);
+        const double Pressure=1.+H.Crowding*FMath::Max(0,Neighbours[Site]-int(Site==Patch[I]));
+        if(Dice.FRand()>=H.BirthChance*Parent.Food/(Web.Reproduce*Pressure))continue;
+        ++Neighbours[Site];
         Parent.Food-=TrailLaw.BirthCost+Web.YoungEnergy;
-        auto& A=Small[I];A=FTrailAnimal{};A.Hunter=Hunter;A.Id=Next++;
+        FTrailAnimal A{};
+        A.Hunter=Parent.Hunter;A.Id=Next++;
         A.Parent=Parent.Id;A.Born=L.Step;A.Food=Web.YoungEnergy;
         A.Home=Parent.Home;
         A.Stride=MutateBuild(Parent.Stride,Key^A.Id^0xc1279badu);
         InheritBody(Parent.Trait,Parent.Marks,Key^A.Id,A.Trait,A.Marks);
         A.Male=Dice.FRand()<Pasture.MaleShare;
-        A.Soul=FFaunaSouls::Shared().Child(TrailKind(Hunter),Parent.Soul,Parent.Soul,Dice);
+        A.Soul=FFaunaSouls::Shared().Child(TrailKind(A.Hunter),Parent.Soul,Parent.Soul,Dice);
+        // Finish reading Parent before Add can relocate the array.
+        if(Free.IsEmpty())Small.Add(A);
+        else Small[Free.Pop(EAllowShrinking::No)]=A;
     }
 }
 
 bool FTrail::Valid(const FRangeLife& L)const
 {
-    if(Small.Num()!=TrailLaw.Places||(!Moves.IsEmpty()&&Moves.Num()!=Small.Num()+L.Wolves.Num())||
+    if(Small.Num()<TrailLaw.Places||Small.Num()>=Next||Arrivals<0||Departures<0||Arrivals>Next-1-TrailLaw.Places||
+        (!Moves.IsEmpty()&&Moves.Num()!=Small.Num()+L.Wolves.Num())||
         Scavenges<0||Returns<0||Gifts<0||!FMath::IsFinite(Scavenged)||Scavenged<0||
         Next<=0||Losses<0||PackKills<0||OtherKills<0||!FMath::IsFinite(PackMeals)||PackMeals<0||
         !FMath::IsFinite(Seconds)||Seconds<0||Seconds>TrailEndS)return false;
@@ -429,7 +437,7 @@ bool FTrail::Valid(const FRangeLife& L)const
            !FMath::IsFinite(M.StartS)||M.StartS<0||M.StartS>M.Until||(M.StartS>0&&!M.Fleeing&&!Trip)||
            M.Id<0||(Owner>0&&M.Id!=Owner)||(M.Target>=0&&!M.Id)||M.Meal<0||M.Meal>=Next)return false;
     }
-    return int64(Alive.Num())+Losses+PackKills+OtherKills==Next-1;
+    return int64(Alive.Num())+Losses+PackKills+OtherKills+Departures==Next-1;
 }
 // GRA7 drew a body from the resident id and held no family or site memory.
 void FTrail::Families(FArchive& Ar,bool Legacy)
@@ -459,8 +467,8 @@ FArchive& operator<<(FArchive& Ar,FTrail& T)
         if(Ar.IsLoading())Items.SetNum(N);
         for(auto& M:Items)Ar<<M;
     };
-    Rows(T.Small,TrailLaw.Places);
-    if(!Ar.IsError())Rows(T.Moves,TrailLaw.Places+RangeRules.PackSize*RangeRules.PackCount);
+    Rows(T.Small,TrailHabitat.SaveRows);
+    if(!Ar.IsError())Rows(T.Moves,T.Small.Num()+RangeRules.PackSize*RangeRules.PackCount);
     return Ar;
 }
 }

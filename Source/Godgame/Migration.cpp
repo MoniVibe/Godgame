@@ -183,6 +183,12 @@ void FRangeMap::Build(const AGenesis& P,bool Incremental)
                 // A coprime stride scatters siblings across lanes without an ID table.
                 Route.RankStride=FMath::Max(1,Route.Members/R.Columns);
                 while(FMath::GreatestCommonDivisor(Route.RankStride,Route.Members)!=1)++Route.RankStride;
+                const int World=P.ActiveWorld;
+                for(int Month=0;Month<Pasture.StepsPerYear;++Month){
+                    const double Day=P.Poses[World].YearDays*Month/Pasture.StepsPerYear;
+                    Route.SunCycle[Month]=Aurum::Evaluate(P.SolarWorlds[World],P.StarMassSolar,
+                        Day-Pref.GreenupDays,P.Tilts[World]).Season*Route.Nodes.Last().Z;
+                }
                 Tracks.Add(MoveTemp(Route));
             }
         }
@@ -215,7 +221,9 @@ void FRangeMap::Build(const AGenesis& P,bool Incremental)
         auto& Neighbours=Junctions[I];
         Neighbours.Reset();
         Neighbours.Add(I); // prefer the home range, then the shorter walk on a tie
-        for(const auto& Leg:Legs)Neighbours.Add(Leg.Value);
+        auto& Gaps=Tracks[I].GapKm;
+        Gaps.Reset();Gaps.Add(0.);
+        for(const auto& Leg:Legs){Neighbours.Add(Leg.Value);Gaps.Add(Leg.Key);}
     }
     UE_LOG(LogTemp,Display,TEXT("Ranges seed=%d sectors=%d corridors=%d"),Seed,Grid.Num(),Tracks.Num());
     Draft.Reset();
