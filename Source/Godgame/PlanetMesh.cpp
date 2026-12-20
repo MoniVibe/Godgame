@@ -1015,13 +1015,14 @@ static void DrawSmall(Planet::FChunk& Life,const Biosphere::FAnimal& A,FVector O
     const FVector Ahead=FVector::VectorPlaneProject(A.Heading,Ground).GetSafeNormal();
     const FVector Up=Down?Ground.RotateAngleAxis(90.,Ahead):Ground;
     const FVector Side=Up^Ahead;
-    const double Size=(A.Hunter?Scale/Foraging.HunterScale:Scale/Foraging.GrazerScale)*A.BuildScale();
     if(A.Mode!=ELocomotion::Land){
+        const double RigSize=Scale/SmallScale(A.Hunter)*A.BuildScale();
         const double Lift=FMath::Max(0.,SeaRadiusM-A.Position.Size()-A.DepthM);
         const double Offset=A.Mode==ELocomotion::Flyer?0.:A.Hunter?.30:A.Activity==EActivity::Hide?.025:.21;
-        AnimalSkin::DrawCoast(Life,A,A.Position-Origin+Ground*(A.DepthM+Lift+Offset),Ahead,Up,Size,Seconds,Distant,Rig,Path,Bones,Injury,Level);
+        AnimalSkin::DrawCoast(Life,A,A.Position-Origin+Ground*(A.DepthM+Lift+Offset),Ahead,Up,RigSize,Seconds,Distant,Rig,Path,Bones,Injury,Level);
         return;
     }
+    const double Size=Scale*(A.Hunter?Foraging.HunterMesh:Foraging.GrazerMesh);
     const double Chew=A.Activity==EActivity::Feed?.5+.5*FMath::Cos(Seconds*12.+A.Id):0.;
     const double Listen=FMath::Sin(Seconds*4.+A.Id)*(A.Activity==EActivity::Watch?.95:.38);
     const bool Still=A.Activity==EActivity::Watch||A.Activity==EActivity::Rest||A.Activity==EActivity::Feed;
