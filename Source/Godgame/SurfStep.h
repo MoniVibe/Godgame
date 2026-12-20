@@ -132,7 +132,7 @@ struct FSurfStep
             M.Danger=Source;
             M.Fear=Peak;
             if(Old<Surf.Look|| (Old<Surf.Panic&&Peak>=Surf.Panic))
-                M.Delay=1+int((A.Id*17+A.Temper+S.Ticks)%Surf.NoticeTicks);
+                M.Delay=1+int((A.Id*17+uint32(A.Soul[ESoulAxis::Bold]+1000)+S.Ticks)%Surf.NoticeTicks);
         }
         if(M.Fear<Surf.Look){M.Delay=0;A.Alarm=0;return;}
         A.Alarm=uint8(FMath::CeilToInt(M.Fear*Habit.AlertTicks));

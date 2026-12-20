@@ -311,7 +311,7 @@ struct FHerdSkins
         FVector Base,FVector X,FVector Y,FVector Z,double View,float Young,const FHide& Hide,int& ReviewCount) const{
         if(!Ready)return false;
         const auto& R=HerdArt;
-        const bool Rack=!A.Wolf&&Young==0&&(Actor?Actor->Crown>0:Biosphere::RangeRules.AdultCrown(A.Id,A.Scale)>0);
+        const bool Rack=!A.Wolf&&Young==0&&(Actor?Actor->Crown>0:A.Crowned);
         const int ModelId=A.Wolf?Hunter:Rack?Crowned:Grazer;
         const auto& Model=Models[ModelId];
         const double NearLimit=Actor&&Actor->Head>.5?R.FeedingDetailM:R.NeighbourM;

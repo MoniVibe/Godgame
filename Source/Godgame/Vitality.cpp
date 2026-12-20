@@ -276,9 +276,9 @@ void AGenesis::DrawBodyBook(AHearthHUD& Hud,int W,int H)
             for(const auto& K:Route.Kin)if(K.Parent==FamilyRoot&&K.Born<=SystemDays){
                 Story.Add({K.Born,FString::Printf(TEXT("Calf %03d was born"),K.Slot+1),false});
                 if(K.Lost>0&&K.Lost<=SystemDays)
-                    Story.Add({K.Lost,FString::Printf(TEXT("%s took calf %03d"),K.Cause==ELoss::None?TEXT("Death"):K.Cause==ELoss::Drought?TEXT("Drought"):TEXT("Predators"),K.Slot+1),true});
+                    Story.Add({K.Lost,FString::Printf(TEXT("%s took calf %03d"),LossName(K.Cause),K.Slot+1),true});
             }
-            if(Dead)Story.Add({Mark->DeathDay,FString::Printf(TEXT("%s took elk %03d"),Mark->Cause==ELoss::None?TEXT("Death"):Mark->Cause==ELoss::Drought?TEXT("Drought"):TEXT("Predators"),FamilyRoot+1),true});
+            if(Dead)Story.Add({Mark->DeathDay,FString::Printf(TEXT("%s took elk %03d"),LossName(Mark->Cause),FamilyRoot+1),true});
             Story.StableSort([](const FEntry& A,const FEntry& B){return A.When<B.When;});
             while(Story.Num()>3){
                 int Drop=Story.IndexOfByPredicate([](const FEntry& E){return !E.Loss;});

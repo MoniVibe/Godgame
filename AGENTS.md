@@ -1,6 +1,6 @@
 # Godgame guide for agents
 
-Unreal Engine 5.8, C++, one module in `Source/Godgame`. `README.md` is the running record of every feature, its controls and its measured results. This file holds the vision and the laws; change them here only.
+Unreal Engine 5.8, C++, one module in `Source/Godgame`. `README.md` is the running record of every feature, its controls and its measured results. This file holds the vision and the laws; change them here only. `HANDOFF.md` holds where the work stands, what is in flight, what comes next and who has custody of each lane.
 
 ## What the game is (owner, 2026-12-19)
 
@@ -91,8 +91,9 @@ Tests are Unreal automation tests named `Godgame.Genesis.*` and run headless on 
 
 - Headless only. Never open a visible editor or game window, never send real mouse or key input, never capture the desktop. Tests use `-nullrhi`; films use `Tools\capture.py`, which renders offscreen.
 - Where things live: the game's home is `C:\dev\Godgame\`. `Godgame\` inside it is this repository, the main checkout. `FirstLight\` (the packaged Windows player), `Tide\` and `Radiation\` (films, stills and measurements) sit beside it; the README and `Tools\capture.py` reach them with `../`, so they must stay beside every checkout.
-- One writer per checkout. A second builder lane, when one runs, is a git worktree beside the main checkout (`C:\dev\Godgame\Godgame-view\`) with its own `Intermediate`, `Binaries` and `Saved`; only the main Claude session creates or removes it. Never copy those folders between checkouts.
+- One writer per checkout, one lane per field. The main checkout holds the villagers' simulation (`Folk*`, `Soul.*`). Other lanes are git worktrees beside it, each with its own `Intermediate`, `Binaries` and `Saved`: `C:\dev\Godgame\Godgame-view\` for the close view (`FolkNear*`, the view hooks of `FolkView.cpp`, `Genesis.*`, `HearthCapture.cpp`, `Tools\capture.py`) and `C:\dev\Godgame\Godgame-fauna\` for the animals (`RangeLife.*`, `FirstDay.*`, `Ecology.*`, `Vitality.*`). Only the main Claude session creates or removes a worktree. Never copy those folders between checkouts, and never edit another lane's files: say what you need from it.
 - Always build with `-WaitMutex`, so two lanes never compile at once. Before starting an Unreal process, check that at least 4 GB of memory is free and wait if not.
+- Lanes share one PC, so a timing is only a measurement when nothing else builds or tests. The cost checks (`FolkLaw.DayBudgetMs`, `DayWorkBudgetMs`) fail under another lane's load even when the work is identical: before believing a cost number or a failed budget, confirm no other `UnrealEditor-Cmd`, `cl` or `link` ran during it, and compare the control arm (if the old rules slowed by the same factor, it was the machine).
 - Literal absolute paths in every command that writes, moves or deletes. No `~`, `%TEMP%`, `$env:`, relative paths or globs as write targets.
 - Git: the main Claude session merges, pushes and cleans up. A worker commits on the branch it was given and does nothing else in git.
 - Match the code already here: plain structs in `namespace Biosphere`, law structs with units in comments, no new frameworks or plugins.

@@ -368,6 +368,8 @@ public:
     void TickFolkNear(float Dt);
     void RenderFolkNear();
     void DrawFolkNear(Illumination::FSheet& UI,float LegendLeft,float LegendRight);
+    float DrawFolkHistory(Illumination::FSheet& UI,float X,float Y,float Bottom); // the village's history panel; its right edge
+    void DrawFolkTable(Illumination::FSheet& UI,float Left,float Top,float Bottom); // all villages: the table and the planet's dots
     Biosphere::FFolkNearFit FitFolkNear() const;
     FIntPoint FolkFitScreen{0,0};             // screen size the close view was last fitted to
     void EnterFolkClose(bool Doing);          // fit the close view to the village and the open screen; Doing: colour by what people do
@@ -389,6 +391,19 @@ public:
     uint8 FolkStat=0;
     uint8 FolkSoulAxis=0;                     // the soul axis colour by soul shows (K steps)
     bool FolkSoulShown=false;                 // the village soul panel (M), in the stories' place
+    bool FolkHistoryShown=false;              // the village's history panel (Z)
+    bool FolkTableShown=false;                // all villages at a glance (T): the table and the villages coloured on the planet
+    uint8 FolkMeasure=1;                      // the measure the table sorts and colours by (Q steps; EFolkMeasure)
+    bool FolkMeasureUp=false;                 // the table lowest first (X)
+    double FolkTableAt=-1;                    // real time the table was last counted
+    TArray<TPair<FBox2D,int>> FolkTableHits;  // the table's rows and the planet's dots as last drawn (pixels), and their village
+    FBox2D FolkTableBox=FBox2D(ForceInit);    // the table's card as last drawn (pixels): the wheel scrolls it
+    int FolkTableFirst=0;                     // the first row shown
+    TArray<TPair<double,int>> FolkRateLog;    // each frame's time and the days lived in it, over the last RateWindowSeconds
+    double FolkRateAchieved=0;                // local days per real second actually lived over that window
+    bool FolkBudgetBound=false;               // the last frame's days were cut by DayBudgetMs
+    double FolkDayCarry=0;                    // the part of a day the fast rates owe the next frame
+    int32 FolkRateDay=-1;                     // the folk map's day when the rate was last measured
     bool FolkCardSoul=false;                  // the card shows the soul sheet instead of the stat sheet (Y)          // the stat colour by stat shows (folk-stats.json row); N steps it
     void ShowFolkCircle(int Circle);          // fit the close view to a circle's members (follow lets go)
     float FolkStoriesRightU=0;                // design units: the stories panel's right edge as last drawn (0: none)

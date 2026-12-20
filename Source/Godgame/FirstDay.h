@@ -2,6 +2,7 @@
 #include "Migration.h"
 #include "Ecology.h"
 #include "Soul.h"
+#include "Fauna.h"
 
 namespace Biosphere
 {
@@ -22,8 +23,8 @@ struct FDayRules
     double GenePerFood=1,Backup=.56,AdultPower=.26;
     double SizeBias=1.8,LimpBias=3.1,DistanceCost=.10,NumbersCost=.44,Fixation=.46;
     double Drift=.21,CalfPace=2.51,Press=.86,AdultHide=.34;
-    int FlightWorth=535,CoverWorth=545,StandWorth=560,CompanyBonus=42,InjuryCost=240;
-    int DefenceBonus=95,PackRisk=54,FleeWorth=460;
+    // Worth modifiers on the elk-alarm rows of fauna-souls.json, thousandths.
+    int CompanyBonus=42,InjuryCost=240,DefenceBonus=95,PackRisk=54;
     double Sunrise=.24,Dark=.02,WatchM=15,NightM=9,GuardM=2.1,ReachM=1.15;
     // Local distances and elevation in m, speeds in m/s and arcs in degrees.
     int GridRadius=26;
@@ -42,9 +43,11 @@ struct FDayRules
     double MilkRate=.078,BiteRate=.095,Metabolism=.014,MilkYield=.78,BrowseBite=.18;
     double Hungry=.59,Full=.86,SleepAt=.73,WakeAt=.12,Fatigue=.034,Recovery=.082;
     double FirstSteps=1.6,HeadRate=3,LearnRate=.28,ChaseCost=.035;
-    double CalfFood=.35,DamFood=.81,HuntAt=.66,WolfFood=.82,WolfGap=.055;
+    double CalfFood=.35,DamFood=.81,WolfFood=.82; // starting food of a young, of the best-fed adult, of a wolf
     double TurnRadiansPerS=8,MilkDip=.18,WatchOffsetM=1.3;
     double FillDistance=10000,FillTilt=.46; // Off-camera light, in apparent disc radii.
+    // Framing of the opening shot: the followed young sits at the origin, its
+    // mother at DamStart and arriving wolves at the den, PackSpacing apart.
     FVector2D DamStart={.85,.3},Den={-12.4,-2.3},PackSpacing={-1.1,4.6};
 };
 inline const FDayRules NurseryLaw{};
@@ -81,10 +84,12 @@ struct FDayPlant
 struct FDayCell {double Z=0,Depth=0;};
 struct FDayObstacle {FVector2D Point;double Radius=0;};
 enum class EBreak:uint8 { None,Guard,Crowd,Wind,Full,Ward };
+// A three-axis view (bold, law, good) of a stored soul, scored by the shared
+// policy. Animals decide on their whole FSoul; this view is kept for older checks.
 struct FDaySoul
 {
-    // SoulSketcher bold, law and good axes in signed thousandths. Scored by the shared policy.
     int Bold=0,Order=0,Care=0;
+    static FDaySoul Of(const FSoul& S){return {S[ESoulAxis::Bold],S[ESoulAxis::Law],S[ESoulAxis::Good]};}
     int Score(int Worth,int Courage,int Cohesion,int Kindness) const;
 };
 // Contact ranges in metres, action times in seconds. One record per transition.
@@ -103,7 +108,6 @@ struct FChargeLaw
     // except for temperament (signed thousandths) and contact power.
     double RunUpM=.76,MinMps=1.7,MaxMps=4.6,Heading=.81,PowerAtCap=1.12;
     double Wind=.49,Footing=.64,MinCrown=.48,HeadDip=.67;
-    int StandBold=160;
 };
 inline constexpr FChargeLaw ChargeLaw{};
 // Grip power is the supported volume fraction per unit of jaw strength.
@@ -145,7 +149,13 @@ struct FSubject
     int Target=-1;
     FVector2D LastKnown{0,0};
     double Trace=0,Travel=0,Practice=0,LastSpeed=0,BiteDelay=0,MeatEaten=0;
-    FDaySoul Soul;
+    FSoul Soul; // the animal's stored soul, copied from its range or plot record
+    // Bonds and age, from the records: Mother is the day index of a young's
+    // mother, Ward the nearest living young whose mother this is (each step),
+    // Pack the range pack of a wolf. Learned is how well a newborn walks.
+    int Mother=-1,Ward=-1,Pack=-1;
+    bool Young=false;
+    double Learned=1;
     int Slot=-1,Quarry=-1,PlotSlot=-1;
     double Conceal=0,Brush=0;
     FAnimalFocus Focus;
@@ -175,12 +185,33 @@ struct FSubject
     const FContactRule& Attack() const{return Act==EAct::Charge?ChargeRule:Act==EAct::Seize?GripRule:Jaw>0?BiteRule:KickRule;}
     bool Seen=false,Heard=false;
 };
+// Who enters the day, read from its record: kind, age, bonds, body and soul.
+struct FDayEntrant
+{
+    int Slot=INDEX_NONE;   // range slot (wolves after the elk)
+    bool Hunter=false;
+    int Pack=-1;           // range pack of a wolf
+    int AgeSteps=0;        // range steps since birth
+    FSoul Soul;
+    FVector2D At{0,0},Facing{1,0};
+    double Scale=1,Food=0,Stride=0,Blood=1;
+    float Crown=0,Thrift=0;
+    FVitalBody Body;
+};
 struct FFirstDay
 {
-    static constexpr int Calf=0,Dam=1,Pack=2,Herd=4,HerdLimit=Herd+22,Capacity=HerdLimit+Web.MaxHares+Web.MaxFoxes;
-    static bool PackMember(int I){return I>=Pack&&I<Herd;}
+    // Framing order only, set when the day opens: the followed young, its
+    // mother, two places for arriving wolves, then the rest of the herd and
+    // the plot's small animals. No rule reads these.
+    static constexpr int Focus=0,FocusKin=1,FirstHunter=2,Others=4,HerdLimit=Others+22,Capacity=HerdLimit+Web.MaxHares+Web.MaxFoxes;
+    // Older names of the framing places, for captures and the renderer.
+    static constexpr int Calf=Focus,Dam=FocusKin,Pack=FirstHunter,Herd=Others;
+    bool PackMember(int I) const{return Life[I].Pack>=0;}
     bool Hunter(int I) const{return Life[I].Jaw>0;}
-    int Partner(int I) const{return PackMember(I)?Pack+Herd-1-I:I;}
+    // The nearest other wolf of the same range pack, or I.
+    int Partner(int I) const;
+    bool Alive() const{return Count>Focus&&Life[Focus].Act!=EAct::Dead;}
+    int Admit(const FDayEntrant& E);
     double CoverAt(FVector2D Point) const;
     void Include(const FAnimal& Animal,int Index,FVector2D Point,FVector2D Forward);
     int SmallKills=0,PackSmallKills=0,SmallBites=0;
@@ -202,7 +233,6 @@ struct FFirstDay
     void ResolveContacts();
     int Nearby(int Id,double Range) const;
     int PickPrey(int Id,double Range) const;
-    void Souls(uint32 Seed);
     TArray<FSubject> Life;
     FFirstDay(){Life.SetNum(HerdLimit);}
     TArray<FDayPlant> Forage;
@@ -220,11 +250,10 @@ struct FFirstDay
     void Move(FSubject& A,FVector2D Goal,double Speed);
     void Survey(const AGenesis& P,FVector Up,FVector Along);
     int Browse(const FSubject& Grazer) const;
-    double Learned=0,Nursed=0,Grazed=0,Guarded=0,Slept=0;
+    double Nursed=0,Grazed=0,Guarded=0,Slept=0;
     int Repels=0,Interrupts=0;
-    bool Alive=true;
     void Start();
-    void Step(double Sun,const FVitalBody& Health);
+    void Step(double Sun);
 };
 struct FDayWatch
 {
@@ -235,10 +264,12 @@ struct FDayWatch
     double Original=0,Dawn=0,Period=1,Seconds=0,CameraAngleDeg=0;
     int Tick=0,Variant=0,Inspect=-1,Days=1;
     bool Journal=false,TrackHunt=false;
-    int FocusId() const{return Inspect>=0?Inspect:FFirstDay::Pack;}
+    int FocusId() const{return Inspect>=0?Inspect:FFirstDay::FirstHunter;}
     int Subject() const{return TrackHunt?FocusId():Inspect>=0?Inspect:FMath::Max(0,Now.LastContact);}
     void NextSubject(){Inspect=(Subject()+1)%Now.Count;Journal=true;}
     uint32 Key=0;
+    // Souls are stored on the animals, so there is nothing to change: this
+    // clears interventions and replays the same day. Kept for old key paths.
     void ChangeSouls();
     bool Paused=false;
     TArray<int> Wards;

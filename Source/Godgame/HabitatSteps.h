@@ -25,14 +25,14 @@ struct FHabitatSteps
     }
 
     // Crossings in a batch share daylight and the maternal health sample.
-    static void Encounter(TArrayView<FFirstDay> Fields,double Sun,const FVitalBody& Mother)
+    static void Encounter(TArrayView<FFirstDay> Fields,double Sun)
     {
         if(Fields.Num()<=CrossingsPerTask){
-            for(auto& Field:Fields)Field.Step(Sun,Mother);
+            for(auto& Field:Fields)Field.Step(Sun);
             return;
         }
         ParallelFor(TEXT("Haven crossings"),Fields.Num(),CrossingsPerTask,[&](int I){
-            Fields[I].Step(Sun,Mother);
+            Fields[I].Step(Sun);
         });
     }
 };

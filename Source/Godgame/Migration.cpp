@@ -293,7 +293,17 @@ FTraveller FCrossing::Member(const AGenesis& P,const FPassage& H,int Id) const
     Across+=.71*FMath::Sin(Stride*.046+Phase);
     const FVector D=(H.D+(H.Forward*Along+Side*Across)/P.Radius()).GetSafeNormal();
     const auto S=P.Sample(D,false);
-    return {D*(P.Radius()+S.Height),FVector::VectorPlaneProject(H.Forward,D).GetSafeNormal(),Size,Stride,Id,Wolf,Elk.Thrift};
+    // Antlers come from the stored animal; a herd without range records draws
+    // its sex from a stream keyed by route and place, and only adults carry them.
+    bool Crowned=false;
+    if(Life.Active()){
+        const auto& Group=Wolf?Life.Wolves:Life.Elk;
+        if(Group.IsValidIndex(Slot))Crowned=FRangeRules::Antlered(Wolf,Group[Slot].Male,Life.Step-Group[Slot].Born,Pasture.AdultSteps);
+    }else if(!Wolf&&!Young){
+        FRandomStream Sex(C.Key^uint32(Id)*0x85EBCA6Bu^0x53455821u);
+        Crowned=Sex.FRand()<Pasture.MaleShare;
+    }
+    return {D*(P.Radius()+S.Height),FVector::VectorPlaneProject(H.Forward,D).GetSafeNormal(),Size,Stride,Id,Wolf,Elk.Thrift,Crowned};
 }
 }
 

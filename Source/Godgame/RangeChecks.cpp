@@ -37,7 +37,7 @@ bool FPastureCheck::RunTest(const FString& Params)
     TestTrue(TEXT("Local loss and grazing committed"),After.GrazersAlive()==CountBefore-1&&After.Life.Rations>=Meals);
     if(!TestFalse(TEXT("Absent calf cannot be replayed"),P.BeginFirstDay()))return false;
     // Restore the identical initial survey for both comparison arms.
-    for(auto& C:Map.Tracks){C.Life=FRangeLife{};C.Life.Start(C.Members);}
+    for(auto& C:Map.Tracks){C.Life=FRangeLife{};C.Life.Start(C.Members,C.Key);}
     P.SetDay(Map.Epoch);Map.Through=Map.Epoch;
     P.Examine(EKeys::Enter);P.Examine(EKeys::W);P.Examine(EKeys::Escape);
     auto Control=Map;

@@ -706,7 +706,8 @@ bool FFolkNearCheck::RunTest(const FString& Params)
         TestTrue(TEXT("Every event of every latest day is accounted for exactly once: shown, out of view, naming nobody, dropped and counted, or waiting"),
             Accounted==Noted&&!Invented&&!Lost&&Outcomes[0]>0&&Outcomes[3]>0);
         TestTrue(TEXT("Marks leave in the stated order, only for people in view, at most the cap at once, each for its stated time"),!OrderWrong&&!ShownOffView&&!OverCap&&!Strays);
-    }    // n. Watching time pass. The same three local days at the slowest and the fastest village rate give identical saved bytes,
+    }    // n. Watching time pass. The same three local days at the slowest and the fastest clock rate (the last slow rate; the
+    // budgeted rates past it are proved in u) give identical saved bytes,
     // equal to the map advanced with no view at all. The fast run has everything on every frame: follow, family and regard
     // lines, colour by regard, event marks.
     {
@@ -724,7 +725,7 @@ bool FFolkNearCheck::RunTest(const FString& Params)
         for(int Run=0;Run<2;Run++){
             P.SetDay(Day0);
             *P.Folk=Start;
-            P.FolkRate=uint8(Run?FFolkNearLaw::Rates-1:0);
+            P.FolkRate=uint8(Run?FFolkNearLaw::SlowRates-1:0);
             const bool Watch=Run==1;
             if(Watch&&Visit(0)){P.FolkTint=uint8(EFolkTint::Regard);P.FolkLines=uint8(EFolkLines::Both);P.NextPerson(1);P.FolkFollow=P.FolkPerson>=0;P.Requested=P.FolkNearHeight;}
             for(int F=0;P.Folk->Day<Goal&&F<20000;F++){
@@ -760,7 +761,7 @@ bool FFolkNearCheck::RunTest(const FString& Params)
         FFolkMap Control=Start;Control.Advance(Goal);
         const bool Same=Result[0]==Result[1]&&Result[0]==Bytes(Control);
         UE_LOG(LogTemp,Display,TEXT("Folk near rates days=3 slowest=x%d frames=%d fastest=x%d frames=%d fast_run: lines_painted=%lld memory_lines_painted=%lld memories_read=%lld story_builds=%lld marks_painted=%lld events_heard=%lld identical_bytes=%d bytes=%d"),
-            FolkNearLaw.DayRates[0],Frames[0],FolkNearLaw.DayRates[FFolkNearLaw::Rates-1],Frames[1],Lines,MemoryLines,Recalled,StoryBuilds,Marks,Heard,Same,Result[0].Num());
+            FolkNearLaw.DayRates[0],Frames[0],FolkNearLaw.DayRates[FFolkNearLaw::SlowRates-1],Frames[1],Lines,MemoryLines,Recalled,StoryBuilds,Marks,Heard,Same,Result[0].Num());
         TestTrue(TEXT("Same days at the slowest and fastest rate, with everything on, give identical saved bytes"),Same&&Frames[1]>0&&Frames[1]*8<Frames[0]&&Lines>0&&Heard>0);
     }
     // o. Houses. A village a few weeks old has shallow houses, so two villages are aged HouseYears local years headless and
@@ -2230,6 +2231,363 @@ bool FFolkNearCheck::RunTest(const FString& Params)
         TestTrue(TEXT("Kindred lines equal a brute-force ranking"),KinChecked>0&&KinLines>0&&!KinWrong);
         TestTrue(TEXT("Reading souls leaves the saved bytes identical, trace included"),SoulBytes&&TraceBytes);
     }
+    // u. A village's history and all villages at a glance. a. Rates: the fastest village rate lives two local years through the
+    // game's own path (TickVillageDay) with one history row a day, none missed, the same rows and saved bytes as the days lived
+    // one at a time. b. Rows against an independent count from the simulation's hooks and a recount of the records; years
+    // against a grouping here; the soul trace one sample a day; deaths against the ledger. c. The villages table against a
+    // recomputation, every measure and order, bands and colours. d. God acts in the log with their village and landing day (the
+    // panel's markers). e. Read-only. f. Cost on the planet (a village of each size: history_cost in the cost loop).
+    {
+        constexpr int HxRateYears=2,HxMaxFrames=4000,HxStallFrames=60,HxYears=2,HxAgedYears=12,HxAgedVillages=8,HxReadDays=40,HxGiftDays=12;
+        const auto HxKept=P.Folk;
+        const int HxYear=HxKept->DaysPerYear;
+        auto HxSameRow=[](const FFolkDayCount& HxA,const FFolkDayCount& HxB){
+            bool HxEq=HxA.Day==HxB.Day&&HxA.Living==HxB.Living&&HxA.Births==HxB.Births&&HxA.Given==HxB.Given&&HxA.Refused==HxB.Refused&&HxA.TakenIn==HxB.TakenIn&&HxA.Taken==HxB.Taken&&
+                HxA.GivenFood==HxB.GivenFood&&HxA.TakenFood==HxB.TakenFood&&HxA.Mood==HxB.Mood&&HxA.Unbedded==HxB.Unbedded&&HxA.Pantry==HxB.Pantry&&HxA.Granary==HxB.Granary&&
+                HxA.Hungry==HxB.Hungry&&HxA.Missed==HxB.Missed;
+            for(int HxD=0;HxD<int(EDeath::Count);HxD++)HxEq&=HxA.Deaths[HxD]==HxB.Deaths[HxD];
+            return HxEq;
+        };
+        // a. Rates, on a copy of the live map installed as the live map, the first village visited, the clock running.
+        {
+            const double HxDay0=P.SystemDays;
+            const bool HxPaused=P.ClockPaused,HxFlying=P.Flying;
+            const uint8 HxRate0=P.FolkRate;
+            const int32 HxTime0=P.TimeRate;
+            ON_SCOPE_EXIT{P.Folk=HxKept;P.SetDay(HxDay0);P.ClockPaused=HxPaused;P.Flying=HxFlying;P.FolkRate=HxRate0;P.TimeRate=HxTime0;
+                P.FolkVisit=-1;P.FolkNear.Reset();P.FolkFollow=false;P.FolkDayCarry=0;P.FolkBudgetBound=false;P.FolkRateLog.Reset();P.FolkRateDay=-1;};
+            P.Folk=MakeShared<FFolkMap>(*HxKept);
+            FFolkMap HxAlone=*HxKept;
+            P.ClockPaused=false;P.Flying=false;P.TimeRate=FMath::Max(1,P.TimeRate);
+            P.FolkDayCarry=0;P.FolkRateLog.Reset();P.FolkRateDay=-1;
+            int HxFrames=0,HxBound=0,HxDays=0,HxRows=0,HxGaps=0,HxRowsDiffer=0;int64 HxMissed=-1;double HxAchieved=0,HxSeconds=0;bool HxSame=false;
+            if(TestTrue(TEXT("Visit the first village for the rates"),Visit(0))){
+                P.FolkRate=uint8(FFolkNearLaw::Rates-1);
+                auto& HxMap=*P.Folk;
+                const int HxStart=HxMap.Day,HxGoal=HxStart+HxRateYears*HxYear;
+                const double HxT0=FPlatformTime::Seconds();
+                for(;HxMap.Day<HxGoal&&HxFrames<HxMaxFrames;HxFrames++){
+                    if(HxFrames==HxStallFrames&&HxMap.Day==HxStart)break; // the clock is not live: nothing lived, the check fails below
+                    P.TickVillageDay(1.f/60);P.TickFolkNear(1.f/60); // the view's tick too: days passing quickly must not start the history again
+                    HxBound+=P.FolkBudgetBound;
+                    HxAchieved=FMath::Max(HxAchieved,P.FolkRateAchieved);
+                }
+                HxSeconds=FPlatformTime::Seconds()-HxT0;
+                // What the next frame's start counts (a day landed outside the loop, if any), as TickVillageDay does.
+                FFolkNear::CountDay(HxMap,0,P.FolkNear->History);FFolkNear::TraceSouls(HxMap,0,P.FolkNear->Trace);
+                const auto& HxH=P.FolkNear->History;
+                HxDays=HxMap.Day-HxStart;HxRows=HxH.Days.Num();HxMissed=HxH.Missed;
+                for(int HxK=1;HxK<HxRows;HxK++)HxGaps+=HxH.Days[HxK].Day!=HxH.Days[HxK-1].Day+1||HxH.Days[HxK].Missed;
+                HxGaps+=HxH.Map!=&HxMap||HxH.Village!=0||HxH.Since!=HxStart||!HxRows||(HxRows&&HxH.Days[0].Day!=HxStart)||HxH.Dropped;
+                // The same days lived one at a time (x1), counted the same way.
+                FFolkHistory HxSlow;FFolkNear::CountDay(HxAlone,0,HxSlow);
+                while(HxAlone.Day<HxMap.Day){HxAlone.Advance(HxAlone.Day+1);FFolkNear::CountDay(HxAlone,0,HxSlow);}
+                HxRowsDiffer=HxSlow.Days.Num()!=HxRows;
+                for(int HxK=0;HxK<HxRows&&HxK<HxSlow.Days.Num();HxK++)HxRowsDiffer+=!HxSameRow(HxH.Days[HxK],HxSlow.Days[HxK]);
+                HxSame=Bytes(HxAlone)==Bytes(HxMap);
+            }
+            UE_LOG(LogTemp,Display,TEXT("Folk near history_rates rate=x%d days=%d frames=%d days_per_frame=%.2f budget_bound_frames=%d achieved_days_per_s=%.1f seconds=%.2f rows=%d missed=%lld gaps=%d rows_differ_from_x1=%d identical_bytes_with_x1=%d"),
+                FolkNearLaw.DayRates[FFolkNearLaw::Rates-1],HxDays,HxFrames,HxFrames?double(HxDays)/HxFrames:0.,HxBound,HxAchieved,HxSeconds,HxRows,HxMissed,HxGaps,HxRowsDiffer,HxSame);
+            TestTrue(TEXT("The fastest rate lives two local years with one history row a day, none missed, the same rows and saved bytes as one day at a time"),
+                HxDays>=HxRateYears*HxYear&&HxRows==HxDays+1&&HxMissed==0&&!HxGaps&&!HxRowsDiffer&&HxSame);
+        }
+        // b. History against an independent count: every village's rows on a copy lived one day at a time, against the
+        // simulation's own hooks (set only here, every write through Later) and a recount of the records after each day.
+        {
+            FFolkMap Hx=*HxKept;
+            const int HxN=Hx.Villages.Num(),HxStart=Hx.Day,HxDays=HxYears*HxYear;
+            struct FHxDying{int Village=0;int32 Id=0;uint8 Cause=0;int Day=0;};
+            TArray<TMap<int32,FFolkDayCount>> HxCount;HxCount.SetNum(HxN); // by village, by day: births, deaths by cause, answers and takings
+            TArray<TMap<int32,int>> HxNoted;HxNoted.SetNum(HxN);           // by village, by day: every event noted
+            TArray<FHxDying> HxDyings;
+            auto HxOf=[&Hx](const FSettlement& HxV){return int(&HxV-Hx.Villages.GetData());};
+            Hx.Told=[&](const FSettlement& HxV,const FFolkEvent& HxE){
+                const int HxVi=HxOf(HxV);
+                Hx.Later(HxV,[&HxCount,&HxNoted,HxVi,HxE]{
+                    ++HxNoted[HxVi].FindOrAdd(HxE.Day);
+                    auto& HxC=HxCount[HxVi].FindOrAdd(HxE.Day);
+                    switch(HxE.Kind){
+                    case EFolkEvent::Given:++HxC.Given;HxC.GivenFood+=HxE.Amount;break;
+                    case EFolkEvent::Refused:++HxC.Refused;break;
+                    case EFolkEvent::TakenIn:++HxC.TakenIn;break;
+                    case EFolkEvent::Taken:++HxC.Taken;HxC.TakenFood+=HxE.Amount;break;
+                    default:break;
+                    }
+                });
+            };
+            Hx.Born=[&](const FSettlement& HxV,int){
+                const int HxVi=HxOf(HxV),HxDay=Hx.Day;
+                Hx.Later(HxV,[&HxCount,HxVi,HxDay]{++HxCount[HxVi].FindOrAdd(HxDay).Births;});
+            };
+            Hx.Dying=[&](const FSettlement& HxV,int HxSlot,EDeath HxCause){
+                const FHxDying HxRec{HxOf(HxV),HxV.Folk[HxSlot].Life.Id,uint8(HxCause),Hx.Day};
+                Hx.Later(HxV,[&HxCount,&HxDyings,HxRec]{++HxCount[HxRec.Village].FindOrAdd(HxRec.Day).Deaths[HxRec.Cause];HxDyings.Add(HxRec);});
+            };
+            TArray<FFolkHistory> HxHist;HxHist.SetNum(HxN);
+            FFolkSoulTrace HxTrace;
+            int64 HxRowsChecked=0,HxNotAdded=0,HxFlowWrong=0,HxStateWrong=0,HxFirstWrong=0,HxListWrong=0,HxOrderWrong=0;
+            int64 HxBirths=0,HxGiven=0,HxRefused=0,HxTakenIn=0,HxTaken=0,HxDeaths[int(EDeath::Count)]{};
+            const bool HxHouseBeds=Hx.Catalogue().HouseholdBeds;
+            for(int HxK=0;HxK<=HxDays;HxK++){
+                if(HxK)Hx.Advance(Hx.Day+1);
+                FFolkNear::TraceSouls(Hx,0,HxTrace);
+                for(int HxVi=0;HxVi<HxN;HxVi++){
+                    HxNotAdded+=!FFolkNear::CountDay(Hx,HxVi,HxHist[HxVi]);
+                    HxNotAdded+=FFolkNear::CountDay(Hx,HxVi,HxHist[HxVi]); // a second count the same day adds nothing
+                    HxNotAdded+=HxHist[HxVi].Days.Num()!=HxK+1;
+                    const auto& HxV=Hx.Villages[HxVi];
+                    const auto& HxR=HxHist[HxVi].Days.Last();
+                    ++HxRowsChecked;
+                    // States at the day's end, recounted from the records.
+                    int HxLiving=0,HxCovered=0;int64 HxMood=0;double HxPantry=0;
+                    for(const auto& HxF:HxV.Folk)if(HxF.Alive()){++HxLiving;HxMood+=Hx.MoodOf(HxV,HxF);HxPantry+=HxF.Food;HxCovered+=255-HxF.Cover;}
+                    const double HxUnbedded=HxHouseBeds?HxCovered/255.:FMath::Max(0.,HxLiving-HxV.Beds);
+                    HxStateWrong+=HxR.Day!=Hx.Day||HxR.Living!=HxLiving||HxR.Mood!=HxMood||!FMath::IsNearlyEqual(HxR.Pantry,HxPantry,1e-6)||HxR.Granary!=HxV.Granary||
+                        HxR.Hungry!=HxV.Hungry||!FMath::IsNearlyEqual(HxR.Unbedded,HxUnbedded,1e-9)||HxR.Missed!=0;
+                    if(!HxK){
+                        // The day watching began has no flows.
+                        HxFirstWrong+=HxR.Births||HxR.Given||HxR.Refused||HxR.TakenIn||HxR.Taken||HxR.GivenFood!=0||HxR.TakenFood!=0;
+                        for(const int HxD:HxR.Deaths)HxFirstWrong+=HxD!=0;
+                        continue;
+                    }
+                    const FFolkDayCount* HxFound=HxCount[HxVi].Find(Hx.Day);
+                    const FFolkDayCount HxC=HxFound?*HxFound:FFolkDayCount();
+                    bool HxBad=HxR.Births!=HxC.Births||HxR.Given!=HxC.Given||HxR.Refused!=HxC.Refused||HxR.TakenIn!=HxC.TakenIn||HxR.Taken!=HxC.Taken||
+                        !FMath::IsNearlyEqual(HxR.GivenFood,HxC.GivenFood,1e-3f)||!FMath::IsNearlyEqual(HxR.TakenFood,HxC.TakenFood,1e-3f);
+                    for(int HxD=0;HxD<int(EDeath::Count);HxD++){HxBad|=HxR.Deaths[HxD]!=HxC.Deaths[HxD];HxDeaths[HxD]+=HxC.Deaths[HxD];}
+                    HxFlowWrong+=HxBad;
+                    HxBirths+=HxC.Births;HxGiven+=HxC.Given;HxRefused+=HxC.Refused;HxTakenIn+=HxC.TakenIn;HxTaken+=HxC.Taken;
+                    // The day list the flows read holds exactly the events noted that day.
+                    const int* HxDayNoted=HxNoted[HxVi].Find(Hx.Day);
+                    HxListWrong+=HxDayNoted?(HxV.DayEventsDay!=Hx.Day||HxV.DayEvents.Num()!=*HxDayNoted):HxV.DayEventsDay==Hx.Day;
+                    HxOrderWrong+=HxR.Day!=HxHist[HxVi].Days[HxK-1].Day+1;
+                }
+            }
+            Hx.Told=nullptr;Hx.Born=nullptr;Hx.Dying=nullptr;
+            // Deaths in each village's ledger dated in the window, by cause, against the rows; every death the hook saw is buried
+            // with that cause on that day.
+            int64 HxLedgerWrong=0,HxBuriedWrong=0;
+            for(int HxVi=0;HxVi<HxN;HxVi++){
+                int HxRowDeaths[int(EDeath::Count)]{},HxLedger[int(EDeath::Count)]{};
+                for(const auto& HxR:HxHist[HxVi].Days)for(int HxD=0;HxD<int(EDeath::Count);HxD++)HxRowDeaths[HxD]+=HxR.Deaths[HxD];
+                for(const auto& HxDead:Hx.Villages[HxVi].Dead)if(HxDead.Died>HxStart&&HxDead.Died<=Hx.Day&&HxDead.Cause<int(EDeath::Count))++HxLedger[HxDead.Cause];
+                for(int HxD=0;HxD<int(EDeath::Count);HxD++)HxLedgerWrong+=HxRowDeaths[HxD]!=HxLedger[HxD];
+            }
+            for(const auto& HxRec:HxDyings){const FFolkDeath* HxGrave=Hx.Villages[HxRec.Village].Buried(HxRec.Id);HxBuriedWrong+=!HxGrave||HxGrave->Cause!=HxRec.Cause||HxGrave->Died!=HxRec.Day;}
+            // Years: the rows grouped here by Day / DaysPerYear, flows summed, states averaged.
+            int64 HxYearRows=0,HxYearWrong=0;
+            for(int HxVi=0;HxVi<HxN;HxVi++){
+                const auto& HxH=HxHist[HxVi];
+                TArray<FFolkYear> HxGot;FFolkNear::Years(HxH,HxYear,HxGot);
+                TMap<int,TArray<int>> HxByYear;
+                for(int HxK=0;HxK<HxH.Days.Num();HxK++)HxByYear.FindOrAdd(HxH.Days[HxK].Day/HxYear).Add(HxK);
+                TArray<int> HxKeys;HxByYear.GetKeys(HxKeys);HxKeys.Sort();
+                HxYearWrong+=HxGot.Num()!=HxKeys.Num();
+                for(int HxI=0;HxI<HxGot.Num()&&HxI<HxKeys.Num();HxI++){
+                    const auto& HxG=HxGot[HxI];const auto& HxIdx=HxByYear[HxKeys[HxI]];
+                    ++HxYearRows;
+                    int HxYb=0,HxGv=0,HxRf=0,HxTi=0,HxTk=0,HxMs=0,HxDd[int(EDeath::Count)]{};float HxGf=0,HxTf=0;
+                    double HxLv=0,HxLo=1e18,HxHi=-1e18,HxMd=0,HxUb=0,HxPp=0,HxGr=0,HxHg=0;
+                    for(const int HxK:HxIdx){
+                        const auto& HxR=HxH.Days[HxK];
+                        HxYb+=HxR.Births;HxGv+=HxR.Given;HxRf+=HxR.Refused;HxTi+=HxR.TakenIn;HxTk+=HxR.Taken;HxMs+=HxR.Missed;HxGf+=HxR.GivenFood;HxTf+=HxR.TakenFood;
+                        for(int HxD=0;HxD<int(EDeath::Count);HxD++)HxDd[HxD]+=HxR.Deaths[HxD];
+                        HxLv+=HxR.Living;HxLo=FMath::Min(HxLo,double(HxR.Living));HxHi=FMath::Max(HxHi,double(HxR.Living));
+                        if(HxR.Living){HxMd+=double(HxR.Mood)/HxR.Living;HxUb+=HxR.Unbedded/HxR.Living;HxPp+=HxR.Pantry/HxR.Living;HxGr+=HxR.Granary/HxR.Living;}
+                        HxHg+=HxR.Hungry;
+                    }
+                    const double HxCnt=HxIdx.Num();
+                    bool HxBad=HxG.Year!=HxKeys[HxI]||HxG.First!=HxH.Days[HxIdx[0]].Day||HxG.Last!=HxH.Days[HxIdx.Last()].Day||HxG.Days!=HxIdx.Num()||
+                        HxG.Births!=HxYb||HxG.Given!=HxGv||HxG.Refused!=HxRf||HxG.TakenIn!=HxTi||HxG.Taken!=HxTk||HxG.Missed!=HxMs||
+                        !FMath::IsNearlyEqual(HxG.GivenFood,HxGf,1e-3f)||!FMath::IsNearlyEqual(HxG.TakenFood,HxTf,1e-3f)||
+                        !FMath::IsNearlyEqual(HxG.Living,HxLv/HxCnt,1e-9)||HxG.LivingLo!=HxLo||HxG.LivingHi!=HxHi||!FMath::IsNearlyEqual(HxG.Mood,HxMd/HxCnt,1e-9)||
+                        !FMath::IsNearlyEqual(HxG.Unbedded,HxUb/HxCnt,1e-9)||!FMath::IsNearlyEqual(HxG.PantryPerHead,HxPp/HxCnt,1e-9)||
+                        !FMath::IsNearlyEqual(HxG.GranaryPerHead,HxGr/HxCnt,1e-9)||!FMath::IsNearlyEqual(HxG.Hungry,HxHg/HxCnt,1e-9);
+                    for(int HxD=0;HxD<int(EDeath::Count);HxD++)HxBad|=HxG.Deaths[HxD]!=HxDd[HxD];
+                    HxYearWrong+=HxBad;
+                }
+            }
+            // The soul trace: one sample a day, no day skipped.
+            int HxTraceWrong=HxTrace.Samples.Num()!=HxDays+1||HxTrace.Since!=HxStart||HxTrace.Dropped;
+            for(int HxK=1;HxK<HxTrace.Samples.Num();HxK++)HxTraceWrong+=HxTrace.Samples[HxK].Day!=HxTrace.Samples[HxK-1].Day+1;
+            int64 HxDeathsAll=0;FString HxDeathLine;
+            for(int HxD=0;HxD<int(EDeath::Count);HxD++){HxDeathsAll+=HxDeaths[HxD];HxDeathLine+=FString::Printf(TEXT("%s%lld"),HxD?TEXT("/"):TEXT(""),HxDeaths[HxD]);}
+            UE_LOG(LogTemp,Display,TEXT("Folk near history_count villages=%d days=%d rows=%lld births=%lld deaths_by_cause=%s given=%lld refused=%lld taken_in=%lld taken=%lld not_added=%lld first_row_wrong=%lld flow_wrong=%lld state_wrong=%lld day_list_wrong=%lld order_wrong=%lld ledger_wrong=%lld buried_wrong=%lld deaths_seen=%d years=%lld year_wrong=%lld trace_samples=%d trace_wrong=%d"),
+                HxN,HxDays,HxRowsChecked,HxBirths,*HxDeathLine,HxGiven,HxRefused,HxTakenIn,HxTaken,HxNotAdded,HxFirstWrong,HxFlowWrong,HxStateWrong,HxListWrong,HxOrderWrong,
+                HxLedgerWrong,HxBuriedWrong,HxDyings.Num(),HxYearRows,HxYearWrong,HxTrace.Samples.Num(),HxTraceWrong);
+            TestTrue(TEXT("History rows equal an independent count from the hooks and a recount of the records, deaths match the ledger"),
+                HxRowsChecked>0&&HxBirths>0&&HxDeathsAll>0&&HxDyings.Num()==HxDeathsAll&&!HxNotAdded&&!HxFirstWrong&&!HxFlowWrong&&!HxStateWrong&&!HxListWrong&&!HxOrderWrong&&!HxLedgerWrong&&!HxBuriedWrong);
+            TestTrue(TEXT("Years sum and average the rows; the soul trace has one sample a day"),HxYearRows>=HxYears&&!HxYearWrong&&!HxTraceWrong);
+        }
+        // c. The villages table, on villages aged HxAgedYears local years (so hunger has killed) and on the live map: every cell
+        // recomputed here, every measure (soul at three axes) in both orders, bands by the cuts and colours by the scales.
+        {
+            FFolkMap HxAged;HxAged.Found(P,HxAgedVillages,Members);HxAged.Advance(HxAgedYears*HxYear);
+            auto HxValue=[](const FFolkVillageRow& HxW,EFolkMeasure HxMs,int HxAx){
+                switch(HxMs){
+                case EFolkMeasure::People:return double(HxW.Living);
+                case EFolkMeasure::Starved:return HxW.StarvedPer1000;
+                case EFolkMeasure::Mood:return HxW.Mood;
+                case EFolkMeasure::Unbedded:return HxW.Unbedded;
+                case EFolkMeasure::Soul:return HxW.SoulMean[HxAx];
+                case EFolkMeasure::Alike:return HxW.Alike;
+                default:return 0.;
+                }
+            };
+            int64 HxTables=0,HxCells=0,HxCellWrong=0,HxOrderWrong=0,HxBandWrong=0,HxColourWrong=0,HxStarvedAll=0;int HxBandSeen[FFolkNearLaw::ScaleStops]{};
+            for(int HxSet=0;HxSet<2;HxSet++){
+                const FFolkMap& HxM=HxSet?*HxKept:HxAged;
+                const int HxPer=FMath::Max(1,HxM.DaysPerYear);
+                TArray<FFolkVillageRow> HxWant;HxWant.SetNum(HxM.Villages.Num());
+                for(int HxVi=0;HxVi<HxM.Villages.Num();HxVi++){
+                    const auto& HxV=HxM.Villages[HxVi];auto& HxW=HxWant[HxVi];HxW.Village=HxVi;
+                    TArray<const FFolk*> HxAlive;for(const auto& HxF:HxV.Folk)if(HxF.Alive())HxAlive.Add(&HxF);
+                    HxW.Living=HxAlive.Num();
+                    for(const auto& HxDead:HxV.Dead)HxW.Starved+=HxDead.Cause==uint8(EDeath::Starved)&&HxDead.Died>HxM.Day-HxPer;
+                    HxW.StarvedPer1000=HxW.Starved*1000./FMath::Max(1,HxW.Living);
+                    HxStarvedAll+=HxW.Starved;
+                    if(!HxW.Living)continue;
+                    double HxMood=0,HxCover=0;
+                    for(const FFolk* HxF:HxAlive){HxMood+=HxM.MoodOf(HxV,*HxF);HxCover+=(255-HxF->Cover)/255.;}
+                    HxW.Mood=HxMood/HxW.Living;
+                    HxW.Unbedded=(HxM.Catalogue().HouseholdBeds?HxCover:FMath::Max(0.,HxW.Living-HxV.Beds))/HxW.Living;
+                    // Alikeness from the population variance per axis, two passes (mean, then squared distances).
+                    double HxVar=0;
+                    for(int HxA=0;HxA<SoulAxes;HxA++){
+                        double HxSum=0;for(const FFolk* HxF:HxAlive)HxSum+=HxF->Soul.Q[HxA];
+                        const double HxMean=HxSum/HxW.Living;HxW.SoulMean[HxA]=HxMean;
+                        double HxSq=0;for(const FFolk* HxF:HxAlive)HxSq+=FMath::Square(HxF->Soul.Q[HxA]-HxMean);
+                        HxVar+=HxSq/HxW.Living;
+                    }
+                    HxW.Alike=FMath::Max(0.,1.-FMath::Sqrt(HxVar/SoulAxes)/FolkNearLaw.SoulUniformRms);
+                }
+                for(int HxMi=0;HxMi<int(EFolkMeasure::Count);HxMi++){
+                    const EFolkMeasure HxMs=EFolkMeasure(HxMi);
+                    const bool HxIsSoul=HxMs==EFolkMeasure::Soul;
+                    for(const int HxAx:{0,SoulAxes/2,SoulAxes-1})for(int HxUp=0;HxUp<2;HxUp++){
+                        if(!HxIsSoul&&HxAx)continue;
+                        FFolkVillageTable HxT;FFolkNear::Villages(HxM,HxMs,HxAx,HxUp==1,HxT);
+                        ++HxTables;
+                        HxOrderWrong+=HxT.Map!=&HxM||HxT.Day!=HxM.Day||HxT.Measure!=HxMs||HxT.Axis!=HxAx||HxT.Ascending!=(HxUp==1)||HxT.Rows.Num()!=HxWant.Num()||HxT.Order.Num()!=HxWant.Num();
+                        if(HxT.Rows.Num()!=HxWant.Num())continue;
+                        for(int HxVi=0;HxVi<HxWant.Num();HxVi++){
+                            const auto& HxG=HxT.Rows[HxVi];const auto& HxW=HxWant[HxVi];
+                            ++HxCells;
+                            bool HxBad=HxG.Village!=HxVi||HxG.Living!=HxW.Living||HxG.Starved!=HxW.Starved||!FMath::IsNearlyEqual(HxG.StarvedPer1000,HxW.StarvedPer1000,1e-9)||
+                                !FMath::IsNearlyEqual(HxG.Mood,HxW.Mood,1e-9)||!FMath::IsNearlyEqual(HxG.Unbedded,HxW.Unbedded,1e-9)||!FMath::IsNearlyEqual(HxG.Alike,HxW.Alike,1e-7);
+                            for(int HxA=0;HxA<SoulAxes;HxA++)HxBad|=!FMath::IsNearlyEqual(HxG.SoulMean[HxA],HxW.SoulMean[HxA],1e-9);
+                            HxBad|=!FMath::IsNearlyEqual(HxG.Value(HxMs,HxAx),HxValue(HxW,HxMs,HxAx),1e-7);
+                            HxCellWrong+=HxBad;
+                            // Band: the number of cuts (ascending) the value reaches; colour: the measure's scale at that band.
+                            const double HxX=HxG.Value(HxMs,HxAx);
+                            int HxBand=0;
+                            for(int HxK=0;HxK<FFolkNearLaw::ScaleStops-1;HxK++)HxBand+=HxX>=(HxIsSoul?double(FolkNearLaw.SoulCuts[HxK]):FolkNearLaw.TableCuts[HxMi][HxK]);
+                            HxBandWrong+=FFolkNear::MeasureBand(HxMs,HxX)!=HxBand;++HxBandSeen[HxBand];
+                            const FColor HxWantColour=(HxMs==EFolkMeasure::Starved||HxMs==EFolkMeasure::Unbedded)?FolkNearLaw.StarveScale[HxBand]:HxIsSoul?FolkNearLaw.SoulScale[HxBand]:FolkNearLaw.StatScale[HxBand];
+                            HxColourWrong+=FFolkNear::MeasureColour(HxMs,HxX)!=HxWantColour;
+                        }
+                        // The order: every village once, by value, highest first (Ascending: lowest first), ties to the lower village.
+                        TArray<int> HxSeen;HxSeen.SetNumZeroed(HxWant.Num());
+                        for(const int HxI:HxT.Order){if(HxSeen.IsValidIndex(HxI))++HxSeen[HxI];else ++HxOrderWrong;}
+                        for(const int HxS:HxSeen)HxOrderWrong+=HxS!=1;
+                        for(int HxK=1;HxK<HxT.Order.Num();HxK++){
+                            const int HxP=HxT.Order[HxK-1],HxQ=HxT.Order[HxK];
+                            if(!HxT.Rows.IsValidIndex(HxP)||!HxT.Rows.IsValidIndex(HxQ))continue;
+                            const double HxXp=HxT.Rows[HxP].Value(HxMs,HxAx),HxXq=HxT.Rows[HxQ].Value(HxMs,HxAx);
+                            HxOrderWrong+=HxXp==HxXq?HxP>HxQ:(HxUp?HxXp>HxXq:HxXp<HxXq);
+                        }
+                    }
+                }
+            }
+            UE_LOG(LogTemp,Display,TEXT("Folk near history_table maps=2 aged_villages=%d aged_years=%d tables=%lld cells=%lld cell_wrong=%lld order_wrong=%lld band_wrong=%lld colour_wrong=%lld starved_last_year=%lld bands=%d/%d/%d/%d/%d"),
+                HxAgedVillages,HxAgedYears,HxTables,HxCells,HxCellWrong,HxOrderWrong,HxBandWrong,HxColourWrong,HxStarvedAll,HxBandSeen[0],HxBandSeen[1],HxBandSeen[2],HxBandSeen[3],HxBandSeen[4]);
+            TestTrue(TEXT("The villages table equals a recomputation for every measure and order, bands and colours by the law's cuts and scales"),
+                HxTables>0&&HxCells>0&&!HxCellWrong&&!HxOrderWrong&&!HxBandWrong&&!HxColourWrong);
+        }
+        // d. God acts given on known days of a copy while the first village's history is counted: each is in the log with its
+        // village and the day it landed, the granary takes a plenty at once, the day's counted row stays as counted, and the
+        // panel's markers (the log's acts of the watched village from the day watching began) are exactly the ones given there.
+        {
+            FFolkMap HxGift=*HxKept;
+            const auto& HxRows=HxGift.Catalogue().Acts; // folk-acts.json: row 0 the meteor gift, row 1 plenty
+            const int HxGiftAt[3]{3,5,8},HxGiftVillage[3]{0,1,0},HxGiftAct[3]{0,0,1};
+            const int HxActs0=HxGift.Acts.Num();
+            FFolkHistory HxH;
+            int HxGiven=0,HxLogWrong=0,HxGranaryWrong=0,HxRowWrong=0,HxEventWrong=0,HxMarkers=0,HxMarkersWant=0;
+            int HxLanded[3]{-1,-1,-1};
+            if(HxRows.Num()>=2&&HxGift.Villages.Num()>=2){
+                for(int HxK=0;HxK<=HxGiftDays;HxK++){
+                    if(HxK)HxGift.Advance(HxGift.Day+1);
+                    FFolkNear::CountDay(HxGift,0,HxH);
+                    for(int HxG=0;HxG<3;HxG++)if(HxGiftAt[HxG]==HxK){
+                        const auto& HxV=HxGift.Villages[HxGiftVillage[HxG]];
+                        const double HxBefore=HxV.Granary;
+                        const int HxCounted=HxH.Days.Num();const FFolkDayCount HxLast=HxH.Days.Last();
+                        HxLogWrong+=!HxGift.Give(HxGiftVillage[HxG],HxGiftAct[HxG]);
+                        HxLanded[HxG]=HxGift.Day;++HxGiven;
+                        if(HxRows[HxGiftAct[HxG]].Effect==EFolkGift::Granary)HxGranaryWrong+=HxV.Granary!=HxBefore+HxRows[HxGiftAct[HxG]].Amount;
+                        // The act's event joins the day's list after the day was counted (Give lands at once, on today).
+                        const int HxLog=HxActs0+HxG;
+                        HxEventWrong+=HxV.DayEventsDay!=HxGift.Day||!HxV.DayEvents.ContainsByPredicate([HxLog](const FFolkEvent& HxE){return HxE.Kind==EFolkEvent::Act&&HxE.Who==HxLog;});
+                        FFolkNear::CountDay(HxGift,0,HxH);
+                        HxRowWrong+=HxH.Days.Num()!=HxCounted||!HxSameRow(HxH.Days.Last(),HxLast);
+                    }
+                }
+                for(int HxG=0;HxG<3;HxG++){
+                    const int HxI=HxActs0+HxG;
+                    HxLogWrong+=!HxGift.Acts.IsValidIndex(HxI)||HxGift.Acts[HxI].Village!=HxGiftVillage[HxG]||HxGift.Acts[HxI].Day!=HxLanded[HxG]||HxGift.Acts[HxI].Act!=HxGiftAct[HxG];
+                }
+                HxLogWrong+=HxGift.Applied!=HxGift.Acts.Num();
+                for(const auto& HxA:HxGift.Acts)HxMarkers+=HxA.Village==0&&HxA.Day>=HxH.Since;
+                for(int HxI=0;HxI<HxActs0;HxI++)HxMarkersWant+=HxGift.Acts[HxI].Village==0&&HxGift.Acts[HxI].Day>=HxH.Since;
+                for(int HxG=0;HxG<3;HxG++)HxMarkersWant+=HxGiftVillage[HxG]==0;
+            }
+            UE_LOG(LogTemp,Display,TEXT("Folk near history_acts act_rows=%d given=%d landed_days=%d,%d,%d since=%d log_wrong=%d granary_wrong=%d act_event_wrong=%d counted_row_changed=%d markers=%d markers_want=%d"),
+                HxRows.Num(),HxGiven,HxLanded[0],HxLanded[1],HxLanded[2],HxH.Since,HxLogWrong,HxGranaryWrong,HxEventWrong,HxRowWrong,HxMarkers,HxMarkersWant);
+            TestTrue(TEXT("God acts are in the log with their village and landing day; the panel's markers are the watched village's acts since watching began"),
+                HxGiven==3&&!HxLogWrong&&!HxGranaryWrong&&!HxEventWrong&&!HxRowWrong&&HxMarkers>=2&&HxMarkers==HxMarkersWant);
+        }
+        // e. Read-only: a copy lived HxReadDays with the history, trace, years and every measure's table read every day equals
+        // one lived alone.
+        {
+            FFolkMap HxRead=*HxKept,HxSolo=*HxKept;
+            FFolkHistory HxH;FFolkSoulTrace HxTr;TArray<FFolkYear> HxY;FFolkVillageTable HxT;
+            int64 HxCalls=0;
+            for(int HxK=0;HxK<=HxReadDays;HxK++){
+                if(HxK){HxRead.Advance(HxRead.Day+1);HxSolo.Advance(HxSolo.Day+1);}
+                FFolkNear::CountDay(HxRead,0,HxH);FFolkNear::TraceSouls(HxRead,0,HxTr);FFolkNear::Years(HxH,HxRead.DaysPerYear,HxY);
+                for(int HxMi=0;HxMi<int(EFolkMeasure::Count);HxMi++){
+                    FFolkNear::Villages(HxRead,EFolkMeasure(HxMi),HxK%SoulAxes,HxK%2==1,HxT);
+                    if(HxT.Order.Num())FFolkNear::MeasureColour(EFolkMeasure(HxMi),HxT.Rows[HxT.Order[0]].Value(EFolkMeasure(HxMi),HxK%SoulAxes));
+                    ++HxCalls;
+                }
+            }
+            const bool HxSame=Bytes(HxRead)==Bytes(HxSolo);
+            UE_LOG(LogTemp,Display,TEXT("Folk near history_read_only days=%d rows=%d trace_samples=%d years=%d table_calls=%lld identical_bytes=%d"),HxReadDays,HxH.Days.Num(),HxTr.Samples.Num(),HxY.Num(),HxCalls,HxSame);
+            TestTrue(TEXT("Counting history and the villages table leaves the saved bytes identical"),HxSame&&HxH.Days.Num()==HxReadDays+1);
+        }
+        // f. Cost on the planet (best of three): one day of the simulation, the history row after it, the villages table; and
+        // so the days a frame's budget affords at the fast rates.
+        {
+            FFolkMap HxPlanet=*HxKept;
+            FFolkHistory HxH;FFolkNear::CountDay(HxPlanet,0,HxH);FFolkVillageTable HxT;
+            double HxBestAdvance=1e9,HxBestCount=1e9,HxBestTable=1e9;
+            for(int HxRun=0;HxRun<3;HxRun++){
+                double HxT0=FPlatformTime::Seconds();
+                HxPlanet.Advance(HxPlanet.Day+1);
+                HxBestAdvance=FMath::Min(HxBestAdvance,(FPlatformTime::Seconds()-HxT0)*1000.);
+                HxT0=FPlatformTime::Seconds();
+                FFolkNear::CountDay(HxPlanet,0,HxH);
+                HxBestCount=FMath::Min(HxBestCount,(FPlatformTime::Seconds()-HxT0)*1000.);
+                HxT0=FPlatformTime::Seconds();
+                FFolkNear::Villages(HxPlanet,EFolkMeasure::Starved,0,false,HxT);
+                HxBestTable=FMath::Min(HxBestTable,(FPlatformTime::Seconds()-HxT0)*1000.);
+            }
+            UE_LOG(LogTemp,Display,TEXT("Folk near history_cost planet villages=%d living=%d village0_living=%d advance_day_ms=%.3f count_day_ms=%.4f villages_table_ms=%.4f day_budget_ms=%.1f days_a_frame_affords=%.2f"),
+                HxPlanet.Villages.Num(),HxPlanet.Living(),HxH.Days.Last().Living,HxBestAdvance,HxBestCount,HxBestTable,FolkNearLaw.DayBudgetMs,FolkNearLaw.DayBudgetMs/FMath::Max(1e-6,HxBestAdvance+HxBestCount));
+            TestTrue(TEXT("History cost run counted a row a day"),HxH.Days.Num()==4&&!HxH.Missed);
+        }
+    }
     P.FolkVisit=-1;P.FolkNear.Reset();P.FolkScreen=FIntPoint(0,0);
     // f. CPU cost: positions per frame, the replan when a night falls and when a day turns, and the picture (discs,
     // house rings, family lines, the hover pick) through the fitted camera, for a village of 250 and one of 2,000.
@@ -2295,6 +2653,23 @@ bool FFolkNearCheck::RunTest(const FString& Params)
             Living,Walkers,BestWalk,BestWalk*1000./FMath::Max(1,Living),BestPlan,BestDay,BestNightFrame,NightFrames,BestDayFrame,DayFrames,SpreadWrong,Sum[0],Sum[1]);
         TestTrue(TEXT("Cost run walked"),Walkers>0&&Living>0);
         TestTrue(TEXT("A replan spread over frames ends with the goals of the replan done at once"),!SpreadWrong);
+        // History (best of three): a day's row right after the day turns, and the villages table.
+        {
+            FFolkMap HcStep=M;FFolkHistory HcH;FFolkNear::CountDay(HcStep,0,HcH);FFolkVillageTable HcT;
+            double HcBestCount=1e9,HcBestTable=1e9;
+            for(int HcRun=0;HcRun<3;HcRun++){
+                HcStep.Advance(HcStep.Day+1);
+                double HcT0=FPlatformTime::Seconds();
+                FFolkNear::CountDay(HcStep,0,HcH);
+                HcBestCount=FMath::Min(HcBestCount,(FPlatformTime::Seconds()-HcT0)*1000.);
+                HcT0=FPlatformTime::Seconds();
+                FFolkNear::Villages(HcStep,EFolkMeasure::Starved,0,false,HcT);
+                HcBestTable=FMath::Min(HcBestTable,(FPlatformTime::Seconds()-HcT0)*1000.);
+            }
+            UE_LOG(LogTemp,Display,TEXT("Folk near history_cost living=%d count_day_ms=%.4f villages_table_ms=%.4f rows=%d missed=%lld"),
+                HcH.Days.Last().Living,HcBestCount,HcBestTable,HcH.Days.Num(),HcH.Missed);
+            TestTrue(TEXT("History cost run counted a row a day"),HcH.Days.Num()==4&&!HcH.Missed);
+        }
         // The picture, as drawn each frame, for the person with the most lines and rings.
         const auto Kept=P.Folk;
         P.Folk=MakeShared<FFolkMap>(M);

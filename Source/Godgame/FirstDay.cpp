@@ -87,6 +87,7 @@ void FFirstDay::Include(const FAnimal& Animal,int Index,V Point,V Forward)
     A.EyeHeight=Animal.Hunter?Foraging.FoxEyeM:Foraging.SmallEyeM;
     A.Hide=Foraging.SmallHide;A.Bone=Foraging.SmallBone;
     A.Jaw=Animal.Hunter?Foraging.FoxJaw:0.;
+    A.Soul=Animal.Soul;
 }
 bool FFirstDay::Visible(const FSubject& A,const FSubject& B,double Range) const
 {
@@ -165,12 +166,13 @@ void FFirstDay::Move(FSubject& A,V Goal,double Speed)
         const double Travel=Step*(1.-A.Debt*R.FatigueDrag)*A.Body.Walk/Cost;
         const V Next=A.At+Try*Travel;
         if(!ClearStep(*this,A,Here,Next))continue;
-        // Keep adults from converging on the same point at a plant.
-        if(!A.Local()&&A.Slot>=2&&A.Jaw==0){
+        // Keep adults from converging on the same point at a plant. A young
+        // and the mother keeping it stay close instead.
+        if(!A.Local()&&A.Jaw==0&&A.Mother<0&&A.Ward<0){
             bool Crowded=false;
-            for(int J=Dam;J<Count;J++){
+            for(int J=0;J<Count;J++){
                 const auto& B=Life[J];
-                if(&B==&A||Hunter(J)||B.Local())continue;
+                if(&B==&A||Hunter(J)||B.Local()||B.Mother>=0)continue;
                 const double Gap=V::DistSquared(Next,B.At);
                 if(Gap<R.CoverM*R.CoverM&&Gap<V::DistSquared(A.At,B.At)){Crowded=true;break;}
             }
@@ -190,25 +192,51 @@ int FDaySoul::Score(int Worth,int Courage,int Cohesion,int Kindness) const
     Tags[ESoulAxis::Bold]=Courage;Tags[ESoulAxis::Law]=Cohesion;Tags[ESoulAxis::Good]=Kindness;
     return Policy.Score(Soul,Tags,FMath::Clamp(Worth,0,Policy.Scale));
 }
-void FFirstDay::Souls(uint32 Seed)
-{
-    for(int I=0;I<Count;I++){
-        auto& A=Life[I];
-        FRandomStream Stream(Seed^(uint32(A.Slot)*0x9e3779b9u));
-        A.Soul={Stream.RandRange(-1000,1000),Stream.RandRange(-1000,1000),Stream.RandRange(-1000,1000)};
-    }
-}
 void FDayWatch::ChangeSouls()
 {
     Wards.Reset();
-    Initial.Souls(Key+uint32(++Variant));
     Now=Initial;
     Tick=0;Seconds=0;Paused=false;
+}
+int FFirstDay::Partner(int I) const
+{
+    const auto& A=Life[I];
+    if(A.Pack<0)return I;
+    int Best=I;
+    double Nearest=DBL_MAX;
+    for(int J=0;J<Count;J++){
+        if(J==I||Life[J].Pack!=A.Pack)continue;
+        const double Gap=V::DistSquared(A.At,Life[J].At);
+        if(Gap<Nearest){Nearest=Gap;Best=J;}
+    }
+    return Best;
+}
+int FFirstDay::Admit(const FDayEntrant& E)
+{
+    check(Count<Capacity);
+    const auto& R=NurseryLaw;
+    if(Count==Life.Num())Life.AddDefaulted();
+    const int Id=Count++;
+    auto& A=Life[Id];
+    A=FSubject{};
+    A.Slot=E.Slot;A.Pack=E.Hunter?E.Pack:-1;A.Soul=E.Soul;
+    A.At=A.Home=E.At;A.Facing=E.Facing.GetSafeNormal();
+    A.Scale=E.Scale;A.Food=E.Food;A.Stride=E.Stride;A.Crown=E.Crown;A.Thrift=E.Thrift;A.Body=E.Body;
+    A.Trauma.Blood=E.Blood;
+    A.SteerSide=E.Slot&1?1:-1;
+    A.Young=!E.Hunter&&E.AgeSteps<Pasture.AdultSteps;
+    A.Jaw=E.Hunter?R.Jaw:0;
+    A.EyeHeight=E.Hunter?R.HunterEyeM:A.Young?R.PupEyeM:R.EyeM;
+    A.Arc=E.Hunter?R.WolfArc:R.ElkArc;
+    A.Hide=A.Young?R.Hide:R.AdultHide;A.Bone=R.Bone;
+    // Born this step: still finding its feet.
+    if(A.Young&&E.AgeSteps<=0){A.Act=EAct::Rise;A.Down=1;A.Learned=0;}
+    return Id;
 }
 int FFirstDay::Nearby(int Id,double Range) const
 {
     int Total=0;
-    for(int J=Dam;J<Count;J++)
+    for(int J=0;J<Count;J++)
         if(J!=Id&&!Hunter(J)&&Life[J].Scale>=Foraging.CrowdScale&&Life[J].Trauma.State()<EAwareness::Staggered&&Life[J].Act!=EAct::Dead&&Life[J].Body.Stamina>0&&
             V::DistSquared(Life[J].At,Life[Id].At)<Range*Range)++Total;
     return Total;
@@ -229,15 +257,15 @@ int FFirstDay::PickPrey(int Id,double Range) const
     double Highest=-DBL_MAX;
     bool Detected[Capacity]{};
     const auto& Mate=Life[Partner(Id)];
-    const bool Escort=PackMember(Id)&&Mate.Grip>=0&&V::Distance(W.At,Mate.At)<R.CallM;
+    const bool Escort=Partner(Id)!=Id&&Mate.Grip>=0&&V::Distance(W.At,Mate.At)<R.CallM;
     for(int J=0;J<Count;J++)
         Detected[J]=J!=Partner(Id)&&Edible(W,Life[J])&&(Visible(W,Life[J],Range)||Audible(W,Life[J]));
     for(int J=0;J<Count;J++){
         if(!Detected[J])continue;
         const auto& B=Life[J];
-        int Others=0;
-        for(int K=Dam;K<Count;K++)
-            if(K!=J&&Detected[K]&&Life[K].Scale>=Foraging.CrowdScale&&Life[K].Act!=EAct::Dead&&V::Distance(B.At,Life[K].At)<R.GroupM)++Others;
+        int Company=0;
+        for(int K=0;K<Count;K++)
+            if(K!=J&&Detected[K]&&Life[K].Scale>=Foraging.CrowdScale&&Life[K].Act!=EAct::Dead&&V::Distance(B.At,Life[K].At)<R.GroupM)++Company;
         const bool Screen=Escort&&B.Act==EAct::Rescue&&V::Distance(B.At,Mate.At)<GripLaw.ScreenM;
         const double Gap=V::Distance(W.At,B.At);
         // A quick meal can outrank a more valuable but distant or guarded one.
@@ -246,36 +274,31 @@ int FFirstDay::PickPrey(int Id,double Range) const
         const double Meal=FMath::Min(1.,Yield*Web.FoxEfficiency/Need);
         const double Catch=Foraging.InterceptWorth*FMath::Max(0.,1.-Gap/R.CutOffM);
         const double Merit=Catch+Meal*Foraging.MealWorth+(Screen?GripLaw.ScreenWorth:0.)+
-            (B.Meat>0?R.Meat:R.SizeBias*(1.-B.Scale)+R.LimpBias*(1.-B.Body.Walk)-Others*R.NumbersCost-B.Jaw*Foraging.RivalRisk)
+            (B.Meat>0?R.Meat:R.SizeBias*(1.-B.Scale)+R.LimpBias*(1.-B.Body.Walk)-Company*R.NumbersCost-B.Jaw*Foraging.RivalRisk)
             -R.DistanceCost*Gap+(W.Quarry==J?R.Fixation:0.);
         if(Merit>Highest){Highest=Merit;Best=J;}
     }
     return Best;
 }
+// An empty day, then the plain opening of a nursery: a young born this step,
+// its mother, and two hungry wolves of one pack at their den. Every one is an
+// ordinary entrant; the day's rules read age, bonds and souls, not places.
 void FFirstDay::Start()
 {
     *this=FFirstDay{};
+    Count=0;
     const auto& R=NurseryLaw;
-    for(int I=0;I<Count;I++){
-        auto& A=Life[I];
-        A.Slot=I;
-        A.SteerSide=I%2?1:-1;
-        A.Jaw=PackMember(I)?R.Jaw:0;
-        A.EyeHeight=Hunter(I)?R.HunterEyeM:I==Dam?R.EyeM:R.PupEyeM;
-        A.Arc=Hunter(I)?R.WolfArc:R.ElkArc;
-        A.Hide=I==Calf?R.Hide:R.AdultHide;A.Bone=R.Bone;
-    }
-    Life[Calf].Scale=R.CalfScale;
-    Life[Calf].Act=EAct::Rise;
-    Life[Calf].Down=1;
-    Life[Calf].Food=R.CalfFood;
-    Life[Dam].At=R.DamStart;
-    Life[Dam].Food=R.DamFood;
-    for(int I=Pack;I<Herd;I++){
-        auto& W=Life[I];
-        W.Home=W.At=R.Den+R.PackSpacing*(I-Pack);
-        W.Facing=(-W.At).GetSafeNormal();
-        W.Food=R.WolfFood+R.WolfGap*(I-Pack);
+    FDayEntrant Young;
+    Young.Slot=0;Young.Scale=R.CalfScale;Young.Food=R.CalfFood;
+    FDayEntrant Mother;
+    Mother.Slot=1;Mother.AgeSteps=Pasture.AdultSteps;Mother.At=R.DamStart;Mother.Food=R.DamFood;
+    Admit(Young);Admit(Mother);
+    Life[Focus].Mother=FocusKin;
+    for(int I=0;I<2;I++){
+        FDayEntrant W;
+        W.Slot=FirstHunter+I;W.Hunter=true;W.Pack=0;W.AgeSteps=Pasture.AdultSteps;
+        W.At=R.Den+R.PackSpacing*I;W.Facing=-W.At;W.Food=R.WolfFood;
+        Admit(W);
     }
 }
 void FFirstDay::Note(int Id,EIncident Kind,int Other,int Part,EImpact Type,double Severity)
@@ -302,7 +325,6 @@ void FFirstDay::CheckCondition(int Id,EAwareness Before)
             ++SmallKills;
             if(PackMember(A.LastAttacker))++PackSmallKills;
         }else if(!Hunter(Id))++Deaths;
-        if(Id==Calf)Alive=false;
         A.Meat=NurseryLaw.Meat*A.Scale+A.Food;
         A.FoodAtDeath=A.Meat;
         A.Food=0;
@@ -320,9 +342,10 @@ bool FFirstDay::Opening(int Id,int Target) const
     const auto& W=Life[Id];
     const auto& B=Life[Target];
     if(!Hunter(Id)||Hunter(Target)||B.Scale<Foraging.GripMinScale||B.FreeTime>0||W.Wind<GripLaw.MinWind||LoadRatio(W,B)>1.)return false;
-    // Only a guard the attacker can perceive deters the grab.
-    const auto& Guard=Life[Dam];
-    return Target!=Calf||V::Distance(Guard.At,B.At)>NurseryLaw.GuardM||
+    // Only a guard the attacker can perceive deters the grab: a young's mother.
+    if(B.Mother<0)return true;
+    const auto& Guard=Life[B.Mother];
+    return V::Distance(Guard.At,B.At)>NurseryLaw.GuardM||
         !Visible(W,Guard,NurseryLaw.SupportM)||Guard.Trauma.State()>=EAwareness::Staggered||
         Guard.Body.Walk*Guard.Trauma.Pace()<GripLaw.GuardWalk||Guard.Act==EAct::Run||
         Guard.BiteDelay>0||(Guard.Opponent>=0&&Guard.Opponent!=Id);
@@ -464,11 +487,14 @@ void FFirstDay::ResolveContacts()
             if(B.Grip>=0)Release(J,EIncident::Dropped);
             B.Alarm=R.RecoverS;B.Reason=EBreak::Guard;
             B.Escape=B.At+Toward*R.RetreatM;++Repels;
-            auto& Dependent=Life[Calf];
-            if(I==Dam&&Alive&&V::Distance(Dependent.At,A.At)<=R.GuardM&&
-                (Visible(Dependent,A,R.GuardM)||Audible(Dependent,A))){
-                Dependent.Protector=I;
-                Note(Calf,EIncident::Protected,I);
+            // A young that perceives its mother land a blow remembers her as a protector.
+            if(A.Ward>=0){
+                auto& Dependent=Life[A.Ward];
+                if(Dependent.Act!=EAct::Dead&&V::Distance(Dependent.At,A.At)<=R.GuardM&&
+                    (Visible(Dependent,A,R.GuardM)||Audible(Dependent,A))){
+                    Dependent.Protector=I;
+                    Note(A.Ward,EIncident::Protected,I);
+                }
             }
         }else{
             B.Alarm=R.SafeS;B.Panic=R.FlightHoldS;B.LastKnown=A.At;
@@ -476,18 +502,37 @@ void FFirstDay::ResolveContacts()
         CheckCondition(J,Before);
     }
 }
-void FFirstDay::Step(double Sun,const FVitalBody& Health)
+// Whether a wolf would hunt now: hunger against rest through its own soul,
+// the same rows and modifiers the far-away range uses.
+static bool WantsToHunt(const FSubject& W,bool Support)
+{
+    const auto& S=FFaunaSouls::Shared();
+    const auto& L=FaunaLaw;
+    const double Hunger=FMath::Clamp(1.-W.Food,0.,1.);
+    const FFaunaOffer Offers[]={
+        {EFaunaAct::Hunt,S.Worth(EFaunaAct::Hunt,FMath::RoundToInt(L.HungerQ*Hunger+(Support?L.PackSupportQ:0)-L.WolfWoundQ*(1.-W.Trauma.Blood)))},
+        {EFaunaAct::Rest,S.Worth(EFaunaAct::Rest,FMath::RoundToInt(L.HungerQ*(1.-Hunger)))}};
+    return S.Choose(W.Soul,Offers)==EFaunaAct::Hunt;
+}
+void FFirstDay::Step(double Sun)
 {
     const auto& R=NurseryLaw;
-    const int Margin=FSoulPolicy::Shared().CommitmentMargin;
+    const auto& Souls=FFaunaSouls::Shared();
     const double Dt=R.Step;
     const bool Night=Sun<R.Dark;
-    auto& Young=Life[Calf];
-    auto& Mother=Life[Dam];
     const double Range=Night?R.NightM:R.WatchM;
     auto Distance=[](const FSubject& A,const FSubject& B){return V::Distance(A.At,B.At);};
     ++StepIndex;
     BloodField.Age(Dt,Raining);
+    // Bonds from the records: a mother keeps the nearest of her living young.
+    for(int I=0;I<Count;I++)Life[I].Ward=-1;
+    for(int I=0;I<Count;I++){
+        const auto& A=Life[I];
+        if(A.Mother<0||A.Act==EAct::Dead)continue;
+        auto& M=Life[A.Mother];
+        if(M.Act==EAct::Dead)continue;
+        if(M.Ward<0||Distance(M,A)<Distance(M,Life[M.Ward]))M.Ward=I;
+    }
     V Before[Capacity];
     for(int I=0;I<Count;I++){
         auto& A=Life[I];
@@ -532,7 +577,7 @@ void FFirstDay::Step(double Sun,const FVitalBody& Health)
         A.Alarm=FMath::Max(0.,A.Alarm-Dt);
         A.Panic=FMath::Max(0.,A.Panic-Dt);
     }
-    for(int I=Pack;I<Count;I++)
+    for(int I=0;I<Count;I++)
         if(Hunter(I)&&Life[I].Reason==EBreak::Ward)Release(I,EIncident::Dropped);
     ResolveContacts();
     const FScentGrid Smell(BloodField);
@@ -546,11 +591,11 @@ void FFirstDay::Step(double Sun,const FVitalBody& Health)
                 switch(Next){
                 case EAct::Creep: Note(Id,EIncident::Stalked,Target);break;
                 case EAct::Rescue: Note(Id,EIncident::Rescue,Target);++Rescues;break;
-                case EAct::Hide: Note(Id,EIncident::Hid,Dam);break;
+                case EAct::Hide: Note(Id,EIncident::Hid,Target);break;
                 case EAct::Shield: Note(Id,EIncident::Shielded,Target);break;
                 case EAct::Run: Note(Id,EIncident::Fled,Target);break;
                 case EAct::Feed: Note(Id,EIncident::Fed,Target);break;
-                case EAct::Nurse: Note(Id,EIncident::Nursed,Dam);break;
+                case EAct::Nurse: Note(Id,EIncident::Nursed,Target);break;
                 case EAct::Graze: Note(Id,EIncident::Grazed);break;
                 default:break;
                 }
@@ -569,8 +614,8 @@ void FFirstDay::Step(double Sun,const FVitalBody& Health)
     auto RunSpeed=[&](const FSubject& A,double Pace){
         return FMath::Lerp(R.Walk,Pace,FMath::Min(1.,A.Wind/R.Press));
     };
-    // Sample both hunters before either can broadcast or move.
-    for(int I=Pack;I<Count;I++){
+    // Sample every hunter before any can broadcast or move.
+    for(int I=0;I<Count;I++){
         if(!Hunter(I))continue;
         auto& W=Life[I];
         if(W.Busy())continue;
@@ -594,10 +639,11 @@ void FFirstDay::Step(double Sun,const FVitalBody& Health)
         Do(W,EAct::Retreat);
     };
     bool Chasing=false;
-    for(int I=Pack;I<Count;I++){
+    for(int I=0;I<Count;I++){
         if(!Hunter(I))continue;
         auto& W=Life[I];
-        const auto& Mate=Life[Partner(I)];
+        const int MateId=Partner(I);
+        const auto& Mate=Life[MateId];
         if(W.Grip>=0){
             auto& B=Life[W.Grip];
             const float Brace=W.Focus.Spend(EEffort::Grip,Dt*FocusLaw.CarryPerS,W.Food);
@@ -618,7 +664,7 @@ void FFirstDay::Step(double Sun,const FVitalBody& Health)
             }
         }
         if(W.Busy())continue;
-        const bool NearbyMate=PackMember(I)&&!Mate.Trauma.Disabled()&&Distance(W,Mate)<R.CallM;
+        const bool NearbyMate=MateId!=I&&!Mate.Trauma.Disabled()&&Distance(W,Mate)<R.CallM;
         if(W.Alarm>0){
             Do(W,EAct::Retreat);
             Move(W,W.Reason==EBreak::Ward?W.Home:W.Escape,R.Walk);
@@ -627,9 +673,9 @@ void FFirstDay::Step(double Sun,const FVitalBody& Health)
         W.Reason=EBreak::None;
         int Danger=INDEX_NONE;
         double Nearest=R.AlertM;
-        for(int J=Pack;J<Count;J++){
+        for(int J=0;J<Count;J++){
             const auto& Other=Life[J];
-            if(!Hunter(J)||J==Partner(I)||Other.Trauma.Disabled()||!Edible(Other,W))continue;
+            if(!Hunter(J)||J==I||J==MateId||Other.Trauma.Disabled()||!Edible(Other,W))continue;
             const double Gap=Distance(W,Other);
             if(Gap<Nearest&&(Visible(W,Other,Range)||Audible(W,Other)||Gap<R.ContactM)){
                 Nearest=Gap;Danger=J;
@@ -652,8 +698,8 @@ void FFirstDay::Step(double Sun,const FVitalBody& Health)
             W.Seen=W.Heard=false;
             W.Trace=R.TraceS;W.LastKnown=Mate.LastKnown;W.Course=Mate.Course;W.Quarry=Mate.Quarry;++Calls;
         }
-        const bool Support=NearbyMate&&Mate.Food<=R.HuntAt&&Mate.Alarm<=0;
-        if(W.Food>R.HuntAt+(Support?R.PackCommit:0.)&&W.Act!=EAct::Feed){
+        const bool Support=NearbyMate&&Mate.Alarm<=0&&WantsToHunt(Mate,false);
+        if(!WantsToHunt(W,Support)&&W.Act!=EAct::Feed){
             Do(W,Sleep(W)?EAct::Rest:EAct::Watch);W.Reason=EBreak::Full;
             if(W.Trace>0)W.Facing=(W.LastKnown-W.At).GetSafeNormal();
             continue;
@@ -661,7 +707,7 @@ void FFirstDay::Step(double Sun,const FVitalBody& Health)
         // Stay with the catch unless a perceived pursuer threatens the carrier.
         if(NearbyMate&&Mate.Grip>=0&&(Visible(W,Mate,Range)||Audible(W,Mate))&&
             (W.Quarry<0||(!W.Seen&&!W.Heard)||Life[W.Quarry].Act!=EAct::Rescue)){
-            Do(W,EAct::Follow,Partner(I));
+            Do(W,EAct::Follow,MateId);
             if(Distance(W,Mate)>R.CoverM)
                 Move(W,Mate.At,RunSpeed(W,R.Stalk));
             continue;
@@ -699,7 +745,10 @@ void FFirstDay::Step(double Sun,const FVitalBody& Health)
         if(PackMember(I))Chasing=true;
         V Aim=W.LastKnown;
         const double Gap=V::Distance(W.At,Aim);
-        const bool Cut=Support&&I>Pack&&Mate.Quarry==W.Quarry&&Gap>R.CutOffM;
+        // Of two packmates on one quarry, the one farther behind cuts across.
+        const double MateGap=V::Distance(Mate.At,Aim);
+        const bool Behind=MateGap<Gap||(MateGap==Gap&&I>MateId);
+        const bool Cut=Support&&Behind&&Mate.Quarry==W.Quarry&&Gap>R.CutOffM;
         if(Cut){
             const V Direction=(Aim-Mate.At).GetSafeNormal();
             const V Side(-Direction.Y,Direction.X);
@@ -742,7 +791,8 @@ void FFirstDay::Step(double Sun,const FVitalBody& Health)
         }
     }
     if(Chasing)Pursuit+=Dt;
-    // Watch even a resting predator. Only an approach or a close contact triggers flight.
+    // Watch even a resting predator. Only an approach or a close contact
+    // triggers flight; the cautious feel pressed from farther away.
     int Threat[Capacity];
     bool Pressed[Capacity]{};
     for(int J=0;J<Count;J++){
@@ -750,24 +800,17 @@ void FFirstDay::Step(double Sun,const FVitalBody& Health)
         auto& A=Life[J];
         if(Hunter(J)||A.Busy())continue;
         double Closest=DBL_MAX;
-        for(int I=Pack;I<Count;I++){
+        for(int I=0;I<Count;I++){
             if(!Hunter(I))continue;
             const auto& W=Life[I];
             if(W.Trauma.Disabled()||!Edible(W,A))continue;
             const double Gap=Distance(W,A);
-            const bool HasYoung=J==Dam&&W.Grip==Calf;
+            const bool HasYoung=A.Ward>=0&&W.Grip==A.Ward;
             if((Gap>=Closest&&!HasYoung)||!(Visible(A,W,Range)||Audible(A,W)||Gap<R.ContactM))continue;
             Closest=Gap;Threat[J]=I;
             if(HasYoung){Pressed[J]=true;break;}
-            if(A.Local()){
-                // Caution can turn a distant sighting into a preemptive escape.
-                // No temperament overrides the minimum safe distance.
-                const double Caution=FMath::Max(0.,-A.Soul.Bold/1000.);
-                const double FlightRange=FMath::Lerp(Foraging.SmallDangerM,R.AlertM,Caution);
-                Pressed[J]=Gap<FlightRange;
-                continue;
-            }
-            Pressed[J]=Gap<R.ThreatM||((W.Act==EAct::Stalk||W.Act==EAct::Flank)&&Gap<R.AlertM);
+            const double FlightRange=FMath::Lerp(A.Local()?Foraging.SmallDangerM:R.ThreatM,R.AlertM,Caution(A.Soul));
+            Pressed[J]=Gap<FlightRange||(!A.Local()&&(W.Act==EAct::Stalk||W.Act==EAct::Flank)&&Gap<R.AlertM);
         }
         if(Threat[J]>=0){
             if(A.Alarm<=0)Note(J,EIncident::Alarm,Threat[J]);
@@ -784,7 +827,7 @@ void FFirstDay::Step(double Sun,const FVitalBody& Health)
         auto& A=Life[J];
         V Centre{0,0},Separate{0,0};
         int N=0;
-        for(int K=Dam;K<Count;K++)if(K!=J&&!Hunter(K)&&!Life[K].Local()&&Life[K].Act!=EAct::Dead){
+        for(int K=0;K<Count;K++)if(K!=J&&!Hunter(K)&&!Life[K].Local()&&Life[K].Act!=EAct::Dead){
             auto& B=Life[K];
             const double Gap=Distance(A,B);
             if(Gap>R.RallyM)continue;
@@ -801,40 +844,53 @@ void FFirstDay::Step(double Sun,const FVitalBody& Health)
         auto& F=Forage[Patch];
         Do(A,EAct::Graze,Patch);
         if(V::Distance(A.At,F.Point)>R.ReachFoodM){
-            if(J!=Dam||!Alive||Distance(A,Young)<R.KeepUpM)Move(A,F.Point,R.Walk*(J==Dam?Health.Walk:1.));
+            if(A.Ward<0||Distance(A,Life[A.Ward])<R.KeepUpM)Move(A,F.Point,R.Walk);
         }else{
             A.Facing=(F.Point-A.At).GetSafeNormal();
             const double Bite=FMath::Min(F.Stock,R.BiteRate*Dt);
             F.Stock-=Bite;A.Food+=Bite*Web.Assimilation*F.Yield();
-            if(J==Dam){Grazed+=Bite;Minerals+=F.Type->Tissue.Minerals()*Bite;}
+            if(A.Ward>=0){Grazed+=Bite;Minerals+=F.Type->Tissue.Minerals()*Bite;}
             else HerdGrazed+=Bite;
             if(F.Stock<=0)++Meals;
         }
     };
-    for(int J=Herd;J<Count;J++){
+    // A young and its mother share what either has noticed.
+    for(int J=0;J<Count;J++){
+        auto& M=Life[J];
+        if(M.Ward<0||M.Busy())continue;
+        auto& Y=Life[M.Ward];
+        if(Y.Busy()||Distance(Y,M)>=R.WarningM)continue;
+        if(Threat[J]<0&&Threat[M.Ward]>=0){M.LastKnown=Y.LastKnown;M.Alarm=R.SafeS;}
+        if(Threat[M.Ward]<0&&Threat[J]>=0){Y.LastKnown=M.LastKnown;Y.Alarm=R.SafeS;}
+    }
+    // One rule set for every grazer. What an animal can do follows from its
+    // state: a young with its mother, an elk keeping a young, any other.
+    auto Roam=[&](int J){
         auto& A=Life[J];
-        if(Hunter(J)||A.Busy())continue;
         const V Group=A.Local()?V::ZeroVector:Rally(J);
         if(A.Alarm>0){
             // Only a visible, approaching threat warrants committing to a lane.
             // Holding contact still goes through windup, dodge and recovery.
-            if(Pressed[J]&&Threat[J]>=0&&A.CanBrace()&&A.Wind>=ChargeLaw.Wind&&
-               A.BiteDelay<=0&&A.Soul.Bold>=ChargeLaw.StandBold){
+            if(Pressed[J]&&Threat[J]>=0&&A.CanBrace()&&A.Wind>=ChargeLaw.Wind&&A.BiteDelay<=0){
                 const int Target=Threat[J];
                 const auto& B=Life[Target];
                 const V Line=(B.At-A.At).GetSafeNormal();
                 const bool Pursuing=B.Quarry==J||B.Act==EAct::Stalk||B.Act==EAct::Flank;
                 if(Pursuing&&Visible(A,B,Range)&&(A.Facing|Line)>=ChargeLaw.Heading){
-                    Do(A,EAct::Charge,Target);
-                    Move(A,B.At,RunSpeed(A,R.Dash));
-                    const double Forward=A.Speed*(A.Facing|Line);
-                    if(Forward>=ChargeLaw.MinMps&&(A.Facing|Line)>=ChargeLaw.Heading){
-                        A.RunUp+=Dt*Forward;
-                        if(Distance(A,B)<=ChargeRule.Reach)BeginContact(J,Target,0.);
-                        continue;
+                    const FFaunaOffer Offers[]={{EFaunaAct::Charge,Souls.Worth(EFaunaAct::Charge,0)},{EFaunaAct::Flee,Souls.Worth(EFaunaAct::Flee,0)}};
+                    const auto Held=A.Act==EAct::Charge?EFaunaAct::Charge:A.Act==EAct::Run?EFaunaAct::Flee:EFaunaAct::Count;
+                    if(Souls.Choose(A.Soul,Offers,Held)==EFaunaAct::Charge){
+                        Do(A,EAct::Charge,Target);
+                        Move(A,B.At,RunSpeed(A,R.Dash));
+                        const double Forward=A.Speed*(A.Facing|Line);
+                        if(Forward>=ChargeLaw.MinMps&&(A.Facing|Line)>=ChargeLaw.Heading){
+                            A.RunUp+=Dt*Forward;
+                            if(Distance(A,B)<=ChargeRule.Reach)BeginContact(J,Target,0.);
+                            return;
+                        }
+                        A.RunUp=0;
+                        if(A.Speed>0)return;
                     }
-                    A.RunUp=0;
-                    if(A.Speed>0)continue;
                 }
             }
             // Once flight starts it survives a brief break in line of sight.
@@ -843,7 +899,7 @@ void FFirstDay::Step(double Sun,const FVitalBody& Health)
             if(Flee)Move(A,A.At+(A.At-A.LastKnown).GetSafeNormal()*R.RetreatM+Group,
                 RunSpeed(A,A.Local()?Foraging.SmallDashMps:R.Flight));
             else A.Facing=(A.LastKnown-A.At).GetSafeNormal();
-            continue;
+            return;
         }
         const int Plant=Browse(A);
         if(Plant>=0&&A.Food<(A.Act==EAct::Graze?R.Full:R.Hungry))Graze(J,Plant);
@@ -853,103 +909,120 @@ void FFirstDay::Step(double Sun,const FVitalBody& Health)
             if(A.Local())Move(A,A.Home+V(Foraging.SmallTurnM,0).GetRotated(A.Elapsed*R.ScanRate+A.Slot),Web.HareSpeedMps);
             else Move(A,A.At+V(R.TurnBackM,0)+Group,R.March);
         }
-    }
-    const V Crowd=Mother.Busy()?V::ZeroVector:Rally(Dam);
-    if(Alive&&!Young.Busy()&&!Mother.Busy()&&Distance(Young,Mother)<R.WarningM){
-        if(Threat[Dam]<0&&Threat[Calf]>=0){Mother.LastKnown=Young.LastKnown;Mother.Alarm=R.SafeS;}
-        if(Threat[Calf]<0&&Threat[Dam]>=0){Young.LastKnown=Mother.LastKnown;Young.Alarm=R.SafeS;}
-    }
-    const int DangerId=Threat[Dam]>=0?Threat[Dam]:Threat[Calf];
-    const bool Close=Mother.Panic>0||(Alive&&Young.Panic>0&&Distance(Young,Mother)<R.WarningM);
-    if(!Mother.Busy()&&(Mother.Alarm>0||Close)){
-        Vigil+=Dt;
-        const V Line=(Mother.LastKnown-Young.At).GetSafeNormal();
-        const int Friends=Nearby(Dam,R.GroupM);
-        const int Guard=Mother.Soul.Score(R.StandWorth+FMath::Min(2,Friends)*R.CompanyBonus-
-            int(R.InjuryCost*(1.-Health.Stamina*Mother.Body.Stamina))-int(R.PackRisk*Mother.Debt),1000,0,1000);
-        // A pursuit leaves the herd behind. Care and courage can outweigh that risk.
-        const bool Taken=Young.Grip>=0&&Threat[Dam]==Young.Grip;
-        const int Leave=Mother.Soul.Score(R.FleeWorth+(Chasing?R.PackRisk:0)+
-            (Taken?R.DefenceBonus:0),-1000,0,-1000);
-        const int Commitment=Mother.Act==EAct::Shield?Margin:Mother.Act==EAct::Run?-Margin:0;
-        const bool Stand=Alive&&Health.Stamina>0&&Guard+Commitment>=Leave;
-        if(Stand&&Taken&&
-            Mother.Body.Walk*Mother.Trauma.Pace()*Health.Walk>=GripLaw.RescueWalk){
-            const auto& Carrier=Life[Young.Grip];
-            Do(Mother,EAct::Rescue,Young.Grip);
-            Move(Mother,Carrier.At,RunSpeed(Mother,R.Dash)*Health.Walk);
-            if(Distance(Mother,Carrier)<=KickRule.Reach)BeginContact(Dam,Young.Grip,0.);
-        }else if(Close&&Stand&&Young.Grip<0){
-            if(Mother.Act!=EAct::Shield)++Stands;
-            Do(Mother,EAct::Shield,DangerId);
-            Move(Mother,Young.At+Line*R.ReachM,RunSpeed(Mother,R.Dash)*Health.Walk);
-            Mother.Facing=Line;Guarded+=Dt;
-        }else if(Close||Threat[Dam]<0){
-            if(Close&&Mother.Act!=EAct::Run)++Withdrawals;
-            Do(Mother,Close?EAct::Run:EAct::Regroup,DangerId);
-            Move(Mother,Mother.At+(Mother.At-Mother.LastKnown).GetSafeNormal()*R.RetreatM+Crowd,
-                (Close?RunSpeed(Mother,R.Flight):R.Walk)*Health.Walk);
-        }else{
-            Do(Mother,EAct::Watch,DangerId);
-            Mother.Facing=(Mother.LastKnown-Mother.At).GetSafeNormal();
+    };
+    auto Keep=[&](int J){
+        auto& M=Life[J];
+        auto& Y=Life[M.Ward];
+        const V Crowd=Rally(J);
+        const bool Close=M.Panic>0||(Y.Panic>0&&Distance(Y,M)<R.WarningM);
+        if(M.Alarm>0||Close){
+            Vigil+=Dt;
+            const int DangerId=Threat[J]>=0?Threat[J]:Threat[M.Ward];
+            const V Line=(M.LastKnown-Y.At).GetSafeNormal();
+            const int Friends=Nearby(J,R.GroupM);
+            // A pursuit leaves the herd behind. Care and courage can outweigh that risk.
+            const bool Taken=Y.Grip>=0&&Threat[J]==Y.Grip;
+            const FFaunaOffer Offers[]={
+                {EFaunaAct::Guard,Souls.Worth(EFaunaAct::Guard,FMath::Min(2,Friends)*R.CompanyBonus-
+                    int(R.InjuryCost*(1.-M.Body.Stamina))-int(R.PackRisk*M.Debt))},
+                {EFaunaAct::Leave,Souls.Worth(EFaunaAct::Leave,(Chasing?R.PackRisk:0)+(Taken?R.DefenceBonus:0))}};
+            const auto Held=M.Act==EAct::Shield||M.Act==EAct::Rescue?EFaunaAct::Guard:M.Act==EAct::Run?EFaunaAct::Leave:EFaunaAct::Count;
+            const bool Stand=M.Body.Stamina>0&&Souls.Choose(M.Soul,Offers,Held)==EFaunaAct::Guard;
+            if(Stand&&Taken&&M.Body.Walk*M.Trauma.Pace()>=GripLaw.RescueWalk){
+                const auto& Carrier=Life[Y.Grip];
+                Do(M,EAct::Rescue,Y.Grip);
+                Move(M,Carrier.At,RunSpeed(M,R.Dash));
+                if(Distance(M,Carrier)<=KickRule.Reach)BeginContact(J,Y.Grip,0.);
+            }else if(Close&&Stand&&Y.Grip<0){
+                if(M.Act!=EAct::Shield)++Stands;
+                Do(M,EAct::Shield,DangerId);
+                Move(M,Y.At+Line*R.ReachM,RunSpeed(M,R.Dash));
+                M.Facing=Line;Guarded+=Dt;
+            }else if(Close||Threat[J]<0){
+                if(Close&&M.Act!=EAct::Run)++Withdrawals;
+                Do(M,Close?EAct::Run:EAct::Regroup,DangerId);
+                Move(M,M.At+(M.At-M.LastKnown).GetSafeNormal()*R.RetreatM+Crowd,Close?RunSpeed(M,R.Flight):R.Walk);
+            }else{
+                Do(M,EAct::Watch,DangerId);
+                M.Facing=(M.LastKnown-M.At).GetSafeNormal();
+            }
+            return;
         }
-    }else if(!Mother.Busy()){
-        const int Patch=Browse(Mother);
-        const bool Milk=Alive&&Young.Food<(Young.Act==EAct::Nurse?R.Full:R.Hungry)&&
-            Mother.Food>R.Hungry&&(Mother.Act!=EAct::Graze||Mother.Food>=R.Full||Patch<0);
-        if(Milk)Do(Mother,EAct::Watch,Calf);
-        else if(Patch>=0&&Mother.Food<(Mother.Act==EAct::Graze?R.Full:R.Hungry))Graze(Dam,Patch);
-        else Do(Mother,Sleep(Mother)?EAct::Rest:EAct::Watch,Calf);
+        const int Patch=Browse(M);
+        const bool Milk=Y.Food<(Y.Act==EAct::Nurse?R.Full:R.Hungry)&&
+            M.Food>R.Hungry&&(M.Act!=EAct::Graze||M.Food>=R.Full||Patch<0);
+        if(Milk)Do(M,EAct::Watch,M.Ward);
+        else if(Patch>=0&&M.Food<(M.Act==EAct::Graze?R.Full:R.Hungry))Graze(J,Patch);
+        else Do(M,Sleep(M)?EAct::Rest:EAct::Watch,M.Ward);
+    };
+    auto Follow=[&](int J){
+        auto& Y=Life[J];
+        auto& M=Life[Y.Mother];
+        const bool SafeMother=M.Act!=EAct::Dead&&!M.Trauma.Disabled();
+        if(Y.Act==EAct::Rise&&Y.Elapsed+Dt*.5<R.FirstSteps)Do(Y,EAct::Rise);
+        else if(Y.Panic>0||(M.Panic>0&&Y.Alarm>0)){
+            TArray<FFaunaOffer,TInlineAllocator<2>> Offers{{EFaunaAct::Bolt,Souls.Worth(EFaunaAct::Bolt,0)}};
+            if(SafeMother)Offers.Add({EFaunaAct::Hide,Souls.Worth(EFaunaAct::Hide,M.Act==EAct::Shield||Y.Protector==Y.Mother?R.DefenceBonus:0)});
+            const auto Held=Y.Act==EAct::Hide?EFaunaAct::Hide:Y.Act==EAct::Run?EFaunaAct::Bolt:EFaunaAct::Count;
+            const bool Hide=Souls.Choose(Y.Soul,Offers,Held)==EFaunaAct::Hide;
+            const V Away=(Y.At-Y.LastKnown).GetSafeNormal();
+            if(Y.Act!=(Hide?EAct::Hide:EAct::Run)){if(Hide)++Hides;else ++Bolts;}
+            Do(Y,Hide?EAct::Hide:EAct::Run,Hide?Y.Mother:Threat[J]);
+            Move(Y,Hide?M.At+Away*R.CoverM:Y.At+Away*R.RetreatM,RunSpeed(Y,R.CalfPace)*Y.Learned);
+        }else if(SafeMother&&Distance(M,Y)>R.ReachM){
+            Do(Y,EAct::Follow,Y.Mother);Move(Y,M.At,(Y.Alarm>0?R.CalfPace:R.Walk)*Y.Learned);
+        }else if(Y.Alarm>0)Do(Y,EAct::Watch,Y.Mother);
+        else if(!M.Busy()&&M.Act==EAct::Watch&&M.Target==J&&M.Alarm<=0&&M.Food>R.Hungry&&
+                Y.Food<(Y.Act==EAct::Nurse?R.Full:R.Hungry)){
+            Do(Y,EAct::Nurse,Y.Mother);Y.Facing=(M.At-Y.At).GetSafeNormal();
+            const double Amount=FMath::Min(M.Food,R.MilkRate*Dt);
+            M.Food-=Amount;Y.Food+=Amount*R.MilkYield;Nursed+=Amount;
+        }else Do(Y,Sleep(Y)?EAct::Rest:EAct::Watch,Y.Mother);
+    };
+    // Mothers and the herd decide first, then the young that follow them.
+    for(int J=0;J<Count;J++){
+        if(Hunter(J)||Life[J].Busy()||Life[J].Mother>=0)continue;
+        if(Life[J].Ward>=0)Keep(J);else Roam(J);
     }
-    if(Alive&&!Young.Busy()){
-        const bool SafeMother=Mother.Act!=EAct::Dead&&!Mother.Trauma.Disabled();
-        if(Young.Act==EAct::Rise&&Young.Elapsed+Dt*.5<R.FirstSteps)Do(Young,EAct::Rise);
-        else if(Young.Panic>0||(Close&&Young.Alarm>0)){
-            const int Cover=Young.Soul.Score(R.CoverWorth+(Mother.Act==EAct::Shield||Young.Protector==Dam?R.DefenceBonus:0),-1000,1000,0);
-            const int Bolt=Young.Soul.Score(R.FlightWorth,1000,-1000,0);
-            const int Commitment=Young.Act==EAct::Hide?Margin:Young.Act==EAct::Run?-Margin:0;
-            const bool Hide=SafeMother&&Cover+Commitment>=Bolt;
-            const V Away=(Young.At-Young.LastKnown).GetSafeNormal();
-            if(Young.Act!=(Hide?EAct::Hide:EAct::Run)){if(Hide)++Hides;else ++Bolts;}
-            Do(Young,Hide?EAct::Hide:EAct::Run,Hide?Dam:Threat[Calf]);
-            Move(Young,Hide?Mother.At+Away*R.CoverM:Young.At+Away*R.RetreatM,RunSpeed(Young,R.CalfPace)*Learned);
-        }else if(SafeMother&&Distance(Mother,Young)>R.ReachM){
-            Do(Young,EAct::Follow,Dam);Move(Young,Mother.At,(Young.Alarm>0?R.CalfPace:R.Walk)*Learned);
-        }else if(Young.Alarm>0)Do(Young,EAct::Watch,Dam);
-        else if(!Mother.Busy()&&Mother.Act==EAct::Watch&&Mother.Target==Calf&&Mother.Alarm<=0&&Mother.Food>R.Hungry&&
-                Young.Food<(Young.Act==EAct::Nurse?R.Full:R.Hungry)){
-            Do(Young,EAct::Nurse,Dam);Young.Facing=(Mother.At-Young.At).GetSafeNormal();
-            const double Amount=FMath::Min(Mother.Food,R.MilkRate*Dt);
-            Mother.Food-=Amount;Young.Food+=Amount*R.MilkYield;Nursed+=Amount;
-        }else Do(Young,Sleep(Young)?EAct::Rest:EAct::Watch,Dam);
+    for(int J=0;J<Count;J++){
+        if(Hunter(J)||Life[J].Busy()||Life[J].Mother<0)continue;
+        Follow(J);
     }
     // A defender can commit to one nearby hunter while its partner keeps moving.
-    for(int I=Pack;I<Count;I++){
+    for(int I=0;I<Count;I++){
         if(!Hunter(I))continue;
         auto& W=Life[I];
         if(W.Busy()||(W.Act!=EAct::Stalk&&W.Act!=EAct::Flank)||W.Quarry<0)continue;
         auto& Prey=Life[W.Quarry];
         if(Prey.Act==EAct::Dead)continue;
-        const auto& Mate=Life[Partner(I)];
-        const bool Supported=PackMember(I)&&Mate.Quarry==W.Quarry&&Distance(Mate,Prey)<R.SupportM&&
+        const int MateId=Partner(I);
+        const auto& Mate=Life[MateId];
+        const bool Supported=MateId!=I&&Mate.Quarry==W.Quarry&&Distance(Mate,Prey)<R.SupportM&&
             !Mate.Trauma.Disabled()&&(Mate.Opponent==W.Quarry||Mate.Act==EAct::Stalk||Mate.Act==EAct::Flank);
-        const double Nerve=W.Jaw*(1.+(Supported?R.Backup:0.)+W.Soul.Bold/1000.*R.Drift);
         const double Gap=Distance(W,Prey);
-        if(W.Quarry==Calf&&Mother.Act==EAct::Shield&&Threat[Dam]==I&&Health.Stamina>0&&
-            Distance(Mother,W)<=KickRule.Reach&&Distance(Mother,Young)<R.GuardM)
-            BeginContact(Dam,I,0.);
+        const int Keeper=Prey.Mother;
+        if(Keeper>=0&&Life[Keeper].Act==EAct::Shield&&Threat[Keeper]==I&&Life[Keeper].Body.Stamina>0&&
+            Distance(Life[Keeper],W)<=KickRule.Reach&&Distance(Life[Keeper],Prey)<R.GuardM)
+            BeginContact(Keeper,I,0.);
         else if(Prey.Scale>=Foraging.DefendScale&&Gap<=KickRule.Reach&&Threat[W.Quarry]==I&&
-            (W.Quarry!=Dam||Health.Stamina>0)&&Prey.Act!=EAct::Run)
+            Prey.Body.Stamina>0&&Prey.Act!=EAct::Run)
             BeginContact(W.Quarry,I,0.);
         if(Gap>R.GuardM)continue;
-        if(!Prey.Local()&&Nearby(W.Quarry,R.GroupM)*R.AdultPower>Nerve){
-            BreakAway(W,EBreak::Crowd,Prey.At);++Repels;continue;
+        // Defenders gathered round the quarry: press on or back off, by the hunter's soul.
+        const int Defenders=Prey.Local()?0:Nearby(W.Quarry,R.GroupM);
+        if(Defenders>0){
+            if(PressOrWithdraw(W.Soul,W.Jaw*(1.+(Supported?R.Backup:0.)),Defenders*R.AdultPower,FMath::Clamp(1.-W.Food,0.,1.))==EFaunaAct::Withdraw){
+                BreakAway(W,EBreak::Crowd,Prey.At);++Repels;continue;
+            }
         }
         if(Gap<=BiteRule.Reach&&(FacingNow(I)|(Prey.At-W.At))>=0&&Visible(W,Prey,Range))
             BeginContact(I,W.Quarry,FMath::Max(0.,W.Speed-Prey.Speed));
     }
-    if(Young.Act==EAct::Rest)Slept+=Dt;
-    if(Young.Act==EAct::Rise||Young.Speed>0)Learned=FMath::Min(1.,Learned+Dt*R.LearnRate);
+    for(int I=0;I<Count;I++){
+        auto& A=Life[I];
+        if(A.Mother>=0&&A.Act==EAct::Rest)Slept+=Dt;
+        if(A.Learned<1.&&(A.Act==EAct::Rise||A.Speed>0))A.Learned=FMath::Min(1.,A.Learned+Dt*R.LearnRate);
+    }
     for(int I=0;I<Count;I++){
         auto& A=Life[I];
         if(!Hunter(I)&&A.Grip>=0){
@@ -993,21 +1066,24 @@ bool AGenesis::BeginFirstDay()
     const auto H=Migration->Locate(*this,Follow);
     const auto& R=NurseryLaw;
     const auto& Planet=SolarWorlds[ActiveWorld];
-    const auto& Residents=Migration->Tracks[Follow].Life;
-    int YoungSlot=0,MotherSlot=1;
-    if(Residents.Active()){
-        // Only open an encounter around an actual living family.
-        YoungSlot=INDEX_NONE;
-        for(int I=0;I<Residents.Elk.Num();I++){
-            const auto& Child=Residents.Elk[I];
-            if(!Child.Alive()||Residents.Step-Child.Born>=Pasture.AdultSteps)continue;
-            MotherSlot=Residents.Elk.IndexOfByPredicate([&](const FResident& A){
-                return A.Alive()&&A.Id==Child.Parent;
-            });
-            if(MotherSlot!=INDEX_NONE){YoungSlot=I;break;}
+    auto& Route=Migration->Tracks[Follow];
+    // The day needs the animals' records: start this herd's life if the map
+    // has not yet (a fresh map, or ranges kept off), so every animal in view
+    // is an individual with a stored soul.
+    Route.Life.Start(Route.Members,Route.Key);
+    const auto& Residents=Route.Life;
+    // Open around a living young and its mother, the youngest first.
+    int YoungSlot=INDEX_NONE,MotherSlot=INDEX_NONE;
+    for(int I=0;I<Residents.Elk.Num();I++){
+        const auto& Child=Residents.Elk[I];
+        if(!Child.Alive()||Residents.Step-Child.Born>=Pasture.AdultSteps||!Route.Present(I))continue;
+        if(YoungSlot!=INDEX_NONE&&Child.Born<=Residents.Elk[YoungSlot].Born)continue;
+        const int Mother=Residents.Index(false,Child.Parent);
+        if(Mother!=INDEX_NONE&&Residents.Step-Residents.Elk[Mother].Born>=Pasture.AdultSteps&&Route.Present(Mother)){
+            YoungSlot=I;MotherSlot=Mother;
         }
-        if(YoungSlot==INDEX_NONE)return false;
     }
+    if(YoungSlot==INDEX_NONE)return false;
     if(ParkedWatch&&ParkedSeed==Seed&&ParkedWorld==ActiveWorld&&ParkedWatch->Key==Migration->Tracks[Follow].Key){
         DayWatch=MoveTemp(ParkedWatch);Plot=MoveTemp(ParkedPlot);
         DayWatch->Original=SystemDays;DayWatch->Paused=true;
@@ -1021,7 +1097,7 @@ bool AGenesis::BeginFirstDay()
     D.Period=FMath::Abs(Planet.SpinHours)/24.;
     D.Up=H.D;D.Along=H.Forward;
     double Best=-DBL_MAX;
-    for(int I=0;!Residents.Active()&&I<R.SolarSamples;I++){
+    for(int I=0;Migration->Year<=0&&I<R.SolarSamples;I++){
         const double At=SystemDays+D.Period*I/R.SolarSamples;
         const auto Sun=Aurum::Evaluate(Planet,StarMassSolar,At,Tilts[ActiveWorld]).LocalSun;
         const auto Later=Aurum::Evaluate(Planet,StarMassSolar,At+D.Period/R.SolarSamples,Tilts[ActiveWorld]).LocalSun;
@@ -1029,34 +1105,67 @@ bool AGenesis::BeginFirstDay()
         if(Score>Best){Best=Score;D.Dawn=At;}
     }
     D.Now.Start();
-    D.Now.Life[0].Slot=YoungSlot;D.Now.Life[1].Slot=MotherSlot;
+    D.Now.Count=0;
     AnnualView=Descending=PackView=false;
     SeekFirstDay(0);
     D.Now.Survey(*this,D.Up,D.Along);
-    const auto& Route=Migration->Tracks[Follow];
     D.Key=Route.Key;
-    int WolfSlot=0;
-    for(int I=FFirstDay::Pack;I<FFirstDay::Herd;I++){
-        auto& W=D.Now.Life[I];
-        while(Residents.Active()&&WolfSlot<Residents.Wolves.Num()&&!Residents.Wolves[WolfSlot].Alive())++WolfSlot;
-        W.Slot=Route.Members+WolfSlot++;
-        if(!Route.Present(W.Slot)){W.Slot=INDEX_NONE;W.Act=EAct::Dead;W.Trauma.Blood=0;}
+    const double YearDays=Poses[ActiveWorld].YearDays;
+    const FVector Across=D.Up^D.Along;
+    // Each entrant comes from its range record: age, bonds, body and soul.
+    auto Entrant=[&](int Slot,bool Wolf){
+        const auto& Animal=Wolf?Residents.Wolves[Slot]:Residents.Elk[Slot];
+        FDayEntrant E;
+        E.Slot=Wolf?Route.Members+Slot:Slot;E.Hunter=Wolf;E.Pack=Wolf?Slot/RangeRules.PackSize:-1;
+        E.AgeSteps=Residents.Step-Animal.Born;E.Soul=Animal.Soul;E.Blood=1.-Animal.Damage;
+        const auto M=Route.Member(*this,H,E.Slot);
+        E.Scale=M.Scale;E.Stride=M.Stride;E.Thrift=M.Thrift;
+        if(!Wolf){
+            E.Body=Route.Health(Slot,D.Dawn,YearDays);
+            E.Crown=M.Crowned?1.f:0.f;
+            E.Food=E.AgeSteps<Pasture.AdultSteps?R.CalfFood:FMath::Lerp(R.Hungry-R.Drift,R.DamFood,double(M.Thrift));
+        }else E.Food=R.WolfFood;
+        if(Animal.Lean)E.Food=FMath::Min(E.Food,R.Hungry/Animal.Lean);
+        E.At={M.Position|D.Along,M.Position|Across};
+        return E;
+    };
+    // The followed young at the centre with its mother beside it.
+    auto Young=Entrant(YoungSlot,false);
+    const FVector2D Shift=Young.At;
+    Young.At={0,0};Young.Scale=FMath::Min(Young.Scale,R.CalfScale+(1.-R.CalfScale)*Young.AgeSteps/Pasture.AdultSteps);
+    D.Now.Admit(Young);
+    auto Mother=Entrant(MotherSlot,false);
+    Mother.At=R.DamStart;
+    D.Now.Admit(Mother);
+    D.Now.Life[FFirstDay::Focus].Mother=FFirstDay::FocusKin;
+    // Wolves that would hunt now come in from the den, in slot order.
+    for(int Slot=0,Placed=0;Slot<Residents.Wolves.Num()&&Placed<2;Slot++){
+        const auto& W=Residents.Wolves[Slot];
+        if(!Residents.WillHunt(W)||!Route.Present(Route.Members+Slot))continue;
+        auto E=Entrant(Slot,true);
+        E.At=R.Den+R.PackSpacing*Placed++;E.Facing=-E.At;
+        D.Now.Admit(E);
     }
     if(Residents.Active()){
         double Available=Residents.Grass;
         for(auto& F:D.Now.Forage){F.Stock=FMath::Min(double(F.Stock)*Residents.Cover(),Available);Available-=F.Stock;}
     }
-    const FVector Across=D.Up^D.Along;
+    TMap<int,int> DayOf;
+    DayOf.Add(Residents.Elk[YoungSlot].Id,FFirstDay::Focus);
+    DayOf.Add(Residents.Elk[MotherSlot].Id,FFirstDay::FocusKin);
     for(int Slot=0;Slot<Route.Members&&D.Now.Count<FFirstDay::HerdLimit;Slot++){
-        if(Slot==YoungSlot||Slot==MotherSlot||!Route.Present(Slot))continue;
-        const auto M=Route.Member(*this,H,Slot);
-        const FVector2D Point(M.Position|D.Along,M.Position|Across);
-        if(Point.Size()>R.RoamM||Point.Size()<R.CrowdM||D.Now.Cell(Point).Depth>R.WadeM)continue;
-        auto& A=D.Now.Life[D.Now.Count++];
-        A=D.Now.Life[FFirstDay::Dam];A.At=Point;A.Slot=Slot;
-        A.Scale=M.Scale;A.Crown=RangeRules.AdultCrown(Slot,M.Scale);A.Thrift=M.Thrift;A.Stride=M.Stride;
-        A.Body=Route.Health(Slot,D.Dawn,Poses[ActiveWorld].YearDays);
-        A.Food=FMath::Lerp(R.Hungry-R.Drift,R.DamFood,double(M.Thrift));
+        if(Slot==YoungSlot||Slot==MotherSlot||!Route.Present(Slot)||!Residents.Elk[Slot].Alive())continue;
+        auto E=Entrant(Slot,false);
+        E.At-=Shift;
+        if(E.At.Size()>R.RoamM||E.At.Size()<R.CrowdM||D.Now.Cell(E.At).Depth>R.WadeM)continue;
+        DayOf.Add(Residents.Elk[Slot].Id,D.Now.Admit(E));
+    }
+    // Bonds between the elk in view, from their parent ids.
+    for(int I=FFirstDay::FocusKin+1;I<D.Now.Count;I++){
+        auto& A=D.Now.Life[I];
+        if(!A.Young)continue;
+        if(const int* M=DayOf.Find(Residents.Elk[A.Slot].Parent))
+            if(!D.Now.Life[*M].Young)A.Mother=*M;
     }
     if(Plot){
         D.AnimalIndex.Init(-1,Plot->Now.Animals.Num());
@@ -1070,15 +1179,6 @@ bool AGenesis::BeginFirstDay()
         }
         Plot->Dirty=true;
     }
-    if(Residents.Active())for(int I=0;I<D.Now.Count;I++){
-        auto& A=D.Now.Life[I];
-        if(A.Local()||A.Slot<0)continue;
-        const auto& Animal=D.Now.Hunter(I)?Residents.Wolves[A.Slot-Route.Members]:Residents.Elk[A.Slot];
-        A.Trauma.Blood=1.-Animal.Damage;
-        if(!D.Now.Hunter(I))A.Body=Route.Health(A.Slot,D.Dawn,Poses[ActiveWorld].YearDays);
-        if(Animal.Lean)A.Food=FMath::Min(A.Food,R.Hungry/Animal.Lean);
-    }
-    D.Now.Souls(D.Key);
     D.Initial=D.Now;
     D.Surveyed=true;
     if(Plot){
@@ -1108,7 +1208,7 @@ void AGenesis::SeekFirstDay(double Seconds)
         }
         const double At=D.Dawn+D.Period*(++D.Tick)*R.Step/R.Duration;
         const auto Sun=Aurum::Evaluate(SolarWorlds[ActiveWorld],StarMassSolar,At,Tilts[ActiveWorld]).LocalSun;
-        FHabitatSteps::Encounter(MakeArrayView(&D.Now,1),Sun|D.Up,Migration->Tracks[Follow].Health(D.Now.Life[FFirstDay::Dam].Slot,At,Poses[ActiveWorld].YearDays));
+        FHabitatSteps::Encounter(MakeArrayView(&D.Now,1),Sun|D.Up);
     }
     if(Plot&&D.Now.Grazed+D.Now.HerdGrazed!=OldGrazing)Plot->Dirty=true;
     SetDay(D.Dawn+D.Period*D.Seconds/R.Duration);
@@ -1116,7 +1216,9 @@ void AGenesis::SeekFirstDay(double Seconds)
     const auto Centre=D.Now.Life[0].At;
     // Keep the calf in frame when its mother breaks away. Leave room for the chase.
     const auto Family=Centre+(D.Now.Life[1].At-Centre).GetClampedToMaxSize(R.RallyM)*.5;
-    const auto PackCentre=(D.Now.Life[FFirstDay::Pack].At+D.Now.Life[FFirstDay::Pack+1].At)*.5;
+    const auto PackCentre=D.Now.Count>FFirstDay::FirstHunter+1&&D.Now.Hunter(FFirstDay::FirstHunter+1)?
+        (D.Now.Life[FFirstDay::FirstHunter].At+D.Now.Life[FFirstDay::FirstHunter+1].At)*.5:
+        D.Now.Count>FFirstDay::FirstHunter&&D.Now.Hunter(FFirstDay::FirstHunter)?D.Now.Life[FFirstDay::FirstHunter].At:Centre;
     const auto Between=D.TrackHunt?D.Now.Life[D.FocusId()].At:Family+(PackCentre-Family).GetClampedToMaxSize(R.AlertM)*R.Drift;
     D.CameraAngleDeg=R.CameraArcDeg*FMath::SmoothStep(R.PanBegin,R.PanEnd,D.Seconds/R.Duration);
     const auto Ahead=Side.RotateAngleAxis(D.CameraAngleDeg,D.Up);
@@ -1226,11 +1328,11 @@ static void DrawJournal(const Illumination::FSheet& UI,const FDayWatch& D)
     UI.Text(Part,L,Y+169,17,Ivory,0,231);
     if(Injury.Bleed>0&&A.Act!=EAct::Dead)
         UI.Text(FString::Printf(TEXT("-%.1f%% / s"),100*Injury.Bleed),Right,Y+169,17,Rose,1);
-    const TCHAR* Link=A.Local()?(Predator?TEXT("Solo hunter"):A.Soul.Bold<0?TEXT("Cautious forager"):TEXT("Bold forager")):Id==0?(A.Protector>=0?TEXT("Trusts mother"):TEXT("Mother's calf")):Id==1?TEXT("Calf's mother"):Predator?
-        (Id==2?TEXT("Wolf 2's packmate"):TEXT("Wolf 1's packmate")):TEXT("Herd member");
+    const TCHAR* Link=A.Local()?(Predator?TEXT("Solo hunter"):A.Soul[ESoulAxis::Bold]<0?TEXT("Cautious forager"):TEXT("Bold forager")):A.Mother>=0?(A.Protector>=0?TEXT("Trusts mother"):TEXT("Mother's calf")):A.Ward>=0?TEXT("Calf's mother"):Predator?
+        (Day.Partner(Id)!=Id?TEXT("Packmate near"):TEXT("Hunting alone")):TEXT("Herd member");
     UI.Text(Link,L,Y+195,16,Slate);
-    UI.Text(FString::Printf(TEXT("%s   %.0f%%"),Predator?TEXT("Hunt practice"):Id==0?TEXT("First steps"):TEXT("Defence"),
-        100.*(Id==0?Day.Learned:A.Practice)),Right,Y+195,16,Aqua,1);
+    UI.Text(FString::Printf(TEXT("%s   %.0f%%"),Predator?TEXT("Hunt practice"):A.Mother>=0?TEXT("First steps"):TEXT("Defence"),
+        100.*(A.Mother>=0?A.Learned:A.Practice)),Right,Y+195,16,Aqua,1);
     FString Memory=TEXT("No recent contact");
     if(A.Act==EAct::Dead)Memory=TEXT("Last record");
     else if(A.Grip>=0)Memory=FString::Printf(TEXT("%s %s    /    %.1f s"),Predator?TEXT("Carrying"):TEXT("Held by"),*Identity(Day,A.Grip),A.Elapsed);
@@ -1267,7 +1369,9 @@ void AGenesis::DrawFirstDay(AHearthHUD& Hud,int W,int H)
     for(int Id=0;Id<Day.Count;Id++){
         const bool Hunter=Day.Hunter(Id);
         const bool Selected=D.Journal&&D.Subject()==Id;
-        if(!Selected&&Id>=FFirstDay::Herd&&Day.Life[2].Target!=Id&&Day.Life[3].Target!=Id)continue;
+        bool Hunted=false;
+        for(int J=0;J<Day.Count&&!Hunted;J++)Hunted=Day.PackMember(J)&&Day.Life[J].Target==Id;
+        if(!Selected&&Id>=FFirstDay::Others&&!Hunter&&!Hunted)continue;
         const auto Animal=D.Pose(*this,Id);
         const auto View=Rotation.UnrotateVector(Animal.Position+Animal.Position.GetSafeNormal()*
             (Hunter?1.8:2.67)*Animal.Scale-EyeMetres);
@@ -1406,7 +1510,7 @@ void AGenesis::DrawFirstDay(AHearthHUD& Hud,int W,int H)
         case EAct::Run: Act=I?TEXT("Withdrawing"):TEXT("Bolting");Intent=I?TEXT("Too much risk to stand my ground"):TEXT("Running clear of danger");break;
         case EAct::Shield: Act=TEXT("Intercepting");Intent=TEXT("Keeping the wolf away from my calf");break;
         case EAct::Dead: Act=TEXT("Lost");Intent=TEXT("Caught by a wolf");break;
-        default:if(I&&!Day.Alive)Intent=TEXT("The calf is gone");
+        default:if(I&&!Day.Alive())Intent=TEXT("The calf is gone");
             else if(A.Alarm>0)Intent=TEXT("Listening for another approach");
             else if(I&&Day.Life[0].Act==EAct::Nurse)Intent=TEXT("Letting the calf nurse");
             break;
@@ -1420,9 +1524,9 @@ void AGenesis::DrawFirstDay(AHearthHUD& Hud,int W,int H)
             Act=TEXT("Bracing");Intent=TEXT("Preparing a defensive kick");
         }else if(A.Trauma.State()==EAwareness::Dazed)Intent=TEXT("Dazed    /    Reduced sight and movement");
         UI.Card(X,Y,Span,129,Tint);
-        const TCHAR* Nature=A.Soul.Bold>=0?TEXT("Bold"):TEXT("Cautious");
-        const TCHAR* Bond=I?(A.Soul.Care>=0?TEXT("Protective"):TEXT("Self-preserving")):
-            (A.Soul.Order>=0?TEXT("Stays close"):TEXT("Independent"));
+        const TCHAR* Nature=A.Soul[ESoulAxis::Bold]>=0?TEXT("Bold"):TEXT("Cautious");
+        const TCHAR* Bond=I?(A.Soul[ESoulAxis::Good]>=0?TEXT("Protective"):TEXT("Self-preserving")):
+            (A.Soul[ESoulAxis::Law]>=0?TEXT("Stays close"):TEXT("Independent"));
         UI.Text(FString::Printf(TEXT("%s   /   %s  /  %s"),I?TEXT("MOTHER"):TEXT("CALF"),Nature,Bond),
             X+20,Y+25,17,Tint,0,Span*.56f);
         UI.Text(Act,X+Span-20,Y+25,23,Ivory,1);
@@ -1437,7 +1541,8 @@ void AGenesis::DrawFirstDay(AHearthHUD& Hud,int W,int H)
     }
     UI.Card(Margin,Margin+81,315,103,Rose);
     UI.Text(FString::Printf(TEXT("PACK    /    %.1f s in pursuit"),Day.Pursuit),Margin+17,Margin+101,16,Rose);
-    for(int I=FFirstDay::Pack;I<FFirstDay::Herd;I++){
+    for(int I=FFirstDay::FirstHunter;I<FFirstDay::Others&&I<Day.Count;I++){
+        if(!Day.PackMember(I))continue;
         const auto& Wolf=Day.Life[I];
         FString State;
         if(Wolf.Trauma.State()>=EAwareness::Staggered)State=Awareness(Wolf.Trauma.State());

@@ -25,7 +25,8 @@ struct FFounder
 {
     FAnimalFocus Mind;
     float Food=0,Walk=0,Blood=0,Bleed=0,Meals=0;
-    int Bold=0,Slot=-1;
+    FSoul Soul; // the wolf's stored soul, copied from the day
+    int Slot=-1;
 };
 struct FFamilySeed
 {

@@ -1,3 +1,4 @@
+#include "FaunaTestKit.h"
 #include "PlanetLab.h"
 #include "HabitatSteps.h"
 #include "Transplant.h"
@@ -16,6 +17,9 @@
 #include "ProceduralMeshComponent.h"
 
 // Keep measurements on the same execution paths as the migration and crossing.
+// The staged mother of the Surface challenge checks: the body of the founding
+// mother they were written against (scale, food 0..1).
+static constexpr double StagedDamScale=.915,StagedDamFood=.703;
 static int64 PlotStorage(const Biosphere::FPlot& Plot)
 {
     auto StateBytes=[](const Biosphere::FCommunity& State){
@@ -241,14 +245,15 @@ bool FActiveWeb::RunTest(const FString& Params)
     UE_LOG(LogTemp,Display,TEXT("ReefCycle gain=%.5f protected_kills=%d exposed_kills=%d stock_delta=%.7f"),
         Gain,Covered,Exposed,Garden.Now.Stock()-Budget);
     TestTrue(TEXT("Cover changes the same hunt"),Covered==0&&Exposed==1);
-    auto Response=[&](uint8 Temper){
+    // A cautious and a bold soul: boldness and order at the ends of their axes.
+    auto Response=[&](int Bold){
         FPlot Trial=Shore;
         auto& Actors=Trial.Now.Animals;
         const auto Host=Trial.Plants[Trial.ReefSite(From)];
         Actors.Reset();
         for(int I=0;I<2;I++){
             FAnimal A{Host.Base+Host.Forward*(I*Web.FleeRangeM),Host.Forward,Host.Zone,I!=0,Web.HareStart,0,Web.MatureSeconds,0,uint32(I),{},ELocomotion::Swimmer};
-            A.Temper=Temper;A.DepthM=Host.DepthM;
+            A.Soul={};A.Soul[ESoulAxis::Bold]=int16(Bold);A.Soul[ESoulAxis::Law]=-1000;A.DepthM=Host.DepthM;
             Actors.Add(A);
         }
         Trial.Advance(P);
@@ -258,7 +263,7 @@ bool FActiveWeb::RunTest(const FString& Params)
         Actors.Pop();Trial.Advance(P);
         return Act==EActivity::Notice&&Ran&&Actors[0].Alarm>0;
     };
-    TestTrue(TEXT("Same threat, cautious flees and remembers, bold holds"),Response(0)&&!Response(15));
+    TestTrue(TEXT("Same threat, cautious flees and remembers, bold holds"),Response(-1000)&&!Response(1000));
     int School=0,Patrol=0,Watch=0,Feed=0,Fled=0;
     bool Valid=true;
     for(int T=0;T<120;T++){
@@ -384,14 +389,13 @@ static bool ProfileLivingWorld(AGenesis& P)
         int Surveyed=0;
         TArray<FFirstDay> Fields;
         Fields.Init(Watch.Initial,Groups);
-        for(int I=1;I<Groups;I++)Fields[I].Souls(Watch.Key+uint32(I));
+        // Souls are stored on the animals: every group is the same herd, stepped on its own.
         TArray<double> Timings;
         for(int Tick=1;Tick<=Watch.Tick;Tick++){
             const double At=Watch.Dawn+Watch.Period*Tick*R.Step/R.Duration;
             const double Sun=Aurum::Evaluate(P.SolarWorlds[P.ActiveWorld],P.StarMassSolar,At,P.Tilts[P.ActiveWorld]).LocalSun|Watch.Up;
-            const auto Health=Track.Health(FFirstDay::Dam,At,Year);
             const double Begin=FPlatformTime::Seconds();
-            FHabitatSteps::Encounter(Fields,Sun,Health);
+            FHabitatSteps::Encounter(Fields,Sun);
             if(Mixed){
                 if(Tick%Stride==0)FHabitatSteps::Forage(Meadows,P);
                 TGuardValue<double> Clock(P.SystemDays,At);
@@ -1665,17 +1669,17 @@ bool FGenesisCheck::RunTest(const FString& Params)
             if(FParse::Param(FCommandLine::Get(),TEXT("LawsOfScale")))
                 TestTrue(TEXT("Seasonal herds rewind and scaled hunts match the live crossing"),ProfileLivingWorld(P));
             UE_LOG(LogTemp,Display,TEXT("CalfDay survived=%d repels=%d interrupts=%d milk=%.3f meadow=%.3f slept=%.2f shield=%.2f"),
-                CalfResult.Alive,CalfResult.Repels,CalfResult.Interrupts,CalfResult.Nursed,CalfResult.Grazed,CalfResult.Slept,CalfResult.Guarded);
+                CalfResult.Alive(),CalfResult.Repels,CalfResult.Interrupts,CalfResult.Nursed,CalfResult.Grazed,CalfResult.Slept,CalfResult.Guarded);
             auto ReportHunt=[](const Biosphere::FFirstDay& Day,int Variant){
                 UE_LOG(LogTemp,Display,TEXT("WebHunt set=%d count=%d packBites=%d smallDeaths=%d byPack=%d meals=%.2f stealth=%.2f cover=%.2f"),
                     Variant,Day.Count,Day.SmallBites,Day.SmallKills,Day.PackSmallKills,Day.SmallMeals,Day.Sneaking,Day.DeepestCover);
                 UE_LOG(LogTemp,Display,TEXT("Carry set=%d grabs=%d m=%.2f rescueAttempts=%d stagger=%d alive=%d"),
-                    Variant,Day.Grabs,Day.CarriedM,Day.Rescues,Day.Staggers,Day.Alive);
+                    Variant,Day.Grabs,Day.CarriedM,Day.Rescues,Day.Staggers,Day.Alive());
                 UE_LOG(LogTemp,Display,TEXT("Encounter set=%d bites=%d kicks=%d charges=%d missed=%d last=%d wolfWalk=%.2f calfBlood=%.2f motherBlood=%.2f"),
                     Variant,Day.Bites,Day.Kicks,Day.Charges,Day.Misses,Day.LastContact,Day.Life[2].Body.Walk,Day.Life[0].Trauma.Blood,Day.Life[1].Trauma.Blood);
                 UE_LOG(LogTemp,Display,TEXT("Horizon v=%d nonpack=%d pursuit=%.2f alert=%.2f herdFood=%.2f bolts=%d hides=%d stands=%d leaves=%d deaths=%d calf=%d mother=%d target=%d/%d meat=%.2f/%.2f"),
                     Variant,Day.Count-2,Day.Pursuit,Day.Vigil,Day.HerdGrazed,Day.Bolts,Day.Hides,Day.Stands,Day.Withdrawals,
-                    Day.Deaths,Day.Alive,Day.Life[1].Act!=Biosphere::EAct::Dead,Day.Life[2].Quarry,Day.Life[3].Quarry,
+                    Day.Deaths,Day.Alive(),Day.Life[1].Act!=Biosphere::EAct::Dead,Day.Life[2].Quarry,Day.Life[3].Quarry,
                     Day.Life[2].MeatEaten,Day.Life[3].MeatEaten);
             };
             ReportHunt(CalfResult,1);
@@ -1687,6 +1691,13 @@ bool FGenesisCheck::RunTest(const FString& Params)
                     Book.Root.Pair[0].Slot==CalfResult.Life[FFirstDay::Pack].Slot&&
                     Book.Root.Pair[0].Mind.Spent==CalfResult.Life[FFirstDay::Pack].Focus.Spent);
                 Book.Seek(Book.EndTime());
+                // An unfed founder can die before breeding. The lineage checks need a
+                // line, so they run on the same pair fed (a what-if on the founders' food).
+                if(Book.Litter<DenLaw.FirstLitterMin){
+                    UE_LOG(LogTemp,Display,TEXT("DenTest unfed founders died at %d; checking the line of the same pair fed"),Book.Death);
+                    for(auto& Founder:Book.Root.Pair)if(Founder.Blood>0)Founder.Food=1.f;
+                    Book.Start();Book.Seek(Book.EndTime());
+                }
                 UE_LOG(LogTemp,Display,TEXT("DenTest birth=%d litter=%d death=%d lost=%d gen=%d kin=%d size=%d bytes=%d"),
                     Book.Born,Book.Litter,Book.Death,Book.Lost,Book.Generation,
                     Book.History.Last().Relatives,Book.History.Last().Pack.Num(),Book.Encode().Num());
@@ -1825,7 +1836,7 @@ bool FGenesisCheck::RunTest(const FString& Params)
             P.SeekFirstDay(0);
             P.DayWatch->Ward();
             P.SeekFirstDay(DayRule.Memory);
-            TestTrue(TEXT("Ward prevents the first pursuit"),P.DayWatch->Now.Pursuit==0&&P.DayWatch->Now.Alive);
+            TestTrue(TEXT("Ward prevents the first pursuit"),P.DayWatch->Now.Pursuit==0&&P.DayWatch->Now.Alive());
             P.SeekFirstDay(0);P.SeekFirstDay(DayRule.Duration);
             UE_LOG(LogTemp,Display,TEXT("WildWard duration=%.1f pursuit=%.2f unassisted=%.2f"),
                 DayRule.Memory,P.DayWatch->Now.Pursuit,CalfResult.Pursuit);
@@ -1833,13 +1844,15 @@ bool FGenesisCheck::RunTest(const FString& Params)
             auto Exposed=P.DayWatch->Initial;
             Biosphere::FVitalBody Unable;
             Unable.Parts[0].Injury=1;Unable.Evaluate();
+            // The followed young's mother has an incapacitated body.
+            Exposed.Life[Exposed.Life[Biosphere::FFirstDay::Focus].Mother].Body=Unable;
             for(int J=0;J<P.DayWatch->Tick;J++){
                 const double At=P.DayWatch->Dawn+P.DayWatch->Period*(J+1)*DayRule.Step/DayRule.Duration;
-                Exposed.Step(Aurum::Evaluate(P.SolarWorlds[P.ActiveWorld],P.StarMassSolar,At,P.Tilts[P.ActiveWorld]).LocalSun|P.DayWatch->Up,Unable);
+                Exposed.Step(Aurum::Evaluate(P.SolarWorlds[P.ActiveWorld],P.StarMassSolar,At,P.Tilts[P.ActiveWorld]).LocalSun|P.DayWatch->Up);
             }
             UE_LOG(LogTemp,Display,TEXT("WildRange plants=%d obstacles=%d walk=%.2f calls=%d flank=%d bites=%d exposedAlive=%d exposedBites=%d wolfMeals=%.2f/%.2f"),
                 CalfResult.Forage.Num(),CalfResult.Blocks.Num(),CalfResult.Life[1].Travel,CalfResult.Calls,CalfResult.Flanks,CalfResult.Bites,
-                Exposed.Alive,Exposed.Bites,Exposed.Life[2].MeatEaten,Exposed.Life[3].MeatEaten);
+                Exposed.Alive(),Exposed.Bites,Exposed.Life[2].MeatEaten,Exposed.Life[3].MeatEaten);
             TSet<const Biosphere::Matter::FSubstance*> Foods;
             for(const auto& Plant:CalfResult.Forage)Foods.Add(Plant.Type);
             UE_LOG(LogTemp,Display,TEXT("WildDiet foods=%d iron=%.3f sulfur=%.3f silica=%.3f"),
@@ -1906,8 +1919,14 @@ bool FGenesisCheck::RunTest(const FString& Params)
                 Challenge.Blocks.Reset();Challenge.Forage.Reset();
                 for(auto& Terrain:Challenge.Grid)Terrain={};
                 for(int J=2;J<4;J++)Challenge.Life[J].Food=DayRule.Hungry;
-                Challenge.Life[0].Soul={-1000,1000,0};
-                Challenge.Life[1].Soul={1000,0,1000};
+                Challenge.Life[0].Soul=Biosphere::FaunaTest::DaySoul(-1000,1000,0);
+                Challenge.Life[1].Soul=Biosphere::FaunaTest::DaySoul(1000,0,1000);
+                // The checks below were written against the founding mother's body.
+                // The mother is now the first adult cow of the founders (sex is stored),
+                // a bigger, hungrier cow; the stage keeps the body the checks assume:
+                // a mid-size mother (a big one is poor prey and outranks the calf less)
+                // with food to spare.
+                Challenge.Life[1].Scale=StagedDamScale;Challenge.Life[1].Food=StagedDamFood;
                 for(int J=2;J<4;J++){
                     Challenge.Life[J].At={-DayRule.ReachM, double(J-2)};
                     Challenge.Life[J].Facing={1,0};
@@ -1934,7 +1953,7 @@ bool FGenesisCheck::RunTest(const FString& Params)
                     Rival.Hunter=true;Rival.Id++;
                     const int RivalId=Rivals.Count;
                     Rivals.Include(Rival,1,{1,0},{-1,0});
-                    Rivals.Step(1.,{});
+                    Rivals.Step(1.);
                     TestTrue(TEXT("A smaller hunter can be quarry and react to its own danger"),
                         Rivals.Life[2].Quarry==RivalId&&Rivals.Life[RivalId].Act==EAct::Run);
                     auto Beyond=Field;
@@ -1947,7 +1966,7 @@ bool FGenesisCheck::RunTest(const FString& Params)
                     TestTrue(TEXT("A chase can cross the surveyed grid onto fresh terrain"),Runner.At.X>Edge.X&&Beyond.Fringe.Num()>0);
                     auto Fed=Field;
                     Fed.Life[2].Food=1.;
-                    Fed.Step(1.,{});
+                    Fed.Step(1.);
                     TestTrue(TEXT("A fed hunter lets the same opportunity pass"),
                         Fed.Life[2].Opponent<0&&Fed.Life[2].Reason==EBreak::Full);
                     auto Quiet=Field;
@@ -1956,16 +1975,16 @@ bool FGenesisCheck::RunTest(const FString& Params)
                     Quiet.Life[1].At={DayRule.RoamM,1};
                     Quiet.Life[Small].Soul={};
                     auto Timid=Quiet,Curious=Quiet;
-                    Timid.Life[Small].Soul.Bold=-1000;
-                    Curious.Life[Small].Soul.Bold=1000;
-                    Timid.Step(1.,{});Curious.Step(1.,{});
+                    Timid.Life[Small].Soul[ESoulAxis::Bold]=-1000;
+                    Curious.Life[Small].Soul[ESoulAxis::Bold]=1000;
+                    Timid.Step(1.);Curious.Step(1.);
                     TestTrue(TEXT("A cautious grazer bolts while a bold peer watches the identical approach"),
                         Timid.Life[Small].Act==EAct::Run&&Timid.Life[Small].Speed>0&&
                         Curious.Life[Small].Act==EAct::Watch&&Curious.Life[Small].Alarm>0);
                     auto Hidden=Quiet;
                     Hidden.Forage.Add({{.5,.64},&Matter::Bramble,1.,1.5,0});
                     for(int K=0;K<FMath::CeilToInt(Foraging.FadeS/DayRule.Step);K++){
-                        Hidden.Step(1.,{});Quiet.Step(1.,{});
+                        Hidden.Step(1.);Quiet.Step(1.);
                     }
                     auto& Crawler=Hidden.Life[2];
                     auto& Listener=Hidden.Life[Small];
@@ -1980,10 +1999,10 @@ bool FGenesisCheck::RunTest(const FString& Params)
                         !Hidden.Visible(Listener,Crawler,DayRule.WatchM)&&!Hidden.Audible(Listener,Crawler));
                     Listener.At=Crawler.At+FVector2D(1,0);
                     TestTrue(TEXT("Contact still exposes a concealed hunter"),Hidden.Visible(Listener,Crawler,DayRule.WatchM));
-                    Hidden.Step(1.,{});
+                    Hidden.Step(1.);
                     TestTrue(TEXT("Lunge breaks stealth"),Crawler.Conceal==0&&Crawler.Act!=EAct::Creep);
                     for(int K=0;K<FMath::RoundToInt(DayRule.Duration/DayRule.Step)&&Field.SmallMeals==0;K++)
-                        Field.Step(1.,{});
+                        Field.Step(1.);
                     const auto& Carcass=Field.Life[Small];
                     UE_LOG(LogTemp,Display,TEXT("BrushTest close bites=%d killed=%d meal=%.3f meat=%.3f gp=%.3f"),
                         Field.SmallBites,Field.PackSmallKills,Field.SmallMeals,Carcass.Meat,Field.Life[2].GenePoints);
@@ -2002,29 +2021,29 @@ bool FGenesisCheck::RunTest(const FString& Params)
                         Split->Opening(3,0)&&!Split->Opening(2,0)&&!Split->Opening(3,1));
                     Split->BeginContact(3,0,0.);
                     const auto BeforeSnatch=*Split;
-                    for(int K=1;K<FMath::RoundToInt(GripRule.Windup/DayRule.Step);K++)Split->Step(1.,{});
+                    for(int K=1;K<FMath::RoundToInt(GripRule.Windup/DayRule.Step);K++)Split->Step(1.);
                     auto Injured=MakeUnique<FFirstDay>(*Split);
                     for(int Limb=0;Limb<UE_ARRAY_COUNT(Organs);Limb++)
                         if(Organs[Limb].Fore>0)Injured->Life[1].Body.Parts[Limb].Injury=1;
                     Injured->Life[1].Body.Evaluate();
-                    Split->Step(1.,{});
-                    Injured->Step(1.,{});
+                    Split->Step(1.);
+                    Injured->Step(1.);
                     TestTrue(TEXT("Successful kick on one flank leaves time for the second wolf"),
                         Split->Kicks==1&&Split->Life[0].Grip==3&&Split->Life[3].Grip==0&&Split->Grabs==1);
                     auto RepeatSnatch=BeforeSnatch;
-                    for(int K=0;K<FMath::RoundToInt(GripRule.Windup/DayRule.Step);K++)RepeatSnatch.Step(1.,{});
+                    for(int K=0;K<FMath::RoundToInt(GripRule.Windup/DayRule.Step);K++)RepeatSnatch.Step(1.);
                     TestTrue(TEXT("A contested snatch reproduces from its snapshot"),
                         RepeatSnatch.Life[0].Grip==Split->Life[0].Grip&&RepeatSnatch.CarriedM==Split->CarriedM&&
                         RepeatSnatch.Life[0].At==Split->Life[0].At);
                     auto Warded=MakeUnique<FFirstDay>(*Split);
                     Warded->Life[3].Alarm=DayRule.Memory;
                     Warded->Life[3].Reason=EBreak::Ward;
-                    Warded->Step(1.,{});
+                    Warded->Step(1.);
                     TestTrue(TEXT("Ward releases the calf and blocks immediate re-grab"),
                         Warded->Life[0].Grip<0&&Warded->Life[3].Grip<0&&Warded->Life[0].FreeTime>0);
                     for(int K=0;K<FMath::RoundToInt(GripLaw.HoldS/DayRule.Step);K++){
-                        Split->Step(1.,{});
-                        Injured->Step(1.,{});
+                        Split->Step(1.);
+                        Injured->Step(1.);
                     }
                     UE_LOG(LogTemp,Display,TEXT("GripTest ready m=%.2f rescue=%d kicks=%d injured m=%.2f rescue=%d kicks=%d"),
                         Split->CarriedM,Split->Rescues,Split->Kicks,Injured->CarriedM,Injured->Rescues,Injured->Kicks);
@@ -2038,12 +2057,12 @@ bool FGenesisCheck::RunTest(const FString& Params)
                         Contest->Life[WolfId].At={-DayRule.ReachM,0};
                         Contest->BeginContact(WolfId,0,0.);
                     }
-                    for(int K=0;K<FMath::RoundToInt(GripRule.Windup/DayRule.Step);K++)Contest->Step(1.,{});
+                    for(int K=0;K<FMath::RoundToInt(GripRule.Windup/DayRule.Step);K++)Contest->Step(1.);
                     TestTrue(TEXT("Two simultaneous grabs cannot duplicate a calf"),
                         Contest->Grabs==1&&Contest->Life[0].Grip==2&&Contest->Life[2].Grip==0&&Contest->Life[3].Grip<0);
                     Contest->Life[0].Trauma.Blood=DayRule.Step;
                     Contest->Life[0].Trauma.Bleed=1.;
-                    Contest->Step(1.,{});
+                    Contest->Step(1.);
                     TestTrue(TEXT("Blood loss while held leaves one carcass and frees both animals"),
                         Contest->Deaths==1&&Contest->Life[0].Grip<0&&Contest->Life[2].Grip<0&&Contest->Life[0].Meat>0);
                     auto Unsteady=MakeUnique<FFirstDay>(Challenge);
@@ -2052,16 +2071,17 @@ bool FGenesisCheck::RunTest(const FString& Params)
                     Defender.Trauma.Receive(Defender.Body,3,EImpact::Tear,BiteRule.Power,Defender.Hide,Defender.Bone);
                     Unsteady->CheckCondition(1,EAwareness::Clear);
                     const auto Footprint=Defender.At;
-                    Unsteady->Step(1.,{});
+                    Unsteady->Step(1.);
                     TestTrue(TEXT("Stagger stops an unfinished kick without knocking out the defender"),
                         Defender.Trauma.State()==EAwareness::Staggered&&!Defender.Trauma.Disabled()&&
                         Defender.At==Footprint&&Defender.Opponent<0&&Unsteady->Kicks==0);
                     auto Escape=Challenge;
+                    Escape.Life[1].Body=Unable;
                     Escape.BeginContact(2,0,0.);
-                    Escape.Step(1.,Unable);
+                    Escape.Step(1.);
                     TestTrue(TEXT("Windup takes time and commits to one peer"),Escape.Life[2].Opponent==0&&Escape.Bites==0);
                     Escape.Life[0].At={DayRule.RoamM,0};
-                    while(Escape.Life[2].Opponent>=0&&Escape.StepIndex<32)Escape.Step(1.,Unable);
+                    while(Escape.Life[2].Opponent>=0&&Escape.StepIndex<32)Escape.Step(1.);
                     TestTrue(TEXT("Out of reach costs recovery but causes no wound"),Escape.Misses>0&&
                         Escape.Life[2].BiteDelay>0&&Escape.Life[0].Body.Walk==1&&Escape.Life[0].Trauma.Bleed==0);
                     auto Defence=Challenge;
@@ -2069,14 +2089,14 @@ bool FGenesisCheck::RunTest(const FString& Params)
                     Defence.Life[1].Facing={-1,0};
                     Defence.BeginContact(2,0,0.);
                     Defence.BeginContact(1,2,0.);
-                    for(int K=0;K<3;K++)Defence.Step(1.,{});
+                    for(int K=0;K<3;K++)Defence.Step(1.);
                     auto& DazedHunter=Defence.Life[2];
                     TestTrue(TEXT("Blunt hit interrupts unfinished bite without blood loss"),
                         Defence.Kicks==1&&DazedHunter.Trauma.Disabled()&&DazedHunter.Opponent<0&&DazedHunter.Body.Walk<1&&
                         DazedHunter.Trauma.Bleed==0&&DazedHunter.Body.Parts[0].Injury==0);
                     TestEqual(TEXT("Nearby calf remembers a witnessed defence"),Defence.Life[0].Protector,1);
                     const auto AtImpact=DazedHunter.At;
-                    Defence.Step(1.,{});
+                    Defence.Step(1.);
                     TestTrue(TEXT("Stunned predator cannot move or attack"),DazedHunter.At==AtImpact&&DazedHunter.Speed==0&&DazedHunter.Opponent<0);
                     auto& T=DazedHunter.Trauma;
                     const auto Before=T.State();
@@ -2104,18 +2124,18 @@ bool FGenesisCheck::RunTest(const FString& Params)
                     Alert.Life[K].At=Alert.Life[1].At+FVector2D(DayRule.AlertM,0);
                     Alert.Life[K].Food=DayRule.Full;
                 }
-                Alert.Step(1.,{});
+                Alert.Step(1.);
                 TestTrue(TEXT("Watching wolves interrupt grazing before pursuit"),Alert.Vigil>0&&Alert.Grazed==0&&Alert.Pursuit==0);
                 for(int K=2;K<4;K++)Alert.Life[K].At={DayRule.RoamM,0};
-                Alert.Step(1.,{});
+                Alert.Step(1.);
                 TestTrue(TEXT("Mother remembers a lost contact"),Alert.Grazed==0&&Alert.Life[1].Alarm>0);
                 auto Shy=Challenge,Brave=Challenge;
-                Shy.Life[1].Soul={-1000,0,-1000};
-                Brave.Life[0].Soul={1000,-1000,0};
+                Shy.Life[1].Soul=Biosphere::FaunaTest::DaySoul(-1000,0,-1000);
+                Brave.Life[0].Soul=Biosphere::FaunaTest::DaySoul(1000,-1000,0);
                 for(auto* World:{&Shy,&Brave}){
                     World->Life[0].Act=Biosphere::EAct::Watch;
-                    World->Learned=1;
-                    World->Step(1.,{});
+                    World->Life[0].Learned=1;
+                    World->Step(1.);
                 }
                 TestTrue(TEXT("Temperaments change first response on identical ground"),
                     Shy.Hides&&Shy.Withdrawals&&Brave.Bolts&&Brave.Stands);
@@ -2126,17 +2146,22 @@ bool FGenesisCheck::RunTest(const FString& Params)
                 Laggard.Body.Parts[0].Injury=.99f;Laggard.Body.Evaluate();
                 TestEqual(TEXT("Visible isolated limping adult can displace calf"),Straggler.PickPrey(2,DayRule.WatchM),Straggler.Count-1);
                 bool SharedFirst=false;
+                // The calf faces the wolves alone in both trials: its mother died earlier.
+                for(auto* Trial:{&Challenge,&Armoured}){
+                    auto& Gone=Trial->Life[1];
+                    Gone.Act=Biosphere::EAct::Dead;Gone.Trauma.Blood=0;Gone.Meat=0;Gone.FoodAtDeath=0;
+                }
                 for(int J=0;J<P.DayWatch->Tick;J++){
                     const int Lost=Challenge.Deaths;
-                    Challenge.Step(1.,Unable);
+                    Challenge.Step(1.);
                     if(Challenge.Deaths!=Lost)UE_LOG(LogTemp,Display,TEXT("GripTest deaths=%d step=%d calf=%d meat=%.2f/%.2f distance=%.2f"),
-                        Challenge.Deaths,J,Challenge.Alive,Challenge.Life[2].MeatEaten,Challenge.Life[3].MeatEaten,
+                        Challenge.Deaths,J,Challenge.Alive(),Challenge.Life[2].MeatEaten,Challenge.Life[3].MeatEaten,
                         FVector2D::Distance(Challenge.Life[2].At,Challenge.Life[3].At));
                     SharedFirst|=Challenge.Deaths==1&&Challenge.Life[2].MeatEaten>0&&Challenge.Life[3].MeatEaten>0;
-                    Armoured.Step(1.,Unable);
-                    Starved.Step(1.,{});
+                    Armoured.Step(1.);
+                    Starved.Step(1.);
                 }
-                TestTrue(TEXT("Hide changes the outcome under identical attacks"),!Challenge.Alive&&Challenge.Bites>1&&Armoured.Alive&&Armoured.Bites>0);
+                TestTrue(TEXT("Hide changes the outcome under identical attacks"),!Challenge.Alive()&&Challenge.Bites>1&&Armoured.Alive()&&Armoured.Bites>0);
                 TestTrue(TEXT("Both eat from the first kill"),SharedFirst);
                 TestTrue(TEXT("Tear caused blood loss without artificial heart damage"),
                     Challenge.Life[0].Trauma.Blood==0&&Challenge.Life[0].Body.Parts[0].Injury==0);
@@ -2150,7 +2175,7 @@ bool FGenesisCheck::RunTest(const FString& Params)
                     FMath::IsNearlyEqual(A.GenePoints+B.GenePoints,(A.MeatEaten+B.MeatEaten)*DayRule.GenePerFood));
                 TestTrue(TEXT("No meal from empty ground"),Starved.Grazed==0);
                 UE_LOG(LogTemp,Display,TEXT("WildControls bites=%d armored=%d meat=%.3f/%.3f left=%.3f"),
-                    Challenge.Bites,Armoured.Alive,Challenge.Life[2].MeatEaten,Challenge.Life[3].MeatEaten,Challenge.Life[0].Meat);
+                    Challenge.Bites,Armoured.Alive(),Challenge.Life[2].MeatEaten,Challenge.Life[3].MeatEaten,Challenge.Life[0].Meat);
             }
             P.SetDay(P.DayWatch->Original);
             P.LeaveMigration();

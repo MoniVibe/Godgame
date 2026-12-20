@@ -1608,7 +1608,7 @@ public:
                 }
                 static bool Slowed=false;
                 if(Frame==-WarmupFrames)Slowed=false;
-                if(Frame==Fast){World->FolkRate=uint8(FFolkNearLaw::Rates-1);World->FolkCaption=TEXT("Days at x64: today in the village heads the legend; each day's events come up as sentences");}
+                if(Frame==Fast){World->FolkRate=uint8(FFolkNearLaw::SlowRates-1);World->FolkCaption=TEXT("Days at x64: today in the village heads the legend; each day's events come up as sentences");}
                 // Back to x1 once the sun is up again, so the person's log is read in daylight.
                 if(Frame>=Slow&&!Slowed&&World->Folk){
                     const double Sun=World->Poses[World->ActiveWorld].LocalSun|World->Folk->Villages[World->FolkVisit].Direction;
@@ -1691,6 +1691,69 @@ public:
                     UE_LOG(LogTemp,Display,TEXT("Folk tour frame=%d day=%d rate=%d person=%d follow=%d stories=%d story_builds=%d headline_day=%d run_days=%d log_since=%d log_events=%d marks=%d draw_ms=%.3f on_screen=%d under_panel=%d caption=%s"),
                         Frame,World->Folk->Day,World->FolkRate,World->FolkPerson,World->FolkFollow,Near->Stories.List.Num(),Near->Stories.Builds,Near->Headline.Day,Near->Headline.RunDays,
                         Near->Log.Since,Near->Log.Events.Num(),Near->Happenings.Num(),World->FolkDrawMs,OnScreen,Under,*World->FolkCaption);
+                }
+            }else if(Watch==TEXT("folkhistory")){
+                // A village's history at speed (use --seconds 60): the largest village at founding, in daylight, the close view
+                // with the history panel, days at the fastest rate (each the simulation's own Advance, as many as the frame's
+                // budget allows) until 30 local years have passed since watching began; a meteor (act 1) at year 10 and
+                // plenty (act 2) at year 20, as a god would give them; then x1 for 3 s; then all villages from orbit, coloured
+                // by starvation, then by mood.
+                using namespace Biosphere;
+                constexpr int HistoryYears=30;
+                static int HVillage=0,Reached=-1,MeteorDay=-1,PlentyDay=-1;
+                auto& Near=World->FolkNear;
+                if(Frame==-WarmupFrames){
+                    World->LiveRanges=true;World->Refresh();
+                    World->FolkClose=true;World->FolkPanels=false;World->ClockPaused=false;World->FolkRate=0;World->FolkHouseShown=false;World->FolkStories=false;
+                    World->FolkCirclesShown=false;World->FolkSoulShown=false;World->FolkCardSoul=false;World->FolkLines=uint8(EFolkLines::Family);World->FolkFollow=false;
+                    World->FolkTableShown=false;World->FolkHistoryShown=false;Reached=MeteorDay=PlentyDay=-1;
+                    if(!World->VisitVillage(0)){Test->AddError(TEXT("No folk villages on this world"));return true;}
+                    const auto& Map=*World->Folk;
+                    int Most=-1;for(int Vi=0;Vi<Map.Villages.Num();Vi++)if(Map.Villages[Vi].Living>Most){Most=Map.Villages[Vi].Living;HVillage=Vi;}
+                    // The time of day whose sun stands highest at the village (the fast rates keep the time of day).
+                    const FVector Village=Map.Villages[HVillage].Direction;
+                    double High=-2,Back=0;
+                    for(int K=0;K<96;K++){
+                        const double B=K*Map.LocalDay/96.;
+                        World->SetDay(Map.Epoch+(Map.Day+1)*Map.LocalDay-B);
+                        const double Sun=World->Poses[World->ActiveWorld].LocalSun|Village;
+                        if(Sun>High){High=Sun;Back=B;}
+                    }
+                    World->SetDay(Map.Epoch+(Map.Day+1)*Map.LocalDay-Back);
+                    World->AdvanceFolk(World->SystemDays);
+                    World->VisitVillage(HVillage);World->FolkPerson=INDEX_NONE;World->FolkJournal=false;World->FolkTint=uint8(EFolkTint::Doing);
+                    World->FolkHistoryShown=true;World->EnterFolkClose(true);
+                    World->FolkRate=uint8(FFolkNearLaw::Rates-1);
+                    World->FolkCaption=TEXT("A village's history (Z): every local day counted as it is lived, at the fastest rate the frame allows");
+                    UE_LOG(LogTemp,Display,TEXT("Folk history village=%d living=%d planet=%d day=%d days_per_year=%d"),HVillage,Most,Map.Living(),Map.Day,Map.DaysPerYear);
+                }
+                const int Per=FMath::Max(1,World->Folk?World->Folk->DaysPerYear:1);
+                const int Since=Near?Near->History.Since:-1;
+                const int Lived=World->Folk&&Since>=0?World->Folk->Day-Since:0;
+                if(Frame>0){
+                    if(MeteorDay<0&&Lived>=10*Per){World->GiveVillage(0);MeteorDay=World->Folk->Day;World->FolkCaption=TEXT("Year 10: a meteor (key 1); its day is marked on every chart");}
+                    if(PlentyDay<0&&Lived>=20*Per){World->GiveVillage(1);PlentyDay=World->Folk->Day;World->FolkCaption=TEXT("Year 20: plenty (key 2) into the granary; its day is marked on every chart");}
+                    if(Reached<0&&(Lived>=HistoryYears*Per||Frame>=Frames-12*FramesPerSecond)){ // 30 years, or the film's last 12 s
+                        Reached=Frame;World->FolkRate=0;
+                        World->FolkCaption=FString::Printf(TEXT("%.1f local years since watching began: the history as counted, day by day"),Lived/double(Per));
+                    }
+                    if(Reached>=0&&Frame==Reached+3*FramesPerSecond){
+                        World->FolkTableShown=true;World->FolkClose=World->FolkFollow=false;World->Requested=World->OrbitHeight();World->FolkMeasure=uint8(EFolkMeasure::Starved);World->FolkMeasureUp=false;
+                        World->FolkCaption=TEXT("All villages (T): sorted and coloured by starvation over the last local year, per 1,000 living");
+                    }
+                    if(Reached>=0&&Frame==Reached+9*FramesPerSecond){World->FolkMeasure=uint8(EFolkMeasure::Mood);World->FolkCaption=TEXT("Q: by mean mood");}
+                    World->TickVillageDay(1.f/FramesPerSecond);
+                }
+                World->TickFolkNear(Frame>0?1.f/FramesPerSecond:0.f);
+                World->PlaceVillageCamera(World->FolkTableShown?.15:1.);World->Refresh();
+#if WITH_EDITOR
+                if(Frame==-WarmupFrames&&GShaderCompilingManager)GShaderCompilingManager->FinishAllCompilation();
+#endif
+                if(Frame>=0&&(Frame%30==0||Frame==Frames-1)&&Near&&World->Folk){
+                    const auto& H=Near->History;
+                    UE_LOG(LogTemp,Display,TEXT("Folk history frame=%d day=%d lived=%d years=%.1f living=%d planet=%d rows=%d missed=%lld rate=%d achieved_days_per_s=%.1f budget_bound=%d draw_ms=%.3f table_ms=%.3f count_ms=%.4f meteor=%d plenty=%d sun=%.2f"),
+                        Frame,World->Folk->Day,Lived,Lived/double(Per),World->Folk->Villages[World->FolkVisit].Living,World->Folk->Living(),H.Days.Num(),H.Missed,World->FolkRate,World->FolkRateAchieved,
+                        World->FolkBudgetBound,World->FolkDrawMs,Near->Table.Ms,H.Ms,MeteorDay,PlentyDay,World->Poses[World->ActiveWorld].LocalSun|World->Folk->Villages[World->FolkVisit].Direction);
                 }
             }else if(Watch==TEXT("folksoul")||Watch==TEXT("folkdrift")){
                 // Souls on the circles (30 s), picked by rule after SoulYears local years: the village whose least-like-their-village
