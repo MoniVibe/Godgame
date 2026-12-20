@@ -232,7 +232,9 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
         const int Index=Trail.Small.Num()+S.Slot;
         if(Moves.IsValidIndex(Index)&&Moves[Index].Id==Animal->Id){
             const auto& Move=Moves[Index];
-            if(Move.Meal>0)HuntStatus=FString::Printf(TEXT("Ate prey #%d"),Move.Meal);
+            if(Move.TravelMps>0&&Trail.Seconds<Move.DepartS)HuntStatus=TEXT("Resting");
+            else if(Move.TravelMps>0&&!Move.Pace(Trail.Seconds).IsNearlyZero())HuntStatus=TEXT("Repositioning");
+            else if(Move.Meal>0&&!Move.TravelMps)HuntStatus=FString::Printf(TEXT("Ate prey #%d"),Move.Meal);
             if(Trail.Small.IsValidIndex(Move.Target)){
                 const auto& Prey=Trail.Small[Move.Target];
                 const bool Feeding=Move.Meal&&Moves[Move.Target].Id==Move.Meal&&Prey.Food>0;
