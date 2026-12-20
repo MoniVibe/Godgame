@@ -87,11 +87,25 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
         const int Index=Trail.Small.Num()+S.Slot;
         if(Moves.IsValidIndex(Index)&&Moves[Index].Id==Animal->Id){
             const auto& Move=Moves[Index];
-            if(Move.Meal>0)HuntStatus=FString::Printf(TEXT("Caught prey #%d"),Move.Meal);
-            else if(Trail.Seconds<Move.Until&&Trail.Small.IsValidIndex(Move.Target)){
+            if(Move.Meal>0)HuntStatus=FString::Printf(TEXT("Ate prey #%d"),Move.Meal);
+            if(Trail.Small.IsValidIndex(Move.Target)){
                 const auto& Prey=Trail.Small[Move.Target];
-                if(Prey.Alive()&&Moves[Move.Target].Id==Prey.Id)
-                    HuntStatus=FString::Printf(TEXT("Chasing %s #%d"),Prey.Hunter?TEXT("fox"):TEXT("hare"),Prey.Id);
+                const bool Feeding=Move.Meal&&Moves[Move.Target].Id==Move.Meal&&Prey.Food>0;
+                const bool Pursuit=Trail.Seconds<Move.Until&&Prey.Alive()&&Moves[Move.Target].Id==Prey.Id;
+                FAnimal A{};
+                if((Feeding||Pursuit)&&Route.TrailMember(*this,Hike,Move.Target,A)){
+                    HuntStatus=FString::Printf(TEXT("%s %s #%u"),Feeding?TEXT("Eating"):TEXT("Chasing"),Prey.Hunter?TEXT("fox"):TEXT("hare"),A.Id);
+                    const auto V=Cam.UnrotateVector(A.Position+A.Position.GetSafeNormal()*EncounterScale(A)-EyeMetres);
+                    if(V.X>0){
+                        const float X=float(.5*UI.W+Focal*V.Y/V.X),Y=float(.5*UI.H-Focal*V.Z/V.X);
+                        const float R=FMath::Clamp(float(Focal*EncounterScale(A)/V.X),12.f,UI.H*.08f);
+                        if(X>Pad+Width+R&&X<Right-R&&Y>R+39&&Y<UI.H-90){
+                            UI.Arc(X,Y,R,40,140,Ink,5);UI.Arc(X,Y,R,40,140,Aqua,2);
+                            UI.Plate(X-29,Y-R-26,58,23,10,Ink,Ink);
+                            UI.Text(FString::Printf(TEXT("#%u"),A.Id),X,Y-R-15,Theme.Small,Aqua,.5f,54);
+                        }
+                    }
+                }
             }
         }
         int Seen=0,Heard=0,Relayed=0,Moving=0;
