@@ -1738,7 +1738,7 @@ void AGenesis::RenderMigration()
             Draw(Route,H,Route.Members,Route.Members+(Field?Field->PackSize:Life.Wolves),&Life);
         }else{
             GroundCover=FMath::Min(GroundCover,Route.Life.Cover());
-            Draw(Route,H,0,Route.Members+Wolves);
+            Draw(Route,H,0,Route.Members+(Route.Life.Active()?Route.Life.Wolves.Num():Wolves));
             if(Migration->Year>0&&Altitude<=R.DetailM){
                 const auto& Trail=Route.Life.Trail;
                 for(int Slot=0;Slot<Trail.Small.Num();Slot++){
