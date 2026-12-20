@@ -83,6 +83,7 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
         for(int J=0;J<Count;J++){
             auto& B=Moves[J];
             if(!B.Id||I==J)continue;
+            if(I<Count&&Small[J].Parent==M.Id&&L.Step-Small[J].Born<TrailLaw.MatureSteps)continue;
             const double Jaw=Small[J].Hunter?Foraging.FoxJaw:0.;
             if(!CanTake(Body,Size[J],Jaw))continue;
             const auto Ray=B.Start-M.Start;
@@ -210,11 +211,14 @@ void FTrail::Forage(FRangeLife& L,uint32 Key)
         L.Grass-=Meal;L.Rations+=Meal;
         A.Food=FMath::Min(Web.Reproduce+Cost(A),A.Food+float(Meal/Need)*Web.HareStart);
     }
-    // Feed dependents before paying upkeep. Reserve two costs separately
-    // so a parent cannot spend its own last meals or feed a reused slot.
+    auto CanRaise=[&](const FTrailAnimal& A){
+        return A.Food>TrailLaw.BirthCost+Web.YoungEnergy+TrailLaw.KeepMeals*Cost(A);
+    };
+    // Feed dependents before paying upkeep. Keep the parent's own meals
+    // in reserve and budget the young's first independent foraging trips.
     for(auto& A:Small){
         if(!A.Alive()||!A.Parent||L.Step-A.Born>TrailLaw.MatureSteps)continue;
-        const float Short=TrailLaw.WeanMeals*Cost(A)-A.Food;
+        const float Short=(TrailLaw.WeanMeals+float(Pasture.PupRation))*Cost(A)-A.Food;
         if(Short<=0)continue;
         auto* Parent=Small.FindByPredicate([&](const auto& B){return B.Id==A.Parent;});
         if(!Parent||FVector2D::DistSquared(A.Home,Parent->Home)>FMath::Square(TrailLaw.RoamM))continue;
@@ -251,7 +255,7 @@ void FTrail::Forage(FRangeLife& L,uint32 Key)
         }
         // Unclaimed remains decay here, before the slot can be inherited.
         if(!A.Alive()){A.Food=0;Free.Add(I);}
-        else if(L.Step-A.Born>=TrailLaw.MatureSteps&&A.Food>TrailLaw.BirthCost+Web.YoungEnergy)Parents[A.Hunter].Add(I);
+        else if(L.Step-A.Born>=TrailLaw.MatureSteps&&CanRaise(A))Parents[A.Hunter].Add(I);
     }
     Moves.Reset();Seconds=0;
     for(int I:Free){
@@ -259,7 +263,7 @@ void FTrail::Forage(FRangeLife& L,uint32 Key)
         const auto& Adults=Parents[Hunter];
         if(Adults.IsEmpty())continue;
         auto& Parent=Small[Adults[Dice.RandRange(0,Adults.Num()-1)]];
-        if(Parent.Food<=TrailLaw.BirthCost+Web.YoungEnergy)continue;
+        if(!CanRaise(Parent))continue;
         // As in the plot, one parent supplies the young's food and soul.
         if(Dice.FRand()>=Parent.Food/Web.Reproduce)continue;
         Parent.Food-=TrailLaw.BirthCost+Web.YoungEnergy;

@@ -242,9 +242,9 @@ int FFirstDay::Nearby(int Id,double Range) const
 }
 // Even a hunter can be prey. Packmates stay allied and an armed rival
 // requires a larger size advantage than a grazer.
-static bool Edible(const FSubject& Hunter,const FSubject& Other)
+static bool Edible(int Id,const FSubject& Hunter,const FSubject& Other)
 {
-    if(&Hunter==&Other||Other.Grip>=0)return false;
+    if(&Hunter==&Other||Other.Grip>=0||Other.Mother==Id)return false;
     return Other.Meat>0||(Other.Act!=EAct::Dead&&CanTake(Hunter.Scale,Other.Scale,Other.Jaw));
 }
 int FFirstDay::PickPrey(int Id,double Range) const
@@ -258,7 +258,7 @@ int FFirstDay::PickPrey(int Id,double Range) const
     const auto& Mate=Life[Ally];
     const bool Escort=Ally!=Id&&Mate.Grip>=0&&V::Distance(W.At,Mate.At)<R.CallM;
     for(int J=0;J<Count;J++)
-        Detected[J]=J!=Ally&&Edible(W,Life[J])&&(Visible(W,Life[J],Range)||Audible(W,Life[J]));
+        Detected[J]=J!=Ally&&Edible(Id,W,Life[J])&&(Visible(W,Life[J],Range)||Audible(W,Life[J]));
     for(int J=0;J<Count;J++){
         if(!Detected[J])continue;
         const auto& B=Life[J];
@@ -674,7 +674,7 @@ void FFirstDay::Step(double Sun)
         double Nearest=R.AlertM;
         for(int J=0;J<Count;J++){
             const auto& Other=Life[J];
-            if(!Hunter(J)||J==I||J==MateId||Other.Trauma.Disabled()||!Edible(Other,W))continue;
+            if(!Hunter(J)||J==I||J==MateId||Other.Trauma.Disabled()||!Edible(J,Other,W))continue;
             const double Gap=Distance(W,Other);
             if(Gap<Nearest&&(Visible(W,Other,Range)||Audible(W,Other)||Gap<R.ContactM)){
                 Nearest=Gap;Danger=J;
@@ -802,7 +802,7 @@ void FFirstDay::Step(double Sun)
         for(int I=0;I<Count;I++){
             if(!Hunter(I))continue;
             const auto& W=Life[I];
-            if(W.Trauma.Disabled()||!Edible(W,A))continue;
+            if(W.Trauma.Disabled()||!Edible(I,W,A))continue;
             const double Gap=Distance(W,A);
             const bool HasYoung=A.Ward>=0&&W.Grip==A.Ward;
             if((Gap>=Closest&&!HasYoung)||!(Visible(A,W,Range)||Audible(A,W)||Gap<R.ContactM))continue;
@@ -1180,6 +1180,17 @@ bool AGenesis::BeginFirstDay()
                 auto& Remains=D.Now.Life[D.Now.Count-1];
                 Remains.Act=EAct::Dead;Remains.Trauma.Blood=0;
                 Remains.Meat=Remains.FoodAtDeath=Remains.Food;Remains.Food=0;
+            }
+        }
+        // A young hunter recognises the same provisioner as on the trail.
+        // Bind by resident id after admission because a reused slot may
+        // precede its own parent and an absent body has no day index.
+        for(int I=0;I<D.Now.Count;I++){
+            auto& A=D.Now.Life[I];
+            if(!A.Local()||!A.Young||!D.Now.Hunter(I))continue;
+            const int Parent=Residents.Trail.Small[A.PlotSlot].Parent;
+            for(int J=0;J<D.Now.Count;J++)if(D.Now.Life[J].Local()&&D.Now.Life[J].Slot==Parent){
+                A.Mother=J;break;
             }
         }
     }else if(Plot){
