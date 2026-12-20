@@ -89,7 +89,7 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
         int HunterGone=INDEX_NONE,GrazerGone=INDEX_NONE;
         for(int Y=0;Y<=100;Y++){
             if(Y)Run.Graze(Run.Epoch+Run.Year*Y);
-            int Hunters=0,Descendants=0,Grazers=0,Kills=0,Occupied=0,In=0,Out=0;
+            int Hunters=0,Descendants=0,GrazerCount=0,Kills=0,Occupied=0,In=0,Out=0;
             bool Valid=true;
             for(const auto& C:Run.Tracks){
                 const auto& Trail=C.Life.Trail;
@@ -99,7 +99,7 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
                 Out+=Trail.Departures;
                 const int Before=Hunters;
                 for(const auto& A:Trail.Small)if(A.Alive()){
-                    if(!A.Hunter){++Grazers;continue;}
+                    if(!A.Hunter){++GrazerCount;continue;}
                     ++Hunters;
                     // Hunter status and birth step survive dispersal, local parent IDs do not.
                     Descendants+=A.Born>=0;
@@ -107,11 +107,11 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
                 Occupied+=Hunters>Before;
             }
             if(!Hunters&&!Empty&&HunterGone==INDEX_NONE)HunterGone=Y;
-            if(!Grazers&&GrazerGone==INDEX_NONE)GrazerGone=Y;
+            if(!GrazerCount&&GrazerGone==INDEX_NONE)GrazerGone=Y;
             TestTrue(FString::Printf(TEXT("Introduction %s year %d conserves residents"),Arm,Y),
                 Valid&&In==Out&&(Y||Hunters==int(!Empty))&&(!Empty||(!Hunters&&!Kills)));
             UE_LOG(LogTemp,Display,TEXT("Introduction arm=%s year=%d hunters=%d livingDescendants=%d occupied=%d grazers=%d kills=%d smallTransfers=%d hunterExtinctionYear=%d grazerExtinctionYear=%d"),
-                Arm,Y,Hunters,Descendants,Occupied,Grazers,Kills,In,HunterGone,GrazerGone);
+                Arm,Y,Hunters,Descendants,Occupied,GrazerCount,Kills,In,HunterGone,GrazerGone);
         }
     }
     // A century of the same ranges: elk and wolves alive per decade, and ranges with wolves left.
