@@ -295,7 +295,18 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
             auto Later=Monthly;
             // GRA5 has no small residents. Isolate lineage retention from
             // the independently seeded, newly introduced food supply.
-            for(int T=0;T<Later.Tracks.Num();T++)Later.Tracks[T].Life.Trail=Imported.Tracks[T].Life.Trail;
+            for(int T=0;T<Later.Tracks.Num();T++){
+                auto& Future=Later.Tracks[T].Life;
+                const auto& Old=Imported.Tracks[T].Life;
+                Future.Trail=Old.Trail;
+                // GRA5 also predates settled positions and diet. Keep the
+                // same migration priors on both sides of the ancestry test.
+                for(int J=0;J<Future.Wolves.Num();J++){
+                    Future.Wolves[J].Placed=false;Future.Wolves[J].Foot={0,0};
+                    Future.Wolves[J].Gut=Old.Wolves[J].Gut;
+                }
+                for(int J=0;J<Future.Elk.Num();J++)Future.Elk[J].Gut=Old.Elk[J].Gut;
+            }
             for(int Y=1;Y<=4;Y++){
                 Later.Graze(Date+Y*Later.Year);
                 Imported.Graze(Date+Y*Imported.Year);

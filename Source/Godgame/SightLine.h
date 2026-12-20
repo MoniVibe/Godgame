@@ -8,6 +8,11 @@ namespace Biosphere
 struct FSightLaw
 {
     double OpenM=240.,NightM=55.,SampleM=2.;
+    double CrouchShare=.52; // eye-height fraction lost when creeping
+    double AssessmentS=4.; // projected time for a closing hunter to reach the grazer
+    int DistantScanSteps=10; // interleaved half-second scans outside immediate range
+    double ScreenReachM=12.; // search radius for a covered approach
+    double PursuitMps=9.2,FlightMps=11.4; // open-ground adult paces
     bool InCone(const FVector& Delta,const FVector& Look,double FullDegrees)const{
         return (Delta|Look)>=Delta.Size()*FMath::Cos(FMath::DegreesToRadians(.5*FullDegrees));
     }

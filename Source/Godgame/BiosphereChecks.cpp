@@ -2,6 +2,7 @@
 #include "SmallGame.h"
 #include "TrailHabitat.h"
 #include "Diet.h"
+#include "SightLine.h"
 #include "WolfLens.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -40,6 +41,30 @@ bool FTrailCheck::RunTest(const FString& Params)
         return TArray<uint8>(Out);
     };
     const auto Fresh=Map;
+    {
+        FFirstDay Plain;
+        Plain.Start();
+        Plain.LiveRange=true;
+        Plain.Grid.SetNum(FMath::Square(Plain.GridExtent*2+1));
+        auto& Doe=Plain.Life[1];
+        auto& Cat=Plain.Life[2];
+        Doe.At={0,0};Doe.Facing={1,0};Doe.Act=EAct::Watch;
+        Cat.At={100,0};Cat.Act=EAct::Watch;
+        TestTrue(TEXT("Movement in the open across a hundred metres"),Plain.Visible(Doe,Cat,SightLaw.OpenM));
+        Plain.SampleTerrain=[](int X,int){return FDayCell{X==50?3.:0.,0.};};
+        Plain.Fringe.Reset();
+        TestFalse(TEXT("The same target beyond the ridge"),Plain.Visible(Doe,Cat,SightLaw.OpenM));
+        Cat.At={20,0};
+        Plain.Blocks.Add({{10,0},2.});
+        TestFalse(TEXT("An intervening rock screens the wolf"),Plain.Visible(Doe,Cat,SightLaw.OpenM));
+        Plain.Blocks.Reset();
+        Plain.Forage.Add({{18,0},&Matter::Grain,1.,.75,0});
+        const bool Upright=Plain.Visible(Doe,Cat,SightLaw.OpenM);
+        Cat.Act=EAct::Creep;
+        TestTrue(TEXT("Crouching behind a live grass clump breaks sight"),Upright&&!Plain.Visible(Doe,Cat,SightLaw.OpenM));
+        Plain.Forage[0].Stock=0;
+        TestTrue(TEXT("Consuming the cover restores sight"),Plain.Visible(Doe,Cat,SightLaw.OpenM));
+    }
     auto Unwatched=Fresh,Removed=Fresh,Full=Fresh;
     for(auto& C:Removed.Tracks)C.Life.RemovePack();
     for(auto& C:Full.Tracks)C.Life.LocalFood=C.Life.Living(true);
@@ -113,6 +138,35 @@ bool FTrailCheck::RunTest(const FString& Params)
     TestTrue(TEXT("Approaches trigger real flight after the opening survey"),Late>0&&Contact);
     const auto File=FPaths::ProjectSavedDir()/TEXT("Automation")/FGuid::NewGuid().ToString()/TEXT("Trail.bin");
     auto Revisit=Fresh;
+    {
+        auto Fine=Fresh,Jump=Fresh,Resume=Fresh;
+        Fine.File=Resume.File=File;
+        const double Hour=TrailLaw.SecondsPerDay/24.;
+        for(int I=1;I<=60;I++){
+            const double Now=Fresh.Epoch+(Hour*I/60.)/TrailLaw.SecondsPerDay;
+            Fine.Graze(Now);
+            if(I==1){
+                if(!TestTrue(TEXT("Restore during the foraging leg"),Fine.Save()&&Resume.Restore()))return false;
+            }
+        }
+        Jump.Graze(Fine.Through);Resume.Graze(Fine.Through);
+        TestTrue(TEXT("A single hour, sixty minutes and resumed travel agree"),Bytes(Fine)==Bytes(Jump)&&Bytes(Fine)==Bytes(Resume));
+        int Moving=0,Matched=0;
+        for(auto& C:Fine.Tracks){
+            const auto& T=C.Life.Trail;
+            for(const auto& M:T.Moves)Moving+=M.At(Hour)!=M.At(TrailEndS);
+            auto Next=C;
+            Next.Life.Advance(1,Next,Fine.Epoch,Fine.Year,Pasture);
+            Next.Life.Trail.Begin(Next.Life,Next.Key);
+            for(int I=0;I<T.Small.Num();I++)if(T.Small[I].Alive()&&T.Small[I].Id==Next.Life.Trail.Small[I].Id){
+                ++Matched;
+                if(!T.Moves[I].At(Fine.Year*TrailLaw.SecondsPerDay/Pasture.StepsPerYear).Equals(
+                    Next.Life.Trail.Moves[I].Start,1.e-4))return false;
+            }
+        }
+        UE_LOG(LogTemp,Display,TEXT("Savanna hour moved=%d continuous=%d"),Moving,Matched);
+        TestTrue(TEXT("Residents move beyond the chase and keep their exit positions"),Moving&&Matched);
+    }
     Map.File=Revisit.File=File;
     if(PendingS>0){
         auto Pending=Fresh,Reloaded=Fresh;
@@ -465,6 +519,8 @@ bool FTrailCheck::RunTest(const FString& Params)
     }
     TestTrue(TEXT("The detailed day admits the same residents"),Residents==Route.Life.Trail.Small.Num());
     P.SeekFirstDay(NurseryLaw.Duration);
+    TestTrue(TEXT("A live second advances one second of the planet clock"),
+        FMath::IsNearlyEqual((P.SystemDays-P.DayWatch->Dawn)*TrailLaw.SecondsPerDay,NurseryLaw.Duration,.001));
     const int Lost=D.SmallKills;
     const int Pack=D.PackSmallKills;
     double Eaten=0;
