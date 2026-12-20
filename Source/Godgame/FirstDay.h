@@ -156,7 +156,8 @@ struct FIncident
 {
     uint32 Tick=0;
     EIncident Kind=EIncident::Alarm;
-    int8 Other=-1,Part=-1;
+    int Other=-1;
+    int8 Part=-1;
     EImpact Type=EImpact::Tear;
     EAwareness State=EAwareness::Clear;
     uint8 Severity=0;
@@ -236,7 +237,7 @@ struct FFirstDay
     // Framing order only, set when the day opens: the followed young, its
     // mother, two places for arriving wolves, then the rest of the herd and
     // the plot's small animals. No rule reads these.
-    static constexpr int Focus=0,FocusKin=1,FirstHunter=2,Others=4,HerdLimit=Others+22,Capacity=HerdLimit+Web.MaxHares+Web.MaxFoxes;
+    static constexpr int Focus=0,FocusKin=1,FirstHunter=2,Others=4;
     // Older names of the framing places, for captures and the renderer.
     static constexpr int Calf=Focus,Dam=FocusKin,Pack=FirstHunter,Herd=Others;
     bool PackMember(int I) const{return I>=0&&I<Count&&Life[I].Pack>=0;}
@@ -267,7 +268,8 @@ struct FFirstDay
     int Nearby(int Id,double Range) const;
     int PickPrey(int Id,double Range) const;
     TArray<FSubject> Life;
-    FFirstDay(){Life.SetNum(HerdLimit);}
+    // The contact and straggler fixtures place a fifth subject directly.
+    FFirstDay(){Life.SetNum(Herd+1);}
     TArray<FDayPlant> Forage;
     TArray<FDayObstacle> Blocks;
     TArray<FDayCell> Grid;

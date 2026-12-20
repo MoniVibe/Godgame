@@ -250,6 +250,8 @@ struct FWolfStory
 // Small residents have a separate, monotone id space within each range.
 struct FTrailAnimal:FRangeAnimal
 {
+    uint32 BirthRoute=0;
+    int BirthId=0,BirthParent=0; // original local numbers for dispersing adults
     bool Hunter=false;
     float Food=0;
     uint8 Trait=0,Marks=0,Stride=128,Alarm=0;
@@ -274,7 +276,9 @@ struct FTrailMove
 };
 struct FTrailLaw
 {
-    int Places=32,MatureSteps=4; // places per crossing, grazing intervals to maturity
+    int Places=32,MatureSteps=4; // initial founders, intervals to maturity
+    float CrossingFood=.09f; // reserves per full-length crossing
+    int CrossingQ=180; // full-length travel penalty, thousandths
     double SecondsPerDay=2400.; // movement seconds per calendar day on the trail
     double Browse=.008,MeatShare=.035; // grass rations per grazer, fresh elk equivalents per unit of food
     float Upkeep=.11f,BirthCost=.16f; // energy per grazing interval and per offspring
@@ -296,11 +300,13 @@ struct FTrail
     int Next=1,PackKills=0,OtherKills=0,Losses=0;
     double Seconds=0,PackMeals=0,Scavenged=0; // raw food consumed from abandoned kills
     int Scavenges=0,Gifts=0,Returns=0;
+    int Arrivals=0,Departures=0;
+    double Season=0;
     void Experience(FArchive& Ar);
     void Settle(uint32 Key,int Step);
     void Begin(const struct FRangeLife& L,uint32 Key);
     void Pass(struct FRangeLife& L,uint32 Key,double To);
-    void Forage(struct FRangeLife& L,uint32 Key);
+    void Forage(struct FRangeLife& L,uint32 Key,double LocalSeason=0.);
     void Families(FArchive& Ar,bool Legacy);
     bool Valid(const struct FRangeLife& L)const;
     friend FArchive& operator<<(FArchive& Ar,FTrail& T);
@@ -351,6 +357,8 @@ struct FCrossing
     uint32 Key=0;
     int RankStride=1;
     float Dryness=0;
+    double SunCycle[Pasture.StepsPerYear]{}; // latitude-weighted insolation
+    TArray<double> GapKm; // indexed like the surveyed junctions
     mutable FRangeGenes Genes;
     TArray<FPatient> Patients;
     TArray<FRecruit> Kin;

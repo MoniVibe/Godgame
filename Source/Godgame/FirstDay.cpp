@@ -76,7 +76,6 @@ double FFirstDay::CoverAt(V Point) const
 }
 void FFirstDay::Include(const FAnimal& Animal,int Index,V Point,V Forward)
 {
-    check(Count<Capacity);
     if(Count==Life.Num())Life.AddDefaulted();
     auto& A=Life[Count++];
     A=FSubject{};
@@ -213,7 +212,6 @@ int FFirstDay::Partner(int I) const
 }
 int FFirstDay::Admit(const FDayEntrant& E)
 {
-    check(Count<Capacity);
     const auto& R=NurseryLaw;
     if(Count==Life.Num())Life.AddDefaulted();
     const int Id=Count++;
@@ -254,7 +252,8 @@ int FFirstDay::PickPrey(int Id,double Range) const
     const auto& R=NurseryLaw;
     int Best=-1;
     double Highest=-DBL_MAX;
-    bool Detected[Capacity]{};
+    TArray<bool,TInlineAllocator<128>> Detected;
+    Detected.SetNumUninitialized(Count);
     const int Ally=Partner(Id);
     const auto& Mate=Life[Ally];
     const bool Escort=Ally!=Id&&Mate.Grip>=0&&V::Distance(W.At,Mate.At)<R.CallM;
@@ -300,7 +299,7 @@ void FFirstDay::Start()
 void FFirstDay::Note(int Id,EIncident Kind,int Other,int Part,EImpact Type,double Severity)
 {
     auto& A=Life[Id];
-    A.History.Record({StepIndex,Kind,int8(Other),int8(Part),Type,A.Trauma.State(),
+    A.History.Record({StepIndex,Kind,Other,int8(Part),Type,A.Trauma.State(),
         uint8(FMath::RoundToInt(100.*FMath::Clamp(Severity,0.,1.)))});
 }
 void FFirstDay::CheckCondition(int Id,EAwareness Before)
@@ -410,7 +409,11 @@ void FFirstDay::ResolveContacts()
             ++Misses;
             continue;
         }
-        FRandomStream Roll(StepIndex*0x9e3779b9u+uint32(I*Capacity+J));
+        // Keep the original contact streams for existing pairs.
+        constexpr uint32 LegacyStride=102;
+        const uint32 Pair=uint32(I)<LegacyStride&&uint32(J)<LegacyStride
+            ?uint32(I)*LegacyStride+uint32(J):HashCombine(uint32(I),uint32(J));
+        FRandomStream Roll(StepIndex*0x9e3779b9u+Pair);
         if(!B.Busy()&&B.Act==EAct::Run&&(B.Alarm>0||B.Panic>0)&&(Visible(B,A,R.WatchM)||Audible(B,A))){
             const float Evade=B.Focus.Spend(EEffort::Dodge,FocusLaw.DodgeCost,B.Food);
             if(Roll.FRand()<FocusLaw.DodgeChance*Evade*B.Wind*B.Body.Walk*FMath::Max(0.f,1.f-A.Strike)){
@@ -534,7 +537,8 @@ void FFirstDay::Step(double Sun)
         if(M.Act==EAct::Dead)continue;
         if(M.Ward<0||Distance(M,A)<Distance(M,Life[M.Ward]))M.Ward=I;
     }
-    V Before[Capacity];
+    TArray<V,TInlineAllocator<128>> Before;
+    Before.SetNumUninitialized(Count);
     for(int I=0;I<Count;I++){
         auto& A=Life[I];
         Before[I]=A.Facing;
@@ -796,8 +800,10 @@ void FFirstDay::Step(double Sun)
     if(Chasing)Pursuit+=Dt;
     // Watch even a resting predator. Only an approach or a close contact
     // triggers flight; the cautious feel pressed from farther away.
-    int Threat[Capacity];
-    bool Pressed[Capacity]{};
+    TArray<int,TInlineAllocator<128>> Threat;
+    TArray<bool,TInlineAllocator<128>> Pressed;
+    Threat.SetNumUninitialized(Count);
+    Pressed.SetNumZeroed(Count);
     for(int J=0;J<Count;J++){
         Threat[J]=-1;
         auto& A=Life[J];
@@ -1160,7 +1166,7 @@ bool AGenesis::BeginFirstDay()
     TMap<int,int> DayOf;
     DayOf.Add(Residents.Elk[YoungSlot].Id,FFirstDay::Focus);
     DayOf.Add(Residents.Elk[MotherSlot].Id,FFirstDay::FocusKin);
-    for(int Slot=0;Slot<Route.Members&&D.Now.Count<FFirstDay::HerdLimit;Slot++){
+    for(int Slot=0;Slot<Route.Members;Slot++){
         if(Slot==YoungSlot||Slot==MotherSlot||!Route.Present(Slot)||!Residents.Elk[Slot].Alive())continue;
         auto E=Entrant(Slot,false);
         E.At-=Shift;
