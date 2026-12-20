@@ -53,7 +53,10 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
     const int Count=Small.Num();
     FRandomStream Dice(Key^uint32(L.Step)*0x9e3779b9u^0x4af891d3u);
     Moves.Reset();Moves.AddDefaulted(Count+L.Wolves.Num());
-    TArray<double,TInlineAllocator<96>> Size;Size.SetNumZeroed(Count);
+    TArray<double,TInlineAllocator<96>> Size;Size.SetNumUninitialized(Count);
+    struct FShelter{double Sight2,Screen;};
+    TArray<FShelter,TInlineAllocator<96>> Shelter;
+    Shelter.SetNumUninitialized(Count);
     for(int I=0;I<Count;I++){
         const auto& A=Small[I];
         if(!A.Alive())continue;
@@ -66,6 +69,9 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
         const FVector2D Offset{Dice.FRandRange(-Reach,Reach),Dice.FRandRange(-Reach,Reach)};
         M.Start=Ground(A.Home+Offset.GetClampedToMaxSize(Reach));
         Size[I]=TrailSize(A,L.Step);
+        const double Edge=FMath::Max(0.,-TrailHabitat.Exposure(TrailHabitat.Patch(M.Start)));
+        const double Screen=TrailHabitat.EdgeScreen*Edge;
+        Shelter[I]={FMath::Square(N.WatchM*(1.-Screen)),Screen};
     }
     TArray<int,TInlineAllocator<16>> Order,Followers;
     for(int J=0;J<L.Wolves.Num();J++)if(L.Wolves[J].Alive())
@@ -88,26 +94,19 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
         B.Velocity=Ray.GetSafeNormal()*SmallSprint(Size[J],Prey.Hunter,Prey.Stride)*(1.-Prey.Damage);
         B.StartS=When;B.Fleeing=true;B.Target=INDEX_NONE;
     };
-    struct FShelter{double Sight2,Screen;};
-    TArray<FShelter,TInlineAllocator<96>> Shelter;
-    Shelter.SetNumUninitialized(Count);
-    for(int J=0;J<Count;++J){
-        const double Edge=FMath::Max(0.,-TrailHabitat.Exposure(TrailHabitat.Patch(Moves[J].Start)));
-        const double Screen=TrailHabitat.EdgeScreen*Edge;
-        Shelter[J]={FMath::Square(N.WatchM*(1.-Screen)),Screen};
-    }
     auto Search=[&](int I,double Body,double Food,double Pace){
         auto& M=Moves[I];
         double Best=-DBL_MAX;
         for(int J=0;J<Count;J++){
             auto& B=Moves[J];
             if(!B.Id||I==J)continue;
+            const auto Ray=B.Start-M.Start;
+            const double Distance2=Ray.SizeSquared();
+            if(Distance2>N.WatchM*N.WatchM)continue;
             if(I<Count&&Small[J].Parent==M.Id&&L.Step-Small[J].Born<TrailLaw.MatureSteps)continue;
             const double Jaw=Small[J].Hunter?Foraging.FoxJaw:0.;
             if(!CanTake(Body,Size[J],Jaw))continue;
-            const auto Ray=B.Start-M.Start;
-            if(Ray.SizeSquared()>N.WatchM*N.WatchM)continue;
-            const double D=Ray.Size();
+            const double D=FMath::Sqrt(Distance2);
             if(D<SmallAlert(Small[J].Soul,Small[J].Alarm)&&
                 (D<=HearingDistance(Pace)||InSightArc(D,-Ray.X,Foraging.SmallArc))&&
                 (!B.Fleeing||D<B.Until)){
@@ -115,8 +114,8 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
             }
             // The listener hears the quarry, not the marching herd. A still
             // animal under cover gives away no footsteps until it bolts.
-            if((Ray.SizeSquared()>Shelter[J].Sight2||!InSightArc(D,Ray.X,N.WolfArc))&&
-                D>HearingDistance(B.Velocity.Size(),Shelter[J].Screen))continue;
+            if((Distance2>Shelter[J].Sight2||!InSightArc(D,Ray.X,N.WolfArc))&&
+                (!B.Fleeing||D>HearingDistance(B.Velocity.Size(),Shelter[J].Screen)))continue;
             const double Score=MealScore(Food,N.Meat*Size[J]+Small[J].Food,D,Size[J],Jaw,1.-Small[J].Damage);
             if(Score>Best){Best=Score;M.Target=J;}
         }
@@ -308,6 +307,12 @@ void FTrail::Forage(FRangeLife& L,uint32 Key,double LocalSeason)
     // Grazers sharing a patch divide its browse. Count once before
     // feeding so siblings cannot each eat the whole patch.
     const auto& H=TrailHabitat;
+    // The patch grid is constant across ranges. Calculate its centres once.
+    struct FGrid{
+        FVector2D Centres[FTrailHabitat::Patches];
+        FGrid(){for(int P=0;P<TrailHabitat.Patches;++P)Centres[P]=TrailHabitat.Centre(P);}
+    };
+    static const FGrid Grid;
     int Mouths[FTrailHabitat::Patches]{},Neighbours[FTrailHabitat::Patches]{};
     int Signs=0,Dens=0;
     TArray<int,TInlineAllocator<96>> Patch;Patch.SetNumZeroed(Small.Num());
@@ -381,7 +386,8 @@ void FTrail::Forage(FRangeLife& L,uint32 Key,double LocalSeason)
                             const auto Here=Path.At(Seconds);
                             double Best=0;
                             for(int P=0;P<H.Patches;P++){
-                                const auto Centre=H.Centre(P);
+                                if(A.Hunter&&!Mouths[P])continue;
+                                const auto Centre=Grid.Centres[P];
                                 const double Distance=FVector2D::DistSquared(Here,Centre);
                                 if(Distance>=FMath::Square(NurseryLaw.WatchM))continue;
                                 const double Supply=A.Hunter?double(Mouths[P]):H.Yield(P,Season)/(1+Mouths[P]);

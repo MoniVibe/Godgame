@@ -1,6 +1,7 @@
 #include "Genesis.h"
 #include "SmallGame.h"
 #include "TrailHabitat.h"
+#include "WolfLens.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
@@ -271,6 +272,28 @@ bool FTrailCheck::RunTest(const FString& Params)
     UE_LOG(LogTemp,Display,TEXT("Habitat firstYear crossings=%d peakResidents=%d seasonalRange=%.4f/%.4f"),
         Crossed,Peak,Winter,Summer);
     TestTrue(TEXT("Actual crossings preserve the individual and spend reserves"),Crossed>0&&Intact);
+    bool Followed=false;
+    for(int To=0;To<Families.Tracks.Num()&&!Followed;++To){
+        const auto& Trail=Families.Tracks[To].Life.Trail;
+        for(const auto& A:Trail.Small)if(A.Alive()&&A.BirthId){
+            const int From=Isolated.Tracks.IndexOfByPredicate([&](const auto& C){return C.Key==A.BirthRoute;});
+            if(From<0)return false;
+            const auto& Native=Isolated.Tracks[From].Life.Trail;
+            const auto* Origin=Native.Small.FindByPredicate([&](const auto& B){return B.Id==A.BirthId;});
+            if(!Origin)return false;
+            FTrailScope Lens;
+            Lens.Open(Isolated,From);Lens.Select(*Origin);
+            Lens.Resolve(Families);
+            Followed=Lens.Track==To&&Lens.Id==A.Id&&Lens.Slot(Trail)>=0;
+            if(!TestTrue(TEXT("Selection resolves to the matching arrival"),Followed))return false;
+            auto Bad=Families;
+            Bad.File=File;
+            Bad.Tracks[To].Life.Trail.Small[Lens.Slot(Trail)].BirthRoute=Families.Tracks[To].Key;
+            if(!TestFalse(TEXT("A migrant cannot claim its destination as its birth range"),Bad.Save()))return false;
+            break;
+        }
+    }
+    TestTrue(TEXT("The observatory follows a naturally dispersing resident"),Followed);
     TestTrue(TEXT("Birth and immigration can exceed the founder count"),Peak>TrailLaw.Places);
     const auto& H=TrailHabitat;
     const int Mid=H.Across/2;
