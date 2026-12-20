@@ -159,8 +159,15 @@ bool FWolfLensCheck::RunTest(const FString& Params)
         const auto& Scope=P.WolfLens->Scope;
         const auto& Trail=Map.Tracks[P.Follow].Life.Trail;
         const int Original=Scope.Id;
+        auto Framed=[&](){
+            const int Slot=Scope.Slot(Trail);
+            FAnimal Body{};
+            return Slot>=0&&Map.Tracks[P.Follow].TrailMember(P,Map.Locate(P,P.Follow),Slot,Body)&&
+                Body.Id==uint32(Scope.Id)&&P.FollowedWolfSlot()==INDEX_NONE&&
+                FVector::Dist(Body.Position.GetSafeNormal(),P.Axis)*P.Radius()<2.*VitalLaw.CameraM;
+        };
         if(!TestTrue(TEXT("Observatory selects a living grazer in this range"),
-            Scope.Track==P.Follow&&!Scope.Hunter&&Scope.Slot(Trail)>=0))return false;
+            Scope.Track==P.Follow&&!Scope.Hunter&&Framed()))return false;
         for(const auto& Census:Scope.Opening){
             int Builds=0,Strides=0;
             for(int I=0;I<FTrailCensus::Bands;++I){
@@ -172,7 +179,7 @@ bool FWolfLensCheck::RunTest(const FString& Params)
         if(!Press(EKeys::Right)||!TestTrue(TEXT("Browse another grazer"),Scope.Id!=Original)||
            !Press(EKeys::Left)||!TestTrue(TEXT("Reverse selection"),Scope.Id==Original)||
            !Press(EKeys::Tab)||!TestTrue(TEXT("Inspect predators"),Scope.Hunter&&Scope.Slot(Trail)>=0&&
-           Trail.Small[Scope.Slot(Trail)].Hunter))return false;
+           Trail.Small[Scope.Slot(Trail)].Hunter&&Framed()))return false;
         auto Replacement=Trail;
         Replacement.Small[Scope.Slot(Trail)].Id=Replacement.Next++;
         if(!TestTrue(TEXT("Reused place cannot inherit selection"),Scope.Slot(Replacement)==INDEX_NONE)||
@@ -206,7 +213,9 @@ bool FWolfLensCheck::RunTest(const FString& Params)
     if(!Press(EKeys::E))return false;
     const int ObservedRange=P.WolfLens->Scope.Track,ObservedId=P.WolfLens->Scope.Id;
     while(Years<LitterYear){
-        if(!StepYear()||!TestTrue(TEXT("Camera follows the birth identity across ranges"),Following(Father)))return false;
+        if(!StepYear()||!TestTrue(TEXT("Track the wolf in the background while observing the original range"),
+            P.Follow==ObservedRange&&P.WolfLens->Focus==Father&&P.WolfLens->Alive()&&
+            Map.WolfKey(P.WolfLens->Wolf.Track,P.WolfLens->Wolf.Slot)==Father))return false;
     }
     if(!TestTrue(TEXT("Dispersal keeps the original observation range and resident"),
         P.WolfLens->Scope.Track==ObservedRange&&P.WolfLens->Scope.Id==ObservedId&&
@@ -231,7 +240,7 @@ bool FWolfLensCheck::RunTest(const FString& Params)
         }
         UE_LOG(LogTemp,Display,TEXT("WolfLens trail kin visited=%d"),int(Visited));
     }
-    if(!Press(EKeys::E)||!Same())return false;
+    if(!Press(EKeys::E)||!TestTrue(TEXT("Camera returns to the migrant in his new range"),Following(Father))||!Same())return false;
     const auto Adult=P.WolfLens->Wolf;
     if(!TestTrue(TEXT("Arrival inherited the same parents, soul and birth identity"),
         Birth.Home==Adult.Home&&Adult.Track!=Adult.Home&&Adult.Born==Born&&Adult.Moved==Moved&&

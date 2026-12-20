@@ -170,7 +170,7 @@ static uint64 NextWolf(const FRangeMap& Map,int Track,int Slot,int Direction,boo
 
 int AGenesis::FollowedWolfSlot()const
 {
-    return WolfLens?WolfLens->Wolf.Slot:INDEX_NONE;
+    return WolfLens&&WolfLens->Scope.Track==INDEX_NONE?WolfLens->Wolf.Slot:INDEX_NONE;
 }
 
 bool AGenesis::WatchWolf(uint64 BirthKey)
@@ -206,6 +206,11 @@ void AGenesis::ResolveWolf()
 {
     if(!WolfLens||!Migration||Migration->Tracks.IsEmpty())return;
     WolfLens->Update(*Migration);
+    const auto& Scope=WolfLens->Scope;
+    if(Migration->Tracks.IsValidIndex(Scope.Track)){
+        Follow=Picked=Scope.Track;
+        return;
+    }
     const auto& W=WolfLens->Wolf;
     if(Migration->Tracks.IsValidIndex(W.Track))Follow=Picked=W.Track;
     // No stand-in in a dead animal's slot. Show the last range in survey view.
@@ -220,24 +225,30 @@ bool AGenesis::WolfAction(FKey Input)
     auto& Lens=*WolfLens;
     auto& Map=*Migration;
     auto& Scope=Lens.Scope;
+    auto Reframe=[&](){
+        Lens.DetourDeg=0.;
+        AnnualView=false;Light=Poses[ActiveWorld].LocalSun;
+        Requested=Altitude=FMath::Max(FloorMetres,WolfViewLaw.NearM);
+        TrackMigration(-1);Refresh();return true;
+    };
     if(Scope.Track!=INDEX_NONE){
         const auto& Trail=Map.Tracks[Scope.Track].Life.Trail;
-        if(Input==EKeys::Escape||Input==EKeys::E){Scope={};return true;}
-        if(Input==EKeys::Tab){Scope.Hunter=!Scope.Hunter;Scope.Id=0;Scope.Cycle(Trail,1);return true;}
-        if(Input==EKeys::Left||Input==EKeys::Right){Scope.Cycle(Trail,Input==EKeys::Left?-1:1);return true;}
+        if(Input==EKeys::Escape||Input==EKeys::E){Scope={};return Reframe();}
+        if(Input==EKeys::Tab){Scope.Hunter=!Scope.Hunter;Scope.Id=0;Scope.Cycle(Trail,1);return Reframe();}
+        if(Input==EKeys::Left||Input==EKeys::Right){Scope.Cycle(Trail,Input==EKeys::Left?-1:1);return Reframe();}
         if(Input==EKeys::One||Input==EKeys::Two){
             const int Slot=Scope.Slot(Trail);
             if(Slot<0)return false;
             for(const auto& A:Trail.Small)if(A.Alive()&&
                 (Input==EKeys::One?A.Id==Trail.Small[Slot].Parent:A.Parent==Scope.Id)){
-                Scope.Id=A.Id;return true;
+                Scope.Id=A.Id;return Reframe();
             }
             return false;
         }
         if(Input!=EKeys::SpaceBar&&Input!=EKeys::F&&Input!=EKeys::P&&Input!=EKeys::L)return false;
     }else if(!Lens.Finding&&Input==EKeys::E){
         Scope.Open(Map,Follow);
-        return true;
+        return Reframe();
     }
     if(Lens.Finding&&Input==EKeys::Escape){
         Lens.Finding=false;Lens.Message.Reset();return true;
