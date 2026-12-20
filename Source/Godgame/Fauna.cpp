@@ -11,7 +11,7 @@ namespace Biosphere
 static const TCHAR* const FaunaFile=TEXT("fauna-souls.json");
 static const TCHAR* KindIds[int(EFaunaKind::Count)]={TEXT("elk"),TEXT("wolf"),TEXT("small-prey"),TEXT("small-hunter")};
 static const TCHAR* ActIds[FaunaActs]={TEXT("flee"),TEXT("leave"),TEXT("guard"),TEXT("charge"),TEXT("hide"),TEXT("bolt"),
-    TEXT("hunt"),TEXT("rest"),TEXT("press"),TEXT("withdraw")};
+    TEXT("hunt"),TEXT("rest"),TEXT("press"),TEXT("withdraw"),TEXT("stay"),TEXT("disperse")};
 static const TCHAR* AxisNames[SoulAxes]={TEXT("war"),TEXT("auth"),TEXT("spirit"),TEXT("xeno"),TEXT("law"),
     TEXT("good"),TEXT("pure"),TEXT("bold"),TEXT("might"),TEXT("veng")};
 static int Named(const TCHAR* const* Names,int N,const FString& Id)

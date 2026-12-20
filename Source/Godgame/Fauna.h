@@ -9,7 +9,7 @@ namespace Biosphere
 // situations authored in Content/Seed/Souls/fauna-souls.json.
 enum class EFaunaKind:uint8 { Elk,Wolf,SmallPrey,SmallHunter,Count };
 // The mechanic an option runs. Option rows name one with "act".
-enum class EFaunaAct:uint8 { Flee,Leave,Guard,Charge,Hide,Bolt,Hunt,Rest,Press,Withdraw,Count };
+enum class EFaunaAct:uint8 { Flee,Leave,Guard,Charge,Hide,Bolt,Hunt,Rest,Press,Withdraw,Stay,Disperse,Count };
 inline constexpr int FaunaActs=int(EFaunaAct::Count);
 struct FFaunaKind
 {
