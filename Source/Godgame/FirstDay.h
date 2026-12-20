@@ -30,6 +30,9 @@ struct FDayRules
     // Local distances and elevation in m, speeds in m/s and arcs in degrees.
     int GridRadius=26;
     double CellM=1,RoamM=24,GradeLimit=.92,WadeM=.53,SlopeCost=1.8,ClearanceM=.21;
+    // Local route fan. Horizon in cells, penalties and cover credit in cell equivalents.
+    int LookCells=3;
+    double RouteDrag=.55,RouteCover=.38,RouteTurn=.24;
     double EyeM=1.44,PupEyeM=.57,HunterEyeM=.84,ElkArc=272,WolfArc=132;
     double HearingM=3.1,NoisePerMps=1.65,ContactM=1.55,Shade=.56,CoverBreakM=5.04,TraceS=3.5,FlightHoldS=1.25;
     double ReachFoodM=1.44,NoticeFoodM=10,MealDistance=3,SeedValue=.67,LeafValue=.33;
