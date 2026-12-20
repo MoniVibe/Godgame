@@ -24,12 +24,11 @@ TArray<uint8> Archive(FRangeMap& M)
     for(auto& C:M.Tracks)Out<<C.Life;
     return TArray<uint8>(Out);
 }
-// Compatibility fixtures for unmarked ranges. The last two formats saved
-// exactly these fields. Their animals and departures come from a real run.
-TArray<uint8> EarlierRange(FRangeMap& M,bool Travel)
+// Compatibility fixtures for unmarked ranges, before persistent trail wildlife.
+TArray<uint8> EarlierRange(FRangeMap& M,bool Travel,bool Line=false)
 {
     FBufferArchive Out;
-    uint32 Tag=Travel?0x47524135:0x47524134;
+    uint32 Tag=Line?0x47524136:Travel?0x47524135:0x47524134;
     int N=M.Tracks.Num(),None=0;
     Out<<Tag<<M.Seed<<M.Age<<M.Star<<M.Epoch<<M.Through<<M.Year<<N;
     for(auto& C:M.Tracks){
@@ -39,9 +38,14 @@ TArray<uint8> EarlierRange(FRangeMap& M,bool Travel)
         if(Travel){
             int Visitors=L.Abroad.Num();
             Out<<L.Arrived<<L.Departed<<Visitors;
-            for(auto& A:L.Abroad)Out<<A.Local<<A.Native<<A.Home;
+            for(auto& A:L.Abroad){
+                Out<<A.Local<<A.Native<<A.Home;
+                if(Line)Out<<A.Moved;
+            }
         }
-        Out<<L.Elk<<L.Wolves<<L.Dead<<None<<None;
+        Out<<L.Elk<<L.Wolves<<L.Dead;
+        if(Line)Out<<L.EarlierWolves<<L.WolfFates;
+        Out<<None<<None;
     }
     uint32 Sum=FCrc::MemCrc32(Out.GetData(),Out.Num());Out<<Sum;
     return TArray<uint8>(Out);
@@ -223,6 +227,13 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
             // neither closed lives nor arrival dates. Missing facts stay missing.
             auto Imported=Fresh;
             Imported.File=FPaths::GetPath(File)/TEXT("Previous.bin");
+            const auto LineBytes=EarlierRange(Monthly,true,true);
+            if(!TestTrue(TEXT("GRA6 keeps the full lineage and settles the new residents once"),
+                FFileHelper::SaveArrayToFile(LineBytes,*Imported.File)&&Imported.Restore()&&
+                EarlierRange(Imported,true,true)==LineBytes&&Imported.Tracks[0].Life.Trail.Small.Num()==TrailLaw.Places))return false;
+            const auto Upgraded=Archive(Imported);
+            if(!TestTrue(TEXT("Reopening an upgraded save leaves every resident intact"),
+                Imported.Save()&&Imported.Restore()&&Upgraded==Archive(Imported)))return false;
             const auto Bytes=EarlierRange(Monthly,true);
             if(!TestTrue(TEXT("Load old arrivals without inventing their past"),
                 FFileHelper::SaveArrayToFile(Bytes,*Imported.File)&&Imported.Restore()&&Imported.WolfHistoryPartial()&&
