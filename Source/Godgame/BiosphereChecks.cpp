@@ -1,4 +1,5 @@
 #include "Genesis.h"
+#include "SmallGame.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
@@ -73,7 +74,10 @@ bool FTrailCheck::RunTest(const FString& Params)
             Balanced&=!Paid.Contains(M.Meal)&&M.Meal==T.Moves[M.Target].Id&&!T.Small[M.Target].Alive();
             Paid.Add(M.Meal);
             const double Hit=M.Until;
-            Contact&=FVector2D::Distance(M.At(Hit),T.Moves[M.Target].At(Hit))<=BiteRule.Reach+UE_KINDA_SMALL_NUMBER;
+            const auto& Prey=T.Small[M.Target];
+            const double Hunter=J<T.Small.Num()?SmallScale(true)*RelativeBuild(T.Small[J].Trait):1.;
+            const double Reach=SmallBiteM(Hunter,SmallScale(Prey.Hunter)*RelativeBuild(Prey.Trait));
+            Contact&=FVector2D::Distance(M.At(Hit),T.Moves[M.Target].At(Hit))<=Reach+UE_KINDA_SMALL_NUMBER;
             if(J<T.Small.Num())continue;
             ++Named;
             Rivals+=T.Small[M.Target].Hunter;
