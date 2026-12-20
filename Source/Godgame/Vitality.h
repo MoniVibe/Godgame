@@ -77,6 +77,9 @@ struct FFluidLaw
     int MaxWounds=5,MaxTraces=96;
     double FlinchS=.32,ScabS=6,ScarS=18,WaterLifeS=6,GroundLifeS=23;
     double CellM=2.5,SmellM=9.,WashRate=5,Fade=.004;
+    static constexpr int SourcesPerCell=6;
+    int MaxTracks=768;
+    double TrackStrideM=1.,TrackLifeS=12.,TrackReachM=6.,UpwindFraction=.5;
     double SwimHide=.08,SwimBone=.25,BiteForce=.45,SlipForce=.28,SlipDelayS=2.1;
     double KnockMps=2.2,WakeFraction=.13,MinLoss=.00001;
     FVector2D Current{.16,.08},Breeze{.32,-.09};
@@ -100,9 +103,17 @@ struct FStain
     uint8 Pigment;
     bool Wet;
 };
+struct FGroundMark
+{
+    FVector2D At;
+    uint32 Source;
+    float Scale,Jaw,Age;
+};
 struct FBloodField
 {
     TArray<FStain> Drops;
+    TArray<FGroundMark> Tracks; // oldest first, independent of shed volume
+    void Track(uint32 Source,FVector2D From,FVector2D To,double Scale,double Jaw);
     double Dispersed=0;
     void Age(double Dt,bool Rain);
     void Shed(uint32 Source,FVector2D At,FVector2D Velocity,double Loss,bool Wet,uint8 Pigment);
@@ -111,6 +122,10 @@ struct FScentGrid
 {
     struct FCell { FVector2D At{0,0}; double Strength=0;uint32 Source=MAX_uint32; };
     TMap<FIntPoint,FCell> Cells;
+    struct FReading { FCell Danger,Quarry; };
+    using FMarks=TArray<FGroundMark,TInlineAllocator<FFluidLaw::SourcesPerCell>>;
+    TMap<FIntPoint,FMarks> Ground;
+    FReading ReadTracks(FVector2D At,uint32 Ignore,double Scale,double Jaw)const;
     explicit FScentGrid(const FBloodField& Field);
     FCell Sense(FVector2D At,uint32 Ignore)const;
 };

@@ -1,4 +1,5 @@
 #include "Genesis.h"
+#include "FirstDay.h"
 #include "Hearth.h"
 #include "SheetBrush.h"
 #include "Camera/CameraActor.h"
@@ -31,8 +32,24 @@ void FBloodField::Shed(uint32 Source,FVector2D At,FVector2D Velocity,double Loss
     }
     Drops.Add({At,Velocity,Source,float(Loss),0,Pigment,Wet});
 }
+void FBloodField::Track(uint32 Source,FVector2D From,FVector2D To,double Scale,double Jaw)
+{
+    if(From==To)return;
+    // Sample the ground actually crossed. Small steps accumulate until a stride.
+    for(int I=Tracks.Num()-1;I>=0;--I){
+        const auto& Last=Tracks[I];
+        if(Last.Source!=Source)continue;
+        if((Last.At-To).SizeSquared()<FMath::Square(Fluid.TrackStrideM))return;
+        break;
+    }
+    if(Tracks.Num()==Fluid.MaxTracks)Tracks.RemoveAt(0,1,EAllowShrinking::No);
+    Tracks.Add({To,Source,float(Scale),float(Jaw),0});
+}
 void FBloodField::Age(double Dt,bool Rain)
 {
+    const float Weather=float(Dt*(Rain?Fluid.WashRate:1.));
+    for(auto& Mark:Tracks)Mark.Age+=Weather;
+    Tracks.RemoveAll([](const FGroundMark& Mark){return Mark.Age>=Fluid.TrackLifeS;});
     for(auto& D:Drops){
         D.Age+=float(Dt*(!D.Wet&&Rain?Fluid.WashRate:1.));
         D.At+=(D.Velocity+(D.Wet?Fluid.Current:FVector2D::ZeroVector))*Dt;
@@ -46,12 +63,50 @@ static FIntPoint CellKey(FVector2D Point){
 }
 FScentGrid::FScentGrid(const FBloodField& Field)
 {
+    // Keep the freshest print per animal in each cell, including at crossings.
+    for(int I=Field.Tracks.Num()-1;I>=0;--I){
+        const auto& Mark=Field.Tracks[I];
+        auto& Bucket=Ground.FindOrAdd(CellKey(Mark.At));
+        if(Bucket.Num()<FFluidLaw::SourcesPerCell&&
+           !Bucket.ContainsByPredicate([&](const FGroundMark& M){return M.Source==Mark.Source;}))
+            Bucket.Add(Mark);
+    }
     for(const auto& D:Field.Drops){
         const auto At=D.Wet?D.At:D.At+Fluid.Breeze*D.Age;
         const double Strength=D.Volume/(1.+D.Age*D.Age);
         auto& C=Cells.FindOrAdd(CellKey(At));
         if(C.Strength<Strength)C={At,Strength,D.Source};
     }
+}
+FScentGrid::FReading FScentGrid::ReadTracks(FVector2D At,uint32 Ignore,double Scale,double Jaw)const
+{
+    FReading Reading;
+    if(Ground.IsEmpty())return Reading;
+    const auto Key=CellKey(At);
+    const auto Wind=Fluid.Breeze.GetSafeNormal();
+    const int Radius=FMath::CeilToInt(Fluid.TrackReachM/Fluid.CellM);
+    for(int X=-Radius;X<=Radius;X++)for(int Y=-Radius;Y<=Radius;Y++){
+        const auto* Bucket=Ground.Find(Key+FIntPoint(X,Y));
+        if(!Bucket)continue;
+        for(const auto& Mark:*Bucket){
+            if(Mark.Source==Ignore)continue;
+            const auto Offset=At-Mark.At;
+            const double Gap=Offset.Size();
+            if(Gap>=Fluid.TrackReachM)continue;
+            // Wind carries odour toward the nose, never moves the print itself.
+            const double Against=Gap>0?FMath::Max(0.,-(Offset|Wind)/Gap):0.;
+            const double Reach=Fluid.TrackReachM*FMath::Lerp(1.,Fluid.UpwindFraction,Against);
+            if(Gap>=Reach)continue;
+            const bool Danger=Mark.Jaw>0&&CanTake(Mark.Scale,Scale,Jaw);
+            if(!Danger&&!(Jaw>0&&CanTake(Scale,Mark.Scale,Mark.Jaw)))continue;
+            // Within a cell's width prefer the fresher end, even when standing on a print.
+            const double Fade=Gap<=Fluid.CellM?0.:(Gap-Fluid.CellM)/(Reach-Fluid.CellM);
+            const double Score=(1.-Mark.Age/Fluid.TrackLifeS)*(1.-Fade);
+            auto& Best=Danger?Reading.Danger:Reading.Quarry;
+            if(Score>Best.Strength)Best={Mark.At,Score,Mark.Source};
+        }
+    }
+    return Reading;
 }
 FScentGrid::FCell FScentGrid::Sense(FVector2D At,uint32 Ignore)const
 {
