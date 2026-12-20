@@ -84,8 +84,8 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
                 Young+=Other.Parent==A.Id;
             }
             UI.Line(Left,Pad+198,Left+TextW,Pad+198,Slate.CopyWithNewOpacity(.4f));
-            Button(EKeys::One,Left,Pad+226,TextW,TEXT("1"),A.Parent?TEXT("Parent ")+WolfNumber(A.Parent)+(Parent?TEXT(""):TEXT("  /  gone")):FString(TEXT("Founder")),Parent);
-            Button(EKeys::Two,Left,Pad+267,TextW,TEXT("2"),FString::Printf(TEXT("Living young  %d"),Young),Young>0);
+            Button(EKeys::One,Left,Pad+226,TextW,TEXT("1"),A.Parent?TEXT("Parent ")+WolfNumber(A.Parent)+(Parent?TEXT(""):TEXT("  /  gone")):A.BirthParent?TEXT("Birth parent ")+WolfNumber(A.BirthParent):FString(TEXT("Founder")),Parent);
+            Button(EKeys::Two,Left,Pad+267,TextW,TEXT("2"),FString::Printf(TEXT("Local young  %d"),Young),Young>0);
             UI.Text(A.Mentor?TEXT("Last caregiver ")+WolfNumber(A.Mentor):FString(TEXT("No recorded caregiver")),Left,Pad+311,Theme.Small,Slate,0,TextW);
             if(Scope.Track==Follow&&!AnnualView){
                 const auto Hike=Migration->Locate(*this,Follow);
@@ -133,8 +133,9 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
         Chart(Pad+248,TEXT("Stride    /    short to long"),Initial.Stride,Now.Stride,Slot<0?-1:FTrailCensus::Band(Trail.Small[Slot].Stride));
         UI.Text(TEXT("Bars now   /   ticks at opening"),X,Pad+359,Theme.Small,Slate,0,TextW);
         const float Y=Pad+386+Law.Gap;
-        UI.Card(Right,Y,Width,166,Aqua);
-        UI.Text(TEXT("RANGE TOTALS"),X,Y+25,Theme.Caption,Aqua);
+        UI.Card(Right,Y,Width,198,Aqua);
+        UI.Text(FString::Printf(TEXT("RANGE TOTALS   /   Sun %+.2f"),Trail.Season),X,Y+25,Theme.Caption,Aqua,0,TextW);
+        UI.Text(FString::Printf(TEXT("%d arrivals    /    %d departures"),Trail.Arrivals,Trail.Departures),X,Y+166,Theme.Small,Aqua,0,TextW);
         UI.Text(FString::Printf(TEXT("%d gifts    /    %d returns"),Trail.Gifts,Trail.Returns),X,Y+59,Theme.Body,Ivory,0,TextW);
         UI.Text(FString::Printf(TEXT("%d scavenges    /    %.2f food"),Trail.Scavenges,Trail.Scavenged),X,Y+96,Theme.Body,Ivory,0,TextW);
         UI.Text(FString::Printf(TEXT("Kills    /    pack %d    others %d"),Trail.PackKills,Trail.OtherKills),X,Y+133,Theme.Small,Slate,0,TextW);
@@ -191,7 +192,7 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
                     Quarry=FString::Printf(TEXT("%s #%u"),Prey.Hunter?TEXT("Fox"):TEXT("Hare"),A.Id);
                     Response=Feeding?TEXT("Caught"):A.Activity==EActivity::Flee?TEXT("Fleeing"):
                         Path.Target>=0&&Trail.Seconds<Path.Until?TEXT("Hunting"):TEXT("No flight");
-                    Lineage=Prey.Parent?FString::Printf(TEXT("Parent #%d"),Prey.Parent):FString(TEXT("Founder"));
+                    Lineage=Prey.Parent?FString::Printf(TEXT("Parent #%d"),Prey.Parent):Prey.BirthParent?TEXT("Birth parent ")+WolfNumber(Prey.BirthParent):FString(TEXT("Founder"));
                     Build=FString::Printf(TEXT("Adult build  %.0f%%"),100.*A.BuildScale());
                     HuntStatus=FString::Printf(TEXT("%s %s #%u"),Feeding?TEXT("Eating"):TEXT("Chasing"),Prey.Hunter?TEXT("fox"):TEXT("hare"),A.Id);
                     const auto V=Cam.UnrotateVector(A.Position+A.Position.GetSafeNormal()*EncounterScale(A)-EyeMetres);
