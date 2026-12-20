@@ -402,7 +402,7 @@ void FFirstDay::ResolveContacts()
         const bool Charge=A.Act==EAct::Charge;
         const bool LostCharge=Charge&&(!A.CanBrace()||(A.Facing|Toward)<ChargeLaw.Heading);
         A.Act=EAct::Watch;
-        const double Reach=B.Local() && &Hit==&BiteRule?SmallBiteM(A.Scale,B.Scale):Hit.Reach;
+        const double Reach=B.Local()&&Hunter(I)&&!Seize&&!Charge?SmallBiteM(A.Scale,B.Scale):Hit.Reach;
         const bool Lost=LostCharge||B.Act==EAct::Dead||(!Hunter(J)&&B.Grip>=0)||V::Distance(A.At,B.At)>Reach||
             (Hunter(I)&&(A.Facing|Toward)<0)||!Visible(A,B,Reach);
         if(Lost){
