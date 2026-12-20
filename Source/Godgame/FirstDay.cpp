@@ -1176,6 +1176,11 @@ bool AGenesis::BeginFirstDay()
             D.Now.Include(A,I,Point,{A.Heading|D.Along,A.Heading|Across});
             D.Now.Life[D.Now.Count-1].Trauma.Blood=1.-Residents.Trail.Small[I].Damage;
             if(A.Hunter)D.Now.Life[D.Now.Count-1].Young=A.Age<Web.MatureSeconds;
+            if(!Residents.Trail.Small[I].Alive()){
+                auto& Remains=D.Now.Life[D.Now.Count-1];
+                Remains.Act=EAct::Dead;Remains.Trauma.Blood=0;
+                Remains.Meat=Remains.FoodAtDeath=Remains.Food;Remains.Food=0;
+            }
         }
     }else if(Plot){
         D.AnimalIndex.Init(-1,Plot->Now.Animals.Num());

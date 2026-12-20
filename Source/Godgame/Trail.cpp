@@ -5,7 +5,10 @@ namespace Biosphere
 static EFaunaKind TrailKind(bool Hunter){return Hunter?EFaunaKind::SmallHunter:EFaunaKind::SmallPrey;}
 static double TrailSize(const FTrailAnimal& A,int Step)
 {
-    FAnimal Body{};
+    // Reuse an empty body for scale. Constructing one per candidate
+    // would roll a fresh founder soul that the resident never uses.
+    static const FAnimal Empty{};
+    auto Body=Empty;
     Body.Hunter=A.Hunter;
     Body.Age=Web.MatureSeconds*FMath::Clamp(float(Step-A.Born)/TrailLaw.MatureSteps,0.f,1.f);
     return EncounterScale(Body);
@@ -108,37 +111,50 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
 
 void FTrail::Pass(FRangeLife& L,uint32 Key,double To)
 {
-    const double End=FMath::Min(To,NurseryLaw.WindS+BiteRule.Windup);
+    const double End=FMath::Min(To,NurseryLaw.WindS+Web.FeedDelayS);
     if(End<=Seconds)return;
     if(Moves.IsEmpty())Begin(L,Key);
-    TArray<int,TInlineAllocator<16>> Bites;
+    // Order the strike and the handling of the carcass separately. A
+    // hunter removed while feeding never banks the unfinished meal.
+    struct FEvent{double At;int Index;bool Feed;};
+    TArray<FEvent,TInlineAllocator<32>> Events;
     for(int I=0;I<Moves.Num();I++){
         const auto& M=Moves[I];
-        const double Hit=M.Until;
-        if(M.Target>=0&&Hit>Seconds&&Hit<=End)Bites.Add(I);
+        if(M.Target<0)continue;
+        if(M.Until>Seconds&&M.Until<=End)Events.Add({M.Until,I,false});
+        const double Fed=M.Until+Web.FeedDelayS;
+        if(Fed>Seconds&&Fed<=End)Events.Add({Fed,I,true});
     }
-    Bites.Sort([&](int A,int B){return Moves[A].Until==Moves[B].Until?A<B:Moves[A].Until<Moves[B].Until;});
-    for(int I:Bites){
+    Events.Sort([](const FEvent& A,const FEvent& B){return A.At==B.At?A.Index<B.Index:A.At<B.At;});
+    for(const auto& Event:Events){
+        const int I=Event.Index;
         auto& M=Moves[I];
         if(M.Target==INDEX_NONE)continue;
-        auto& A=Small[M.Target];const auto& B=Moves[M.Target];
+        auto& A=Small[M.Target];auto& B=Moves[M.Target];
         const bool Pack=I>=Small.Num();
-        if(!A.Alive()||A.Id!=B.Id||!M.Id||M.Id!=(Pack?L.Wolves[I-Small.Num()].Id:Small[I].Id))continue;
+        if(!M.Id||M.Id!=(Pack?L.Wolves[I-Small.Num()].Id:Small[I].Id))continue;
+        if(Event.Feed){
+            if(!M.Meal||M.Meal!=B.Id||A.Alive()||A.Food<=0)continue;
+            const double Yield=A.Food*Web.FoxEfficiency;
+            if(Pack){
+                PackMeals+=Yield*TrailLaw.MeatShare;L.LocalFood+=Yield*TrailLaw.MeatShare;
+            }else Small[I].Food=FMath::Min(1.f,Small[I].Food+float(Yield));
+            A.Food=0;
+            continue;
+        }
+        if(!A.Alive()||A.Id!=B.Id)continue;
         const double Hit=M.Until;
         // The attacker's windup gives a fleeing animal time to break contact.
         const auto Point=M.At(Hit);
         if((Point-B.At(Hit)).Size()>BiteRule.Reach+UE_KINDA_SMALL_NUMBER)continue;
-        const double Yield=(NurseryLaw.Meat*TrailSize(A,L.Step)+A.Food)*Web.FoxEfficiency;
         // Others reaching this quarry later find no second meal.
         for(auto& Rival:Moves)if(Rival.Target==M.Target&&Rival.Until>Hit){
             Rival.Until=Hit;Rival.Target=INDEX_NONE;
         }
-        if(Pack){
-            ++PackKills;PackMeals+=Yield*TrailLaw.MeatShare;L.LocalFood+=Yield*TrailLaw.MeatShare;
-        }else{
-            ++OtherKills;Small[I].Food=FMath::Min(1.f,Small[I].Food+float(Yield));
-        }
-        M.Meal=A.Id;A.Id=0;A.Food=0;
+        if(Pack)++PackKills;else ++OtherKills;
+        B.Start=B.At(Hit);B.Velocity=FVector2D::ZeroVector;B.Until=0;B.Target=INDEX_NONE;
+        A.Food+=float(NurseryLaw.Meat*TrailSize(A,L.Step));
+        M.Meal=A.Id;A.Id=0;
     }
     Seconds=End;
 }
@@ -185,7 +201,7 @@ bool FTrail::Valid(const FRangeLife& L)const
 {
     if(Small.Num()!=TrailLaw.Places||(!Moves.IsEmpty()&&Moves.Num()!=Small.Num()+L.Wolves.Num())||
         Next<=0||Losses<0||PackKills<0||OtherKills<0||!FMath::IsFinite(PackMeals)||PackMeals<0||
-        !FMath::IsFinite(Seconds)||Seconds<0||Seconds>NurseryLaw.WindS+BiteRule.Windup)return false;
+        !FMath::IsFinite(Seconds)||Seconds<0||Seconds>NurseryLaw.WindS+Web.FeedDelayS)return false;
     TSet<int> Alive;
     for(const auto& A:Small){
         if(A.Id<0||A.Id>=Next||Alive.Contains(A.Id)||A.Born>L.Step||A.Born< -TrailLaw.MatureSteps||
