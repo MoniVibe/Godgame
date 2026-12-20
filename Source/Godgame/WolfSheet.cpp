@@ -1,4 +1,5 @@
 #include "WolfLens.h"
+#include "TrailHabitat.h"
 #include "Genesis.h"
 #include "Hearth.h"
 #include "Camera/CameraActor.h"
@@ -60,7 +61,7 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
         FTrailCensus Now;
         Now.CountLiving(Trail,Scope.Hunter);
         const float X=Right+Inset;
-        UI.Card(Pad,Pad,Width,344,Aqua);
+        UI.Card(Pad,Pad,Width,430,Aqua);
         UI.Icon(EGlyph::Eye,Left+14,Pad+28,24,Aqua);
         UI.Text(FString::Printf(TEXT("TRAIL   /   RANGE %02d"),Scope.Track+1),Left+36,Pad+28,Theme.Caption,Aqua);
         UI.Text(ClockPaused?TEXT("PAUSED"):TEXT("LIVE"),Left+TextW,Pad+28,Theme.Caption,Gold,1);
@@ -84,9 +85,20 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
                 Young+=Other.Parent==A.Id;
             }
             UI.Line(Left,Pad+198,Left+TextW,Pad+198,Slate.CopyWithNewOpacity(.4f));
-            Button(EKeys::One,Left,Pad+226,TextW,TEXT("1"),A.Parent?TEXT("Parent ")+WolfNumber(A.Parent)+(Parent?TEXT(""):TEXT("  /  gone")):A.BirthParent?TEXT("Birth parent ")+WolfNumber(A.BirthParent):FString(TEXT("Founder")),Parent);
+            Button(EKeys::One,Left,Pad+226,TextW,TEXT("1"),A.Parent?TEXT("Parent ")+WolfNumber(A.Parent)+(Parent?TEXT(""):TEXT("  /  away or lost")):A.BirthParent?TEXT("Birth parent ")+WolfNumber(A.BirthParent):FString(TEXT("Founder")),Parent);
             Button(EKeys::Two,Left,Pad+267,TextW,TEXT("2"),FString::Printf(TEXT("Local young  %d"),Young),Young>0);
             UI.Text(A.Mentor?TEXT("Last caregiver ")+WolfNumber(A.Mentor):FString(TEXT("No recorded caregiver")),Left,Pad+311,Theme.Small,Slate,0,TextW);
+            const int Patch=TrailHabitat.Patch(A.Home);
+            const double Exposure=TrailHabitat.Exposure(Patch);
+            const TCHAR* Site=Exposure<0?TEXT("Sheltered edge"):Exposure>0?TEXT("Open track"):TEXT("Transition");
+            UI.Line(Left,Pad+332,Left+TextW,Pad+332,Slate.CopyWithNewOpacity(.4f));
+            UI.Text(FString::Printf(TEXT("%s   /   fit %+.0f%%"),Site,100.*(TrailHabitat.Fit(A,Patch)-1.)),
+                Left,Pad+358,Theme.Body,Aqua,0,TextW);
+            const int Origin=Migration->Tracks.IndexOfByPredicate([&](const auto& C){return C.Key==A.BirthRoute;});
+            UI.Text(A.BirthId?FString::Printf(TEXT("From range %02d   /   born #%d"),Origin+1,A.BirthId):
+                FString::Printf(TEXT("Home patch %d   /   seasonal browse %+.0f%%"),Patch+1,
+                100.*(TrailHabitat.Yield(Patch,Trail.Season)/TrailHabitat.BrowseShare-1.)),
+                Left,Pad+397,Theme.Small,Slate,0,TextW);
             if(Scope.Track==Follow&&!AnnualView){
                 const auto Hike=Migration->Locate(*this,Follow);
                 FAnimal Subject{};
