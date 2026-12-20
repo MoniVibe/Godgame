@@ -308,7 +308,7 @@ struct FHerdSkins
     }
     template<typename T>
     bool Draw(AGenesis& World,bool Selected,T& Batch,const Biosphere::FTraveller& A,const Biosphere::FVitalBody& Body,const Biosphere::FSubject* Actor,
-        FVector Base,FVector X,FVector Y,FVector Z,double View,float Young,const FHide& Hide,int& ReviewCount) const{
+        FVector Base,FVector X,FVector Y,FVector Z,double View,float Young,const FHide& Hide,int& ReviewCount,double HandlingS) const{
         if(!Ready)return false;
         const auto& R=HerdArt;
         const bool Rack=!A.Wolf&&Young==0&&(Actor?Actor->Crown>0:A.Crowned);
@@ -327,6 +327,7 @@ struct FHerdSkins
         const float Mix=FMath::Frac(Sample);
         const float Fold=Actor?float(FMath::Max(Actor->Down,Actor->Act==Biosphere::EAct::Creep?.38:0.)):0.f;
         float Browse=Actor?float(FMath::Clamp(Actor->Head,0.,1.)):0.f;
+        if(HandlingS>=0)Browse=float(FMath::Min(1.,HandlingS*Biosphere::NurseryLaw.HeadRate));
         if(!A.Wolf&&World.Migration&&World.Migration->Winter&&World.Migration->Winter->River){
             const auto& Visit=*World.Migration->Winter->River;
             const double Sip=Visit.Group[A.Id].Sipping/Biosphere::Banks.SipS;
@@ -393,10 +394,10 @@ struct FHerdSkins
         const bool NearFeet=Selected&&!Distant;
         using Biosphere::EAct;
         const bool Down=Actor&&(Actor->Trauma.State()>=Biosphere::EAwareness::Unconscious||Actor->Act==EAct::Dead);
-        const bool Eating=Actor&&((Actor->Act==EAct::Graze&&Actor->Speed==0&&Actor->Head>.5)||Actor->Act==EAct::Nurse||Actor->Act==EAct::Feed);
+        const bool Eating=HandlingS>=0||(Actor&&((Actor->Act==EAct::Graze&&Actor->Speed==0&&Actor->Head>.5)||Actor->Act==EAct::Nurse||Actor->Act==EAct::Feed));
         const double Alarm=Actor?FMath::Clamp(FMath::Max(Actor->Alarm,Actor->Opponent>=0?1.:0.),0.,1.):A.Warning!=Biosphere::EWarning::None?1.:1.-Body.Walk;
         const double Effort=Actor?FMath::Min(1.,Actor->Speed*.4):A.Fleeing?1.:.26+.74*(1.-Body.Walk);
-        auto Expression=FExpression::Pose(Actor?World.DayWatch->Seconds:A.Stride/(2.*UE_DOUBLE_PI),A.Id,
+        auto Expression=FExpression::Pose(Actor?World.DayWatch->Seconds:HandlingS>=0?HandlingS:A.Stride/(2.*UE_DOUBLE_PI),A.Id,
             Alarm,Effort,Eating,Actor&&Actor->Act==EAct::Rest,Down||Body.Expired,World.ReducedMotion);
         if(Actor&&!Down&&Actor->Opponent>=0&&!World.ReducedMotion)
             Expression.Jaw=FMath::Max(Expression.Jaw,FMath::Clamp(Actor->Windup/Actor->Attack().Windup,0.,1.));
