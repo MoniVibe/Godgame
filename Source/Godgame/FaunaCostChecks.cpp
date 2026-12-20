@@ -68,7 +68,7 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
         auto Long=Fresh;
         FString Century;
         int Killed=0,Dependent=0,FirstMiss=0,LostOnMiss=0,Other=0,Newborn=0,Initial=0,Last=0;
-        int ByParent=0,ByPack=0;
+        int ByParent=0,ByPack=0,Dependents=0;
         for(int Y=0;Y<=100;Y++){
             // Count a predation only at a recorded strike. Other losses
             // include both upkeep and background mortality.
@@ -84,7 +84,10 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
                         if(!Move.Meal||Move.Target<0||!L.Trail.Small[Move.Target].Hunter)continue;
                         ++Killed;
                         if(I>=L.Trail.Small.Num())++ByPack;
-                        else ByParent+=Move.Id==L.Trail.Small[Move.Target].Parent;
+                        else if(Move.Id==L.Trail.Small[Move.Target].Parent){
+                            ++ByParent;
+                            Dependents+=L.Step-L.Trail.Small[Move.Target].Born<TrailLaw.MatureSteps;
+                        }
                     }
                     for(int I=0;I<L.Trail.Small.Num();I++){
                         const auto& A=L.Trail.Small[I];
@@ -127,6 +130,7 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
         UE_LOG(LogTemp,Display,TEXT("Trail hunter births=%d killed=%d other=%d dependentOther=%d firstUnfed=%d lostFirstUnfed=%d"),
             Newborn,Killed,Other,Dependent,FirstMiss,LostOnMiss);
         TestTrue(TEXT("Every small hunter is accounted for over the century"),Initial+Newborn-Killed-Other==Last);
+        TestTrue(TEXT("A hunter recognises its dependent offspring"),Dependents==0);
         UE_LOG(LogTemp,Display,TEXT("Trail predation wolves=%d parent=%d other=%d"),ByPack,ByParent,Killed-ByPack-ByParent);
         UE_LOG(LogTemp,Display,TEXT("FaunaCost century elk/wolves/rangesWithWolves%s"),*Century);
     }
