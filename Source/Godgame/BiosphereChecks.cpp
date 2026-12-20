@@ -152,10 +152,43 @@ bool FTrailCheck::RunTest(const FString& Params)
         }
         Jump.Graze(Fine.Through);Resume.Graze(Fine.Through);
         TestTrue(TEXT("A single hour, sixty minutes and resumed travel agree"),Bytes(Fine)==Bytes(Jump)&&Bytes(Fine)==Bytes(Resume));
-        int Moving=0,Matched=0;
+        const double Search=TrailEndS+TrailLaw.PassHours*Hour;
+        const double Recheck=Fresh.Epoch+Search/TrailLaw.SecondsPerDay;
+        int Avoided=0;
+        for(const auto& C:Fine.Tracks){
+            auto Near=C.Life,Far=C.Life;
+            auto& Out=Far.Trail;
+            for(int I=0;I<Out.Moves.Num();I++)if(I>=Out.Small.Num()||Out.Small[I].Hunter){
+                auto& M=Out.Moves[I];
+                M.Start.Y+=SightLaw.OpenM;M.Destination.Y+=SightLaw.OpenM;
+            }
+            Near.Trail.Pass(Near,C.Key,Search);Out.Pass(Far,C.Key,Search);
+            for(int I=0;I<Out.Small.Num();I++)if(Out.Small[I].Alive()&&!Out.Small[I].Hunter){
+                const auto& M=Near.Trail.Moves[I];
+                const auto& Control=Out.Moves[I];
+                if(!M.Fleeing||M.DepartS!=Search||M.Until!=0)continue;
+                if(!TestTrue(TEXT("Moving predators out of range removes the new flight without moving the grazer"),
+                    !(Control.Fleeing&&Control.Until==0&&Control.DepartS==Search)&&M.Start==Control.At(Search)))return false;
+                ++Avoided;
+            }
+        }
+        TestTrue(TEXT("Real approaches caused the feeding site alarms"),Avoided>0);
+        Fine.Graze(Recheck);
+        Fine.Graze(Recheck+NurseryLaw.Step/TrailLaw.SecondsPerDay);
+        Jump.Graze(Fine.Through);
+        if(!TestTrue(TEXT("Feeding site alarms do not depend on a tick at the scan boundary"),
+            Bytes(Fine)==Bytes(Jump)&&Fine.Save()&&Resume.Restore()&&Bytes(Resume)==Bytes(Fine)))return false;
+        int Moving=0,Matched=0,Retreats=0;
         for(auto& C:Fine.Tracks){
             const auto& T=C.Life.Trail;
-            for(const auto& M:T.Moves)Moving+=M.At(Hour)!=M.At(TrailEndS);
+            for(const auto& M:T.Moves){
+                Moving+=M.At(Hour)!=M.At(TrailEndS);
+                if(M.Fleeing&&M.DepartS==Search&&M.Until==0){
+                    ++Retreats;
+                    if(!TestTrue(TEXT("An alarm at the feeding site produces real travel"),
+                        M.At(Search)==M.Start&&M.At(Search+NurseryLaw.WindS)!=M.Start))return false;
+                }
+            }
             auto Next=C;
             Next.Life.Advance(1,Next,Fine.Epoch,Fine.Year,Pasture);
             Next.Life.Trail.Begin(Next.Life,Next.Key);
@@ -165,7 +198,8 @@ bool FTrailCheck::RunTest(const FString& Params)
                     Next.Life.Trail.Moves[I].Start,1.e-4))return false;
             }
         }
-        UE_LOG(LogTemp,Display,TEXT("Savanna hour moved=%d continuous=%d"),Moving,Matched);
+        UE_LOG(LogTemp,Display,TEXT("Savanna hour moved=%d continuous=%d retreats=%d"),Moving,Matched,Retreats);
+        TestTrue(TEXT("Some neighbours notice danger after changing feeding sites"),Retreats>0);
         TestTrue(TEXT("Residents move beyond the chase and keep their exit positions"),Moving&&Matched);
     }
     Map.File=Revisit.File=File;
