@@ -1,4 +1,5 @@
 #include "PlanetLab.h"
+#include "TrailTrees.h"
 
 bool FPlanetLab::BuildGrid(const AGenesis& Planet,int Rows)
 {
@@ -200,11 +201,7 @@ void FPlanetLab::Step(const AGenesis& P)
 }
 void FPlanetLab::Coordinates(FVector D,int& F,double& U,double& V) const
 {
-    FVector Q=D/D.GetAbsMax();
-    if(FMath::Abs(Q.X)>.999999999){F=Q.X>0?0:1;U=Q.Y*Q.X;V=Q.Z;}
-    else if(FMath::Abs(Q.Y)>.999999999){F=Q.Y>0?2:3;U=-Q.X*Q.Y;V=Q.Z;}
-    else{F=Q.Z>0?4:5;U=Q.X;V=Q.Y*Q.Z;}
-    U=(U+1)*Resolution*.5;V=(V+1)*Resolution*.5;
+    Planet::CubeCell(D,Resolution,F,U,V);
 }
 void AGenesis::Overlay(FVector D,FSurfaceSample& S) const
 {

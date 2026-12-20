@@ -1,6 +1,7 @@
 #include "Migration.h"
 #include "FirstDay.h"
 #include "WolfLens.h"
+#include "TrailTrees.h"
 #include "Folk.h"
 #include "Winter.h"
 #include "DayZero.h"
@@ -271,10 +272,12 @@ void FCrossing::SpaceHerd(const AGenesis& P,const FPassage& H) const
     const auto& N=NurseryLaw;
     const FVector Side=H.D^H.Forward;
     auto& Group=H.Travellers;
+    const Planet::FTreeSites Sites(P);
     Group.SetNum(Members+Life.Wolves.Num());
     double Rear=DBL_MAX;
     for(int I=0;I<Members;I++)if(Present(I)){
         Group[I]=March(P,H,I);
+        Sites.Pass(Group[I].Position,Group[I].Forward,Group[I].Scale);
         Rear=FMath::Min(Rear,Group[I].Position|H.Forward);
     }
     auto Place=[&](FTraveller& A,FVector At,FVector Facing){
@@ -302,6 +305,7 @@ void FCrossing::SpaceHerd(const AGenesis& P,const FPassage& H) const
         const double AlongM=(Rear==DBL_MAX?0.:Rear)-Behind[Flank]-H.PackLagM*R.TrailFraction;
         const double Lateral=(Flank?1.:-1.)*(R.FlankM+R.FanM*(J%R.PackSize)+R.WanderM*FMath::Sin(W.Stride*R.SwayPerStride));
         Place(W,H.D*P.Radius()+H.Forward*AlongM+Side*Lateral,H.Forward);
+        Sites.Pass(W.Position,W.Forward,W.Scale);
     }
     if(!Hunters||Rear==DBL_MAX)return;
     // The watch radius follows actual daylight, never the atlas display light.

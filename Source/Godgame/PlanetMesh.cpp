@@ -7,6 +7,7 @@
 #include "DayZero.h"
 #include "PlanetLab.h"
 #include "FloraArt.h"
+#include "TrailTrees.h"
 #include "Async/ParallelFor.h"
 #include "ProceduralMeshComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -717,6 +718,60 @@ FColor FGlobeTile::PlantTint(int I,const Botany::FForest& Stand) const
     if(ShoreCover.IsEmpty()||ShoreCover[I]<0)return Plant;
     return Planet::Blend(Original,Plant,ShoreCover[I]);
 }
+Planet::FTreeSites::FTreeSites(const AGenesis& World):P(World)
+{
+    const int Level=FMath::CeilToInt(FMath::Log2(P.Radius()*2./270.));
+    Resolution=1<<(Level+4);
+    Step=2./Resolution;
+    Crown=P.ActiveWorld>=0?P.States[P.ActiveWorld].Canopy:1.;
+}
+bool Planet::FTreeSites::Tree(int Face,int A,int B,FVector& D,double& H)const
+{
+    const auto& Wood=FloraArt::Wood;
+    const uint32 K=Mix(uint32(A)*109951u+uint32(B)*191431u+uint32(Face)*61799u+uint32(P.Seed));
+    if(double(K)/4294967296.>P.TreeDensity)return false;
+    D=Dir(Face,-1+(A+.12+.76*Mix(K+1)/4294967296.)*Step,-1+(B+.12+.76*Mix(K+2)/4294967296.)*Step);
+    H=Wood.TreeMinM+Mix(K+3)/4294967296.*Wood.TreeVariationM;
+    return true;
+}
+bool Planet::FTreeSites::CanGrow(const FSurfaceSample& S,int A,int B)const
+{
+    return S.Height+S.CutM>=9&&S.Rock<=.77&&S.Habitat().Trees>0&&
+        Mix(uint32(A)*3779u+uint32(B)*7901u+uint32(P.Seed))/4294967296.<S.Habitat().Trees*Crown;
+}
+void Planet::FTreeSites::Pass(FVector& Position,FVector& Facing,double Scale)const
+{
+    using namespace Biosphere;
+    const FVector Normal=Position.GetSafeNormal(),Side=Normal^Facing;
+    int Face;double U,V;
+    CubeCell(Normal,Resolution,Face,U,V);
+    const int X=FMath::FloorToInt(U),Y=FMath::FloorToInt(V);
+    double Shift=0.,Turn=0.;
+    for(int J=FMath::Max(Y-1,0);J<=FMath::Min(Y+1,Resolution-1);J++)
+    for(int I=FMath::Max(X-1,0);I<=FMath::Min(X+1,Resolution-1);I++){
+        FVector D;double H;
+        if(!Tree(Face,I,J,D,H))continue;
+        const auto Delta=(Normal-D)*P.Radius();
+        const double Along=Delta|Facing,Across=Delta|Side;
+        const double Gap=H*FloraArt::Wood.TrunkRadiusFraction+BodyClearanceM*Scale;
+        const double Lead=RangeRules.SpacingM;
+        if(FMath::Abs(Across)>=Gap||FMath::Abs(Along)>=Lead||FVector::Dist(D,P.HomeAxis)*P.Radius()<P.LandingClearingM)continue;
+        const auto Ground=P.Sample(D);
+        if(Ground.Freshwater()||Ground.CutM>0||!CanGrow(Ground,I,J))continue;
+        // Bend into the nearer open lane before reaching the trunk, then
+        // smoothly recover the walking line. Heading follows the derivative.
+        const double T=Along/Lead;
+        const double Offset=FMath::Sign(Across==0.?1.:Across)*(Gap-FMath::Abs(Across));
+        const double Move=Offset*FMath::Square(1.-T*T);
+        if(FMath::Abs(Move)<=FMath::Abs(Shift))continue;
+        Shift=Move;Turn=-4.*Offset*T*(1.-T*T)/Lead;
+    }
+    if(Shift==0.)return;
+    const auto D=(Position+Side*Shift).GetSafeNormal();
+    Position=D*(P.Radius()+P.Sample(D,false).Height);
+    Facing=FVector::VectorPlaneProject(Facing+Side*Turn,D).GetSafeNormal();
+}
+
 void AGenesis::Tile(int Face,int L,int X,int Y,bool Life,const FSampleGrid* Grid)
 {
     using namespace Planet;
@@ -731,16 +786,8 @@ void AGenesis::Tile(int Face,int L,int X,int Y,bool Life,const FSampleGrid* Grid
     T.Origin=Centre*(Radius()+FMath::Max(0.,Sample(Centre,false).Height));
     FChunk Chunk;
     // These keys are shared between the canopy and its soft footprint in the terrain.
-    const int TreeL=FMath::CeilToInt(FMath::Log2(Radius()*2./270.));
-    const double TreeStep=2./(1<<(TreeL+4));
-    auto Tree=[&](int A,int B,FVector& D,double& H){
-        uint32 K=Mix(uint32(A)*109951u+uint32(B)*191431u+uint32(Face)*61799u+uint32(Seed));
-        if(double(K)/4294967296.>TreeDensity)return false;
-        D=Dir(Face,-1+(A+.12+.76*Mix(K+1)/4294967296.)*TreeStep,-1+(B+.12+.76*Mix(K+2)/4294967296.)*TreeStep);
-        H=Wood.TreeMinM+Mix(K+3)/4294967296.*Wood.TreeVariationM;
-        return true;
-    };
-    const double CrownFraction=ActiveWorld>=0?States[ActiveWorld].Canopy:1.;
+    const FTreeSites Sites(*this);
+    const double TreeStep=Sites.Step,CrownFraction=Sites.Crown;
     const double Fauna=ActiveWorld>=0?States[ActiveWorld].Fauna:1.;
     const uint32 Lost=ActiveWorld>=0?SolarWorlds[ActiveWorld].Debris.LostMask:0;
     // Seasonal floodplain. Both beds and the bar between them stay open
@@ -754,10 +801,6 @@ void AGenesis::Tile(int Face,int L,int X,int Y,bool Life,const FSampleGrid* Grid
         return Delta.SizeSquared()<BankRule.LengthM*BankRule.LengthM&&
             FMath::Abs(Delta|Field.Across)<BankRule.BankM+BankRule.WidthM+BankRule.BendM;
     };
-    auto CanGrow=[&](const FSurfaceSample& S,int A,int B){
-        return S.Height+S.CutM>=9&&S.Rock<=.77&&S.Habitat().Trees>0&&
-            Mix(uint32(A)*3779u+uint32(B)*7901u+uint32(Seed))/4294967296.<S.Habitat().Trees*CrownFraction;
-    };
     if(Life){
         FRandomStream Rand(Mix(uint32(Key)^Mix(uint32(Key>>32))^uint32(Seed)));
         const bool Trees=Size>100;
@@ -767,7 +810,7 @@ void AGenesis::Tile(int Face,int L,int X,int Y,bool Life,const FSampleGrid* Grid
         for(int J=0;J<Slots;J++)for(int I=0;I<Slots;I++){
             double H=0;FVector D;
             if(Trees){
-                if(!Tree(X*Slots+I,Y*Slots+J,D,H))continue;
+                if(!Sites.Tree(Face,X*Slots+I,Y*Slots+J,D,H))continue;
             }else{
                 if(Rand.FRand()>.74f)continue;
                 D=Unit((I+Rand.FRand())/Slots,(J+Rand.FRand())/Slots);
@@ -779,7 +822,7 @@ void AGenesis::Tile(int Face,int L,int X,int Y,bool Life,const FSampleGrid* Grid
                 continue;
             }
             if(Forest&&!Trees&&Forest->Now.Nursery>=0&&FVector::Dist(D,Forest->Direction(Forest->Now.Nursery))*Radius()<6.5)continue;
-            if(S.Freshwater()||S.Height+S.CutM<1||(Trees&&!CanGrow(S,X*Slots+I,Y*Slots+J)))continue;
+            if(S.Freshwater()||S.Height+S.CutM<1||(Trees&&!Sites.CanGrow(S,X*Slots+I,Y*Slots+J)))continue;
             FVector Base=D*(Radius()+S.Height)-T.Origin;
             if(Trees){
                 if(Clearing(D))continue;
@@ -858,9 +901,9 @@ void AGenesis::Tile(int Face,int L,int X,int Y,bool Life,const FSampleGrid* Grid
             for(int J=FMath::FloorToInt(Y*Ratio)-1;J<=(Y+1)*Ratio+1;J++)
             for(int I=FMath::FloorToInt(X*Ratio)-1;I<=(X+1)*Ratio+1;I++){
                 FVector D;double Height=0;
-                if(!Tree(I,J,D,Height)||Clearing(D))continue;
+                if(!Sites.Tree(Face,I,J,D,Height)||Clearing(D))continue;
                 const auto Ground=Sample(D);
-                if(Ground.CutM<=0&&CanGrow(Ground,I,J))Obstacles.Emplace(D*(Radius()+Ground.Height)-T.Origin,Height*Wood.TrunkRadiusFraction);
+                if(Ground.CutM<=0&&Sites.CanGrow(Ground,I,J))Obstacles.Emplace(D*(Radius()+Ground.Height)-T.Origin,Height*Wood.TrunkRadiusFraction);
             }
             for(const auto& D:Rest){
                 const auto S=Sample(D);
@@ -915,9 +958,9 @@ void AGenesis::Tile(int Face,int L,int X,int Y,bool Life,const FSampleGrid* Grid
             for(int J=FMath::FloorToInt(Y*CellRatio)-2;J<=(Y+1)*CellRatio+2;J++)
             for(int I=FMath::FloorToInt(X*CellRatio)-2;I<=(X+1)*CellRatio+2;I++){
                 FVector D;double H=0;
-                if(!Tree(I,J,D,H)||FVector::Dist(D,Centre)*Radius()>Size+H*1.6||Clearing(D))continue;
+                if(!Sites.Tree(Face,I,J,D,H)||FVector::Dist(D,Centre)*Radius()>Size+H*1.6||Clearing(D))continue;
                 auto S=Sample(D);
-                if(S.CutM>0||!CanGrow(S,I,J))continue;
+                if(S.CutM>0||!Sites.CanGrow(S,I,J))continue;
                 FVector Base=D*(Radius()+S.Height)-T.Origin;
                 const double Ix=(I/CellRatio-X)*N,Iy=(J/CellRatio-Y)*N;
                 double R=N*TreeStep/W*2.7;

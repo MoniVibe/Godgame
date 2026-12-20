@@ -16,7 +16,8 @@ FVector FWolfLens::ClearBoom(const AGenesis& P,FVector Target,FVector Boom)
     const double Reach=Boom.Size();
     const auto Ahead=Boom/Reach;
     const auto Side=Target^Ahead;
-    double Left=0.,Right=0.;
+    struct FShadow{double Left,Right;};
+    TArray<FShadow,TInlineAllocator<8>> Shadows;
     for(const auto& Pair:P.Tiles){
         const auto& Tile=Pair.Value;
         if(Tile.Deposits.IsEmpty()||Tile.Deposits[0].Item->Source!=Matter::ESource::Tree)continue;
@@ -24,16 +25,29 @@ FVector FWolfLens::ClearBoom(const AGenesis& P,FVector Target,FVector Boom)
             const double Radius=B.W+Law.ClearanceM;
             const auto Delta=B.Center-Target*P.Radius();
             const double X=Delta|Ahead,Y=Delta|Side;
-            if(X<=0||X>Reach+Radius||FMath::Abs(Y)>Radius)continue;
-            const double Half=FMath::Asin(FMath::Min(1.,Radius/FMath::Sqrt(X*X+Y*Y)));
-            const double Mid=FMath::Atan2(Y,X);
-            Left=FMath::Min(Left,FMath::RadiansToDegrees(Mid-Half));
-            Right=FMath::Max(Right,FMath::RadiansToDegrees(Mid+Half));
+            const double D2=X*X+Y*Y;
+            if(D2>FMath::Square(Reach+Radius))continue;
+            const double Half=FMath::RadiansToDegrees(FMath::Asin(FMath::Min(1.,Radius/FMath::Sqrt(FMath::Max(D2,UE_SMALL_NUMBER)))));
+            const double Mid=FMath::RadiansToDegrees(FMath::Atan2(Y,X));
+            Shadows.Add({Mid-Half,Mid+Half});
         }
     }
-    if(DetourDeg>Left&&DetourDeg<Right){
-        DetourDeg=DetourDeg<0.||(DetourDeg==0.&&-Left<Right)?Left:Right;
-        DetourDeg=FMath::Clamp(DetourDeg,-Law.MaxDetourDeg,Law.MaxDetourDeg);
+    // Check the actual moving boom, including trunks that have already
+    // passed the neutral sightline. Merge overlapping blocked angles.
+    double Left=DetourDeg,Right=DetourDeg;
+    for(int Pass=0;Pass<Shadows.Num();Pass++){
+        const double Previous=Right-Left;
+        for(const auto& S:Shadows)if(S.Left<Right&&S.Right>Left){
+            Left=FMath::Min(Left,S.Left);
+            Right=FMath::Max(Right,S.Right);
+        }
+        if(Previous==Right-Left)break;
+    }
+    if(Left<Right){
+        const bool CanLeft=Left>=-Law.MaxDetourDeg,CanRight=Right<=Law.MaxDetourDeg;
+        if(CanLeft&&CanRight)DetourDeg=DetourDeg-Left<Right-DetourDeg?Left:Right;
+        else if(CanLeft||CanRight)DetourDeg=CanLeft?Left:Right;
+        else DetourDeg=FMath::Abs(Left)<Right?-Law.MaxDetourDeg:Law.MaxDetourDeg;
     }
     return Boom.RotateAngleAxis(DetourDeg,Target);
 }
