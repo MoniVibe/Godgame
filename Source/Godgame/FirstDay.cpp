@@ -573,7 +573,8 @@ void FFirstDay::Step(double Sun)
             FocusLaw.WindSaving*A.Focus.Spend(EEffort::Endurance,Dt*FocusLaw.TravelPerS,A.Food):0.;
         const double WindRate=Sprint?-(1.-Saving)/R.WindS:A.Act==EAct::Carry?0.:1./R.RestS;
         A.Wind=FMath::Clamp(A.Wind+Dt*WindRate,0.,1.);
-        A.Food=FMath::Max(0.,A.Food-Dt*(R.Metabolism+(Sprint?R.ChaseCost:0.)));
+        const double Burn=A.Local()?TrailLaw.Cost(A.LimbLength)/TrailLaw.Upkeep:1.;
+        A.Food=FMath::Max(0.,A.Food-Dt*(R.Metabolism+(Sprint?R.ChaseCost:0.))*Burn);
         A.Debt=FMath::Clamp(A.Debt+Dt*(A.Act==EAct::Rest?-R.Recovery:R.Fatigue),0.,1.);
         A.Alarm=FMath::Max(0.,A.Alarm-Dt);
         A.Panic=FMath::Max(0.,A.Panic-Dt);
@@ -689,7 +690,7 @@ void FFirstDay::Step(double Sun)
         if(W.Panic>0){
             Do(W,EAct::Run,Danger);
             Move(W,W.At+(W.At-W.Escape).GetSafeNormal()*R.RetreatM,
-                RunSpeed(W,W.Local()?SmallSprint(W.Scale,true):R.Stalk));
+                RunSpeed(W,W.Local()?SmallSprint(W.Scale,true,W.LimbLength):R.Stalk));
             continue;
         }
         // A nearby packmate can call the other back to a meal even when live
@@ -789,7 +790,7 @@ void FFirstDay::Step(double Sun)
         }else{
             W.Conceal=0;
             Do(W,Cut?EAct::Flank:EAct::Stalk,W.Quarry);
-            Move(W,Aim,RunSpeed(W,(W.Local()?SmallSprint(W.Scale,true):R.Stalk)*(1.+W.Practice*R.TrackGain)));
+            Move(W,Aim,RunSpeed(W,(W.Local()?SmallSprint(W.Scale,true,W.LimbLength):R.Stalk)*(1.+W.Practice*R.TrackGain)));
         }
     }
     if(Chasing)Pursuit+=Dt;
@@ -811,7 +812,8 @@ void FFirstDay::Step(double Sun)
             if((Gap>=Closest&&!HasYoung)||!(Visible(A,W,Range)||Audible(A,W)||Gap<R.ContactM))continue;
             Closest=Gap;Threat[J]=I;
             if(HasYoung){Pressed[J]=true;break;}
-            Pressed[J]=Gap<FlightDistance(A.Soul,A.Local(),W.Act==EAct::Stalk||W.Act==EAct::Flank);
+            Pressed[J]=Gap<(A.Local()?SmallAlert(A.Soul,A.TrailAlarm):
+                FlightDistance(A.Soul,false,W.Act==EAct::Stalk||W.Act==EAct::Flank));
         }
         if(Threat[J]>=0){
             if(A.Alarm<=0)Note(J,EIncident::Alarm,Threat[J]);
@@ -898,7 +900,7 @@ void FFirstDay::Step(double Sun)
             const bool Flee=A.Panic>0||(!A.Local()&&Threat[J]<0);
             Do(A,Flee?EAct::Run:EAct::Watch,Threat[J]);
             if(Flee)Move(A,A.At+(A.At-A.LastKnown).GetSafeNormal()*R.RetreatM+Group,
-                RunSpeed(A,A.Local()?SmallSprint(A.Scale,A.Jaw>0):R.Flight));
+                RunSpeed(A,A.Local()?SmallSprint(A.Scale,A.Jaw>0,A.LimbLength):R.Flight));
             else A.Facing=(A.LastKnown-A.At).GetSafeNormal();
             return;
         }
@@ -1178,7 +1180,10 @@ bool AGenesis::BeginFirstDay()
             if(!Route.TrailMember(*this,H,I,A))continue;
             const FVector2D Point(A.Position|D.Along,A.Position|Across);
             D.Now.Include(A,I,Point,{A.Heading|D.Along,A.Heading|Across});
-            D.Now.Life[D.Now.Count-1].Trauma.Blood=1.-Residents.Trail.Small[I].Damage;
+            auto& Local=D.Now.Life[D.Now.Count-1];
+            Local.Trauma.Blood=1.-Residents.Trail.Small[I].Damage;
+            Local.LimbLength=Residents.Trail.Small[I].Stride;
+            Local.TrailAlarm=Residents.Trail.Small[I].Alarm;
             if(A.Hunter)D.Now.Life[D.Now.Count-1].Young=A.Age<Web.MatureSeconds;
             if(!Residents.Trail.Small[I].Alive()){
                 auto& Remains=D.Now.Life[D.Now.Count-1];

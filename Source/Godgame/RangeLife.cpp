@@ -508,7 +508,7 @@ bool FRangeLife::Valid()const
     return int64(Founders)+Calves-Hunted-Starved-Lost-Taken==Living()&&
         int64(RangeRules.PackCount*RangeRules.PackSize)+Pups+Arrived-Departed-PackLost-PackTaken==Living(true);
 }
-static FArchive& RangeRecord(FArchive& Ar,FRangeLife& L,bool Origins,bool Line,bool Mixed,bool Families)
+static FArchive& RangeRecord(FArchive& Ar,FRangeLife& L,bool Origins,bool Line,bool Mixed,bool Families,bool Experience)
 {
     Ar<<L.Founders<<L.Step<<L.Next<<L.Calves<<L.Pups<<L.Hunted<<L.Starved<<L.Lost<<L.PackLost<<L.Taken<<L.PackTaken
       <<L.Grass<<L.Rations<<L.LocalFood;
@@ -548,10 +548,11 @@ static FArchive& RangeRecord(FArchive& Ar,FRangeLife& L,bool Origins,bool Line,b
     if(Mixed){
         Ar<<L.Trail;
         if(!Ar.IsError())L.Trail.Families(Ar,!Families);
+        if(Experience&&!Ar.IsError())L.Trail.Experience(Ar);
     }
     return Ar;
 }
-FArchive& operator<<(FArchive& Ar,FRangeLife& L){return RangeRecord(Ar,L,true,true,true,true);}
+FArchive& operator<<(FArchive& Ar,FRangeLife& L){return RangeRecord(Ar,L,true,true,true,true,true);}
 void FRangeMap::Settle(double Day,double YearDays)
 {
     if(Year>0||Tracks.IsEmpty()||YearDays<=0)return;
@@ -684,7 +685,7 @@ static bool FamilyRecord(FArchive& Ar,FCrossing& C)
 // dispersal date and closed lives, leaving both older formats readable.
 static constexpr uint32 LocalFormat=0x47524134,TravelFormat=0x47524135,LineFormat=0x47524136;
 static constexpr uint32 TrailFormat=0x47524137;
-static constexpr uint32 FamilyFormat=0x47524138;
+static constexpr uint32 FamilyFormat=0x47524138,ExperienceFormat=0x47524139;
 static constexpr int MaxRangeBytes=16*1024*1024;
 static bool TravelValid(const TArray<FCrossing>& Routes)
 {
@@ -757,7 +758,7 @@ bool FRangeMap::Save()
     TArray<uint8> Bytes;
     FMemoryWriter Out(Bytes);
     if(!TravelValid(Tracks))return false;
-    uint32 Tag=FamilyFormat;
+    uint32 Tag=ExperienceFormat;
     int Count=Tracks.Num();
     Out<<Tag<<Seed<<Age<<Star<<Epoch<<Through<<Year<<Count;
     for(auto& C:Tracks){
@@ -782,13 +783,13 @@ bool FRangeMap::Restore()
     uint32 Tag=0,Sum=0;int WorldSeed=0,N=0;
     double Myr=0,Light=0,Start=0,Day=0,Period=0;
     In<<Tag<<WorldSeed<<Myr<<Light<<Start<<Day<<Period<<N;
-    if((Tag<LocalFormat||Tag>FamilyFormat)||WorldSeed!=Seed||Myr!=Age||Light!=Star||N!=Tracks.Num()||Period!=Year||
+    if((Tag<LocalFormat||Tag>ExperienceFormat)||WorldSeed!=Seed||Myr!=Age||Light!=Star||N!=Tracks.Num()||Period!=Year||
         !FMath::IsFinite(Start)||!FMath::IsFinite(Day)||Day<Start)return false;
     TArray<FCrossing> Loaded;
     for(const auto& C:Tracks){
         uint32 Key=0;auto& NewRoute=Loaded.AddDefaulted_GetRef();auto& L=NewRoute.Life;In<<Key;
         NewRoute.Key=Key;
-        RangeRecord(In,L,Tag!=LocalFormat,Tag>=LineFormat,Tag>=TrailFormat,Tag>=FamilyFormat);
+        RangeRecord(In,L,Tag!=LocalFormat,Tag>=LineFormat,Tag>=TrailFormat,Tag>=FamilyFormat,Tag>=ExperienceFormat);
         if(!In.IsError()&&Tag<TrailFormat&&L.Step>=0)L.Trail.Settle(Key,L.Step);
         if(In.IsError()||Key!=C.Key||L.Founders!=C.Life.Founders||!L.Valid()||!FamilyRecord(In,NewRoute))return false;
     }
@@ -908,7 +909,7 @@ void AGenesis::RecordEncounter()
     auto Finish=[&](int Index,const FSubject& A){
         auto& M=Trail.Moves[Index];
         M.Start=A.At-FVector2D(H.RearM,0.);
-        M.Velocity=FVector2D::ZeroVector;M.StartS=M.Until=0;M.Target=INDEX_NONE;M.Fleeing=false;M.Meal=0;
+        M.Velocity=FVector2D::ZeroVector;M.StartS=M.Until=0;M.Target=INDEX_NONE;M.Fleeing=M.Returning=false;M.Meal=0;
     };
     const double Meal=FMath::Min(L.Grass,D.Grazed+D.HerdGrazed);
     L.Grass-=Meal;L.Rations+=Meal;
@@ -935,6 +936,11 @@ void AGenesis::RecordEncounter()
             }
             if(!B.Alive()||B.Id!=A.Slot)continue;
             Finish(A.PlotSlot,A);
+            // Carry a witnessed escape through to the same learning step as a trail flight.
+            for(int K=0;K<A.History.Used;K++)if(A.History.Recent(K).Kind==EIncident::Fled){
+                Trail.Moves[A.PlotSlot].Fleeing=true;
+                break;
+            }
             B.Damage=FMath::Max(B.Damage,float(1.-A.Trauma.Blood));
             B.Food=float(A.Food);
             if(A.Act==EAct::Dead){

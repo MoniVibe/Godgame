@@ -110,11 +110,15 @@ struct FFlightRules
 };
 inline constexpr FFlightRules FlightLaw{};
 // Preserve the family palette and marking type. Vary detail and adult build.
+inline uint8 MutateBuild(uint8 Build,uint32 Key)
+{
+    const int Shift=FMath::RoundToInt((2.f*FounderBuild(Key)/255.f-1.f)*FlightLaw.MutationSteps);
+    return uint8(FMath::Clamp(int(Build)+Shift,0,255));
+}
 inline void InheritBody(uint8 Build,uint8 Coat,uint32 Key,uint8& Trait,uint8& Marks)
 {
     Marks=(Coat&0xfc)|(FounderMarks(Key)&3);
-    const int Shift=FMath::RoundToInt((2.f*FounderBuild(Key)/255.f-1.f)*FlightLaw.MutationSteps);
-    Trait=uint8(FMath::Clamp(int(Build)+Shift,0,255));
+    Trait=MutateBuild(Build,Key);
 }
 struct FLedge {FVector Base,Out;double DropM;};
 struct FReefRules
