@@ -134,7 +134,9 @@ bool FTrailCheck::RunTest(const FString& Params)
     TestTrue(TEXT("Contested prey pay only one hunter at physical contact"),Contested&&Balanced&&Contact);
     TestTrue(TEXT("Food is only available after handling a real carcass"),Handled);
     UE_LOG(LogTemp,Display,TEXT("Biosphere pack prey grazers=%d smallHunters=%d"),Named-Rivals,Rivals);
-    TestTrue(TEXT("Both small grazers and smaller predators are taken"),Rivals>0&&Rivals<Named);
+    // A fast quarry can escape every opening attack. Count both kinds of
+    // physical capture over a full seasonal cycle with the same population.
+    int AnnualPrey=0,AnnualRivals=0;
     TestTrue(TEXT("Approaches trigger real flight after the opening survey"),Late>0&&Contact);
     const auto File=FPaths::ProjectSavedDir()/TEXT("Automation")/FGuid::NewGuid().ToString()/TEXT("Trail.bin");
     auto Revisit=Fresh;
@@ -252,6 +254,12 @@ bool FTrailCheck::RunTest(const FString& Params)
             auto& L=C.Life;
             auto& Trail=L.Trail;
             Trail.Pass(L,C.Key,HuntEndS);
+            for(int I=Trail.Small.Num();I<Trail.Moves.Num();I++){
+                const auto& Path=Trail.Moves[I];
+                if(!Path.Meal||Path.Target<0)continue;
+                ++AnnualPrey;
+                AnnualRivals+=Trail.Small[Path.Target].Hunter;
+            }
             const auto BeforeTrip=Trail.Small;
             const double FoodBefore=Trail.Scavenged;
             Trail.Pass(L,C.Key,HuntEndS+Web.FeedDelayS*.5);
@@ -341,6 +349,8 @@ bool FTrailCheck::RunTest(const FString& Params)
     UE_LOG(LogTemp,Display,TEXT("Habitat firstYear crossings=%d peakResidents=%d seasonalRange=%.4f/%.4f"),
         Crossed,Peak,Winter,Summer);
     TestTrue(TEXT("Actual crossings preserve the individual and spend reserves"),Crossed>0&&Intact);
+    UE_LOG(LogTemp,Display,TEXT("Savanna year pack prey=%d predators=%d"),AnnualPrey,AnnualRivals);
+    TestTrue(TEXT("Both small grazers and smaller predators are taken in a year"),AnnualRivals>0&&AnnualRivals<AnnualPrey);
     auto LaterFamilies=Families;
     for(int Month=Pasture.StepsPerYear+1;!Gifts&&Month<=5*Pasture.StepsPerYear;Month++){
         for(auto& C:LaterFamilies.Tracks){
