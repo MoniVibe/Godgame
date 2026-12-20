@@ -279,6 +279,26 @@ bool FTrailCheck::RunTest(const FString& Params)
     TestTrue(TEXT("Local seasons reverse patch yield and body advantages depend on habitat"),
         Winter<0&&Summer>0&&H.Yield(0,Winter)>H.Yield(Mid,Winter)&&H.Yield(0,Summer)<H.Yield(Mid,Summer)&&
         H.Fit(Light,0)>H.Fit(Heavy,0)&&H.Fit(Light,Mid)<H.Fit(Heavy,Mid));
+    // Same positions, reserves, souls and random streams. Change only the
+    // seasonal input at settlement, before births and route crossings.
+    int Redirected=0,MealsChanged=0;
+    for(const auto& C:Fresh.Tracks){
+        auto Cold=C.Life;
+        Cold.Trail.Pass(Cold,C.Key,TrailEndS);
+        ++Cold.Step;
+        auto Warm=Cold;
+        Cold.Trail.Forage(Cold,C.Key,Winter);
+        Warm.Trail.Forage(Warm,C.Key,Summer);
+        for(int I=0;I<C.Life.Trail.Small.Num();++I){
+            const auto& A=Cold.Trail.Small[I];
+            const auto& B=Warm.Trail.Small[I];
+            if(!A.Alive()||A.Id!=B.Id||A.Id!=C.Life.Trail.Small[I].Id)continue;
+            Redirected+=A.Home!=B.Home;
+            MealsChanged+=A.Food!=B.Food;
+        }
+    }
+    UE_LOG(LogTemp,Display,TEXT("Habitat paired homes=%d reserves=%d"),Redirected,MealsChanged);
+    TestTrue(TEXT("Seasonal browse changes real meals and home choices"),Redirected>0&&MealsChanged>0);
     UE_LOG(LogTemp,Display,TEXT("Biosphere late=%d births=%d changed=%d gifts=%d shifted=%d kept=%d"),
         Late,Inherited,Changed,Gifts,Shifts,Kept);
     UE_LOG(LogTemp,Display,TEXT("Biosphere scavenging trips=%d limbChanges=%d learnedAlarms=%d"),Trips,Limbs,Alarms);
@@ -315,6 +335,9 @@ bool FTrailCheck::RunTest(const FString& Params)
         }
     }
     UE_LOG(LogTemp,Display,TEXT("Habitat century reoccupied=%d peakWolves=%d peakFoxes=%d"),Reoccupied,MaxWolves,MaxHunters);
+    TestTrue(TEXT("Resident hunters and wolves can both exceed their founder counts"),
+        MaxHunters>TrailLaw.Places/Web.PreyPerFox&&MaxWolves>RangeRules.PackCount*RangeRules.PackSize);
+    TestTrue(TEXT("Hunters can return to empty ranges"),Reoccupied>0);
     int Places=0,Descendants=0,Scavenges=0,Returns=0;
     double Scavenged=0;
     for(const auto& C:Families.Tracks){

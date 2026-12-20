@@ -697,7 +697,8 @@ static void SpreadResidents(FRangeMap& Map,const FPastureLaw& R)
         if(Links.Num()<2||Home.GapKm.Num()!=Links.Num())continue;
         for(auto& A:Source.Small){
             const int Age=Home.Life.Step-A.Born;
-            if(!A.Alive()||A.BirthId||Age<TrailLaw.MatureSteps||Age>=TrailLaw.MatureSteps+R.StepsPerYear)continue;
+            if(!A.Alive()||A.BirthId||Age<TrailLaw.MatureSteps)continue;
+            if(Age>=TrailLaw.MatureSteps+R.StepsPerYear&&A.Food>=Web.Sated)continue;
             if(Source.Small.ContainsByPredicate([&](const auto& B){return B.Alive()&&B.Parent==A.Id&&
                 Home.Life.Step-B.Born<=TrailLaw.MatureSteps;}))continue;
             const int Patch=TrailHabitat.Patch(A.Home);
