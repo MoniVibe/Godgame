@@ -75,9 +75,35 @@ void FTrailCensus::CountLiving(const FTrail& Trail,bool Hunter)
     }
 }
 
+static uint64 TrailIdentity(uint32 Route,const FTrailAnimal& A)
+{
+    if(A.BirthRoute&&A.BirthId)return (uint64(A.BirthRoute)<<32)|uint32(A.BirthId);
+    return (uint64(Route)<<32)|uint32(A.Id);
+}
+
+void FTrailScope::Select(const FTrailAnimal& A)
+{
+    Id=A.Id;
+    Birth=TrailIdentity(Route,A);
+    Hunter=A.Hunter;
+}
+
+void FTrailScope::Resolve(const FRangeMap& Map)
+{
+    if(!Birth||!Map.Tracks.IsValidIndex(Track)||Slot(Map.Tracks[Track].Life.Trail)>=0)return;
+    for(int T=0;T<Map.Tracks.Num();++T){
+        const auto& C=Map.Tracks[T];
+        for(const auto& A:C.Life.Trail.Small)if(A.Alive()&&TrailIdentity(C.Key,A)==Birth){
+            if(T!=Track)EnterRange(Map,T);
+            Select(A);
+            return;
+        }
+    }
+}
+
 int FTrailScope::Slot(const FTrail& Trail)const
 {
-    return Trail.Small.IndexOfByPredicate([this](const auto& A){return A.Alive()&&A.Id==Id;});
+    return Trail.Small.IndexOfByPredicate([this](const auto& A){return A.Alive()&&A.Id==Id&&TrailIdentity(Route,A)==Birth;});
 }
 
 void FTrailScope::Cycle(const FTrail& Trail,int Direction)
@@ -88,18 +114,25 @@ void FTrailScope::Cycle(const FTrail& Trail,int Direction)
     for(int I=0;I<N;++I){
         Index=(Index+Direction+N)%N;
         const auto& A=Trail.Small[Index];
-        if(A.Alive()&&A.Hunter==Hunter){Id=A.Id;return;}
+        if(A.Alive()&&A.Hunter==Hunter){Select(A);return;}
     }
-    Id=0;
+    Id=0;Birth=0;
 }
 
-void FTrailScope::Open(const FRangeMap& Map,int Range)
+void FTrailScope::EnterRange(const FRangeMap& Map,int Range)
 {
     Track=Range;
+    Route=Map.Tracks[Range].Key;
     const auto& Life=Map.Tracks[Range].Life;
     StartStep=Life.Step;
     Opening[0].CountLiving(Life.Trail,false);
     Opening[1].CountLiving(Life.Trail,true);
+}
+
+void FTrailScope::Open(const FRangeMap& Map,int Range)
+{
+    EnterRange(Map,Range);
+    const auto& Life=Map.Tracks[Range].Life;
     Hunter=!Opening[0].Count;
     Id=0;
     Cycle(Life.Trail,1);
@@ -128,6 +161,7 @@ void FWolfLens::Update(const FRangeMap& Map)
 {
     const int Now=Map.Tracks[0].Life.Step;
     if(Step==Now&&(!Alive()||Map.WolfKey(Wolf.Track,Wolf.Slot)==Focus))return;
+    Scope.Resolve(Map);
     const uint64 Highlight=List().IsValidIndex(Cursor)?List()[Cursor]:0;
     Step=Now;
     const bool WasAlive=Alive();
@@ -241,7 +275,7 @@ bool AGenesis::WolfAction(FKey Input)
             if(Slot<0)return false;
             for(const auto& A:Trail.Small)if(A.Alive()&&
                 (Input==EKeys::One?A.Id==Trail.Small[Slot].Parent:A.Parent==Scope.Id)){
-                Scope.Id=A.Id;return Reframe();
+                Scope.Select(A);return Reframe();
             }
             return false;
         }

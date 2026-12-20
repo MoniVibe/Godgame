@@ -13,7 +13,12 @@ struct FTrailCensus
 struct FTrailScope
 {
     int Track=INDEX_NONE,Id=0,StartStep=0;
+    uint32 Route=0;
+    uint64 Birth=0;
     bool Hunter=false;
+    void Select(const FTrailAnimal& A);
+    void Resolve(const FRangeMap& Map);
+    void EnterRange(const FRangeMap& Map,int Range);
     FTrailCensus Opening[2];
     void Open(const FRangeMap& Map,int Range);
     int Slot(const FTrail& Trail)const;

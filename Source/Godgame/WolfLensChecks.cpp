@@ -180,6 +180,31 @@ bool FWolfLensCheck::RunTest(const FString& Params)
            !Press(EKeys::Left)||!TestTrue(TEXT("Reverse selection"),Scope.Id==Original)||
            !Press(EKeys::Tab)||!TestTrue(TEXT("Inspect predators"),Scope.Hunter&&Scope.Slot(Trail)>=0&&
            Trail.Small[Scope.Slot(Trail)].Hunter&&Framed()))return false;
+        {
+            auto M=Map;
+            auto Watch=Scope;
+            auto& Source=M.Tracks[Watch.Track].Life.Trail;
+            auto Traveller=Source.Small[Watch.Slot(Source)];
+            const int Destination=(Watch.Track+1)%M.Tracks.Num();
+            auto& Target=M.Tracks[Destination].Life.Trail;
+            Traveller.BirthRoute=Watch.Route;
+            Traveller.BirthId=Watch.Id;
+            Traveller.Id=Target.Next++;
+            Source.Small.Reset();
+            Target.Small.Add(Traveller);
+            Watch.Resolve(M);
+            if(!TestTrue(TEXT("Selection follows the arrival after local renumbering"),
+                Watch.Track==Destination&&Watch.Id==Traveller.Id&&Watch.Birth==Scope.Birth&&
+                Watch.Slot(Target)==Target.Small.Num()-1))return false;
+            Target.Small.Last().BirthRoute=0;
+            Watch.Resolve(M);
+            if(!TestTrue(TEXT("An unrelated resident with the same local ID cannot inherit focus"),
+                Watch.Slot(Target)==INDEX_NONE&&Watch.Birth==Scope.Birth))return false;
+            Watch.Open(M,Scope.Track);
+            Watch.Cycle(Source,-1);
+            if(!TestTrue(TEXT("An empty range has no selection"),!Watch.Id&&!Watch.Birth&&
+                !Watch.Opening[0].Count&&!Watch.Opening[1].Count))return false;
+        }
         auto Replacement=Trail;
         Replacement.Small[Scope.Slot(Trail)].Id=Replacement.Next++;
         if(!TestTrue(TEXT("Reused place cannot inherit selection"),Scope.Slot(Replacement)==INDEX_NONE)||
@@ -211,18 +236,17 @@ bool FWolfLensCheck::RunTest(const FString& Params)
     if(!TestTrue(TEXT("Hungry pups cannot hunt until hunting age, when some do"),
         Birth.Born==P.WolfLens->Step&&Newborns>0&&TooSoon==0&&EligibleHunters>0))return false;
     if(!Press(EKeys::E))return false;
-    const int ObservedRange=P.WolfLens->Scope.Track,ObservedId=P.WolfLens->Scope.Id;
+    const uint64 ObservedBirth=P.WolfLens->Scope.Birth;
     while(Years<LitterYear){
-        if(!StepYear()||!TestTrue(TEXT("Track the wolf in the background while observing the original range"),
-            P.Follow==ObservedRange&&P.WolfLens->Focus==Father&&P.WolfLens->Alive()&&
+        if(!StepYear()||!TestTrue(TEXT("Track the wolf in the background while observing the selected animal"),
+            P.Follow==P.WolfLens->Scope.Track&&P.WolfLens->Focus==Father&&P.WolfLens->Alive()&&
             Map.WolfKey(P.WolfLens->Wolf.Track,P.WolfLens->Wolf.Slot)==Father))return false;
     }
-    if(!TestTrue(TEXT("Dispersal keeps the original observation range and resident"),
-        P.WolfLens->Scope.Track==ObservedRange&&P.WolfLens->Scope.Id==ObservedId&&
-        P.WolfLens->Scope.StartStep==Birth.Born))return false;
+    if(!TestTrue(TEXT("Dispersal keeps the selected resident"),
+        P.WolfLens->Scope.Birth==ObservedBirth))return false;
     {
         const auto& Scope=P.WolfLens->Scope;
-        const auto& Trail=Map.Tracks[ObservedRange].Life.Trail;
+        const auto& Trail=Map.Tracks[Scope.Track].Life.Trail;
         // Only a living pair is navigable. A depleted range can have none.
         bool Visited=false;
         for(int Group=0;Group<2&&!Visited;++Group){
