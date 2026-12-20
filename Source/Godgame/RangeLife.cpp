@@ -508,7 +508,7 @@ bool FRangeLife::Valid()const
     return int64(Founders)+Calves-Hunted-Starved-Lost-Taken==Living()&&
         int64(RangeRules.PackCount*RangeRules.PackSize)+Pups+Arrived-Departed-PackLost-PackTaken==Living(true);
 }
-static FArchive& RangeRecord(FArchive& Ar,FRangeLife& L,bool Origins,bool Line,bool Mixed)
+static FArchive& RangeRecord(FArchive& Ar,FRangeLife& L,bool Origins,bool Line,bool Mixed,bool Families)
 {
     Ar<<L.Founders<<L.Step<<L.Next<<L.Calves<<L.Pups<<L.Hunted<<L.Starved<<L.Lost<<L.PackLost<<L.Taken<<L.PackTaken
       <<L.Grass<<L.Rations<<L.LocalFood;
@@ -545,10 +545,13 @@ static FArchive& RangeRecord(FArchive& Ar,FRangeLife& L,bool Origins,bool Line,b
         if(Earlier<0||Earlier>MAX_int32)Ar.SetError();
         else L.EarlierWolves=int(Earlier);
     }
-    if(Mixed)Ar<<L.Trail;
+    if(Mixed){
+        Ar<<L.Trail;
+        if(!Ar.IsError())L.Trail.Families(Ar,!Families);
+    }
     return Ar;
 }
-FArchive& operator<<(FArchive& Ar,FRangeLife& L){return RangeRecord(Ar,L,true,true,true);}
+FArchive& operator<<(FArchive& Ar,FRangeLife& L){return RangeRecord(Ar,L,true,true,true,true);}
 void FRangeMap::Settle(double Day,double YearDays)
 {
     if(Year>0||Tracks.IsEmpty()||YearDays<=0)return;
@@ -681,6 +684,7 @@ static bool FamilyRecord(FArchive& Ar,FCrossing& C)
 // dispersal date and closed lives, leaving both older formats readable.
 static constexpr uint32 LocalFormat=0x47524134,TravelFormat=0x47524135,LineFormat=0x47524136;
 static constexpr uint32 TrailFormat=0x47524137;
+static constexpr uint32 FamilyFormat=0x47524138;
 static constexpr int MaxRangeBytes=16*1024*1024;
 static bool TravelValid(const TArray<FCrossing>& Routes)
 {
@@ -753,7 +757,7 @@ bool FRangeMap::Save()
     TArray<uint8> Bytes;
     FMemoryWriter Out(Bytes);
     if(!TravelValid(Tracks))return false;
-    uint32 Tag=TrailFormat;
+    uint32 Tag=FamilyFormat;
     int Count=Tracks.Num();
     Out<<Tag<<Seed<<Age<<Star<<Epoch<<Through<<Year<<Count;
     for(auto& C:Tracks){
@@ -778,14 +782,14 @@ bool FRangeMap::Restore()
     uint32 Tag=0,Sum=0;int WorldSeed=0,N=0;
     double Myr=0,Light=0,Start=0,Day=0,Period=0;
     In<<Tag<<WorldSeed<<Myr<<Light<<Start<<Day<<Period<<N;
-    if((Tag!=LocalFormat&&Tag!=TravelFormat&&Tag!=LineFormat&&Tag!=TrailFormat)||WorldSeed!=Seed||Myr!=Age||Light!=Star||N!=Tracks.Num()||Period!=Year||
+    if((Tag<LocalFormat||Tag>FamilyFormat)||WorldSeed!=Seed||Myr!=Age||Light!=Star||N!=Tracks.Num()||Period!=Year||
         !FMath::IsFinite(Start)||!FMath::IsFinite(Day)||Day<Start)return false;
     TArray<FCrossing> Loaded;
     for(const auto& C:Tracks){
         uint32 Key=0;auto& NewRoute=Loaded.AddDefaulted_GetRef();auto& L=NewRoute.Life;In<<Key;
         NewRoute.Key=Key;
-        RangeRecord(In,L,Tag!=LocalFormat,Tag>=LineFormat,Tag==TrailFormat);
-        if(!In.IsError()&&Tag!=TrailFormat&&L.Step>=0)L.Trail.Settle(Key,L.Step);
+        RangeRecord(In,L,Tag!=LocalFormat,Tag>=LineFormat,Tag>=TrailFormat,Tag>=FamilyFormat);
+        if(!In.IsError()&&Tag<TrailFormat&&L.Step>=0)L.Trail.Settle(Key,L.Step);
         if(In.IsError()||Key!=C.Key||L.Founders!=C.Life.Founders||!L.Valid()||!FamilyRecord(In,NewRoute))return false;
     }
     In<<Sum;
@@ -904,7 +908,7 @@ void AGenesis::RecordEncounter()
     auto Finish=[&](int Index,const FSubject& A){
         auto& M=Trail.Moves[Index];
         M.Start=A.At-FVector2D(H.RearM,0.);
-        M.Velocity=FVector2D::ZeroVector;M.Until=0;M.Target=INDEX_NONE;M.Fleeing=false;M.Meal=0;
+        M.Velocity=FVector2D::ZeroVector;M.StartS=M.Until=0;M.Target=INDEX_NONE;M.Fleeing=false;M.Meal=0;
     };
     const double Meal=FMath::Min(L.Grass,D.Grazed+D.HerdGrazed);
     L.Grass-=Meal;L.Rations+=Meal;

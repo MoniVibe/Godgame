@@ -694,16 +694,12 @@ void FPlot::Advance(const AGenesis& P)
                 const uint32 Id=S.NextId++;
                 FAnimal Child{Nest,A.Heading,A.Zone,A.Hunter,Web.YoungEnergy,0,0,0,Id,A.Focus.Offspring(Id),A.Mode,A.Roost};
                 Child.DepthM=NewDepth;
-                // Keep the family palette and marking type, vary the detail.
-                Child.Marks=(A.Marks&0xfc)|(Child.Marks&3);
+                InheritBody(A.Trait,A.Marks,Id,Child.Trait,Child.Marks);
                 {
                     // One parent in a plot: the young inherits its soul with the kind's mutation.
                     FRandomStream Dice(int32(Id*0x9e3779b9u^0x51ed270bu));
                     Child.Soul=FFaunaSouls::Shared().Child(A.Hunter?EFaunaKind::SmallHunter:EFaunaKind::SmallPrey,A.Soul,A.Soul,Dice);
                 }
-                const int Spread=FlightLaw.MutationSteps;
-                const int Mutation=FMath::RoundToInt((2*Child.Variation()-1)*Spread);
-                Child.Trait=uint8(FMath::Clamp(int(A.Trait)+Mutation,0,255));
                 if(A.Hunter)Hunters++;else Hares++;
                 Animals.Add(Child);Grid.Add(Nest);
                 S.Births++;

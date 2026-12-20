@@ -62,6 +62,9 @@ struct FDispositionRules
     float Small=.73f,Large=1.32f;
 };
 inline constexpr FDispositionRules Habit{};
+inline uint8 FounderBuild(uint32 Key){return uint8((Key*2654435761u)>>24);}
+inline uint8 FounderMarks(uint32 Key){return uint8((Key*2246822519u+3266489917u)>>21);}
+inline float RelativeBuild(uint8 Trait){return FMath::Lerp(Habit.Small,Habit.Large,float(Trait)/255.f);}
 struct FAnimal
 {
     FVector Position,Heading;
@@ -73,11 +76,11 @@ struct FAnimal
     ELocomotion Mode=ELocomotion::Land;
     uint8 Roost=255;
     bool Returning=false;
-    uint8 Trait=uint8((Id*2654435761u)>>24);
+    uint8 Trait=FounderBuild(Id);
     float DepthM=0;
     // Independent inherited markings and disposition. Activity and alarm
     // are transient, and travel with the animal through the rewind ring.
-    uint8 Marks=uint8((Id*2246822519u+3266489917u)>>21);
+    uint8 Marks=FounderMarks(Id);
     // The animal's stored soul. Founders draw it on a stream keyed by their
     // id; young inherit it from the parent (Ecology.cpp, births).
     FSoul Soul=FFaunaSouls::Settled(Hunter,Id);
@@ -89,7 +92,7 @@ struct FAnimal
     float Social()const{return float(Soul[ESoulAxis::Law]+1000)/2000.f;}
     bool Aquatic()const{return Mode==ELocomotion::Swimmer||Mode==ELocomotion::Amphibian;}
     double Maturity()const{return .51+.49*FMath::Min(1.f,Age/Web.MatureSeconds);}
-    float BuildScale()const{return FMath::Lerp(Habit.Small,Habit.Large,Variation());}
+    float BuildScale()const{return RelativeBuild(Trait);}
     // Continuous size variation within a shared body plan.
     float Variation()const{return float(Trait)/255.f;}
 };
@@ -106,6 +109,13 @@ struct FFlightRules
     }
 };
 inline constexpr FFlightRules FlightLaw{};
+// Preserve the family palette and marking type. Vary detail and adult build.
+inline void InheritBody(uint8 Build,uint8 Coat,uint32 Key,uint8& Trait,uint8& Marks)
+{
+    Marks=(Coat&0xfc)|(FounderMarks(Key)&3);
+    const int Shift=FMath::RoundToInt((2.f*FounderBuild(Key)/255.f-1.f)*FlightLaw.MutationSteps);
+    Trait=uint8(FMath::Clamp(int(Build)+Shift,0,255));
+}
 struct FLedge {FVector Base,Out;double DropM;};
 struct FReefRules
 {

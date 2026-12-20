@@ -84,7 +84,7 @@ void FFirstDay::Include(const FAnimal& Animal,int Index,V Point,V Forward)
     A.Focus=Animal.Focus;A.Food=Animal.Energy;A.Stride=Animal.Stride;
     A.Scale=EncounterScale(Animal);
     A.Arc=Animal.Hunter?NurseryLaw.WolfArc:Foraging.SmallArc;
-    A.EyeHeight=Animal.Hunter?Foraging.FoxEyeM:Foraging.SmallEyeM;
+    A.EyeHeight=(Animal.Hunter?Foraging.FoxEyeM:Foraging.SmallEyeM)*A.Scale/SmallScale(Animal.Hunter);
     A.Hide=Foraging.SmallHide;A.Bone=Foraging.SmallBone;
     A.Jaw=Animal.Hunter?Foraging.FoxJaw:0.;
     A.Soul=Animal.Soul;
@@ -786,7 +786,7 @@ void FFirstDay::Step(double Sun)
         }else{
             W.Conceal=0;
             Do(W,Cut?EAct::Flank:EAct::Stalk,W.Quarry);
-            Move(W,Aim,RunSpeed(W,(W.Local()?double(Web.FoxSpeedMps):R.Stalk)*(1.+W.Practice*R.TrackGain)));
+            Move(W,Aim,RunSpeed(W,(W.Local()?Web.FoxSpeedMps*PaceFactor(W.Scale,true):R.Stalk)*(1.+W.Practice*R.TrackGain)));
         }
     }
     if(Chasing)Pursuit+=Dt;
@@ -895,7 +895,7 @@ void FFirstDay::Step(double Sun)
             const bool Flee=A.Panic>0||(!A.Local()&&Threat[J]<0);
             Do(A,Flee?EAct::Run:EAct::Watch,Threat[J]);
             if(Flee)Move(A,A.At+(A.At-A.LastKnown).GetSafeNormal()*R.RetreatM+Group,
-                RunSpeed(A,A.Local()?Foraging.SmallDashMps:R.Flight));
+                RunSpeed(A,A.Local()?Foraging.SmallDashMps*PaceFactor(A.Scale,A.Jaw>0):R.Flight));
             else A.Facing=(A.LastKnown-A.At).GetSafeNormal();
             return;
         }

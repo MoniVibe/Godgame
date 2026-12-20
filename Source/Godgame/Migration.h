@@ -252,6 +252,8 @@ struct FTrailAnimal:FRangeAnimal
 {
     bool Hunter=false;
     float Food=0;
+    uint8 Trait=0,Marks=0;
+    FVector2D Home{}; // preferred feeding ground in the moving herd frame, metres
     friend FArchive& operator<<(FArchive& Ar,FTrailAnimal& A){
         return Ar<<static_cast<FRangeAnimal&>(A)<<A.Hunter<<A.Food;
     }
@@ -259,10 +261,11 @@ struct FTrailAnimal:FRangeAnimal
 struct FTrailMove
 {
     FVector2D Start{},Velocity{};
-    double Until=0;
+    double Until=0,StartS=0;
     int Id=0,Target=INDEX_NONE,Meal=0;
     bool Fleeing=false;
-    FVector2D At(double S)const{return Start+Velocity*FMath::Min(S,Until);}
+    double MovingS(double S)const{return FMath::Max(0.,FMath::Min(S,Until)-StartS);}
+    FVector2D At(double S)const{return Start+Velocity*MovingS(S);}
     friend FArchive& operator<<(FArchive& Ar,FTrailMove& M){
         return Ar<<M.Start<<M.Velocity<<M.Until<<M.Id<<M.Target<<M.Meal<<M.Fleeing;
     }
@@ -274,6 +277,9 @@ struct FTrailLaw
     double Browse=.008,MeatShare=.035; // grass rations per grazer, fresh elk equivalents per unit of food
     float Upkeep=.11f,BirthCost=.16f; // energy per grazing interval and per offspring
     double RearM=37.,FrontM=4.; // feeding grounds behind/ahead of last rank
+    double RoamM=9.,ShiftM=14.; // local forage radius and maximum home shift per interval
+    float KeepMeals=2.f,WeanMeals=2.f; // adult meals retained and target meals before independence
+    int DangerQ=340; // dispersal worth after a flight, thousandths
 };
 inline constexpr FTrailLaw TrailLaw{};
 struct FTrail
@@ -286,6 +292,7 @@ struct FTrail
     void Begin(const struct FRangeLife& L,uint32 Key);
     void Pass(struct FRangeLife& L,uint32 Key,double To);
     void Forage(struct FRangeLife& L,uint32 Key);
+    void Families(FArchive& Ar,bool Legacy);
     bool Valid(const struct FRangeLife& L)const;
     friend FArchive& operator<<(FArchive& Ar,FTrail& T);
 };
