@@ -3,9 +3,12 @@
 namespace Biosphere
 {
 static EFaunaKind TrailKind(bool Hunter){return Hunter?EFaunaKind::SmallHunter:EFaunaKind::SmallPrey;}
-static float TrailAge(const FTrailAnimal& A,int Step)
+static double TrailSize(const FTrailAnimal& A,int Step)
 {
-    return Web.MatureSeconds*FMath::Clamp(float(Step-A.Born)/TrailLaw.MatureSteps,0.f,1.f);
+    FAnimal Body{};
+    Body.Hunter=A.Hunter;
+    Body.Age=Web.MatureSeconds*FMath::Clamp(float(Step-A.Born)/TrailLaw.MatureSteps,0.f,1.f);
+    return EncounterScale(Body);
 }
 void FTrail::Settle(uint32 Key,int Step)
 {
@@ -33,7 +36,7 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
         if(!A.Alive())continue;
         auto& M=Moves[I];M.Id=A.Id;
         M.Start={Dice.FRandRange(-TrailLaw.RearM,TrailLaw.FrontM),Dice.FRandRange(-R.TrailWidthM*.5,R.TrailWidthM*.5)};
-        Size[I]=(A.Hunter?Foraging.HunterScale:Foraging.GrazerScale)*(.51+.49*TrailAge(A,L.Step)/Web.MatureSeconds);
+        Size[I]=TrailSize(A,L.Step);
     }
     TArray<int,TInlineAllocator<16>> Order,Followers;
     for(int J=0;J<L.Wolves.Num();J++)if(L.Wolves[J].Alive())
@@ -98,8 +101,8 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
         const double A=Closing.SizeSquared(),Dot=Closing|Ray,C=Ray.SizeSquared()-FMath::Square(BiteRule.Reach);
         const double Disc=Dot*Dot-A*C;
         M.Until=N.WindS;
-        if(C<=0)M.Until=0;
-        else if(Disc>=0&&Dot>0&&A>UE_SMALL_NUMBER)M.Until=FMath::Min(M.Until,(Dot-FMath::Sqrt(Disc))/A);
+        if(C<=0)M.Until=BiteRule.Windup;
+        else if(Disc>=0&&Dot>0&&A>UE_SMALL_NUMBER)M.Until=FMath::Min(M.Until,(Dot-FMath::Sqrt(Disc))/A+BiteRule.Windup);
     }
 }
 
@@ -111,19 +114,25 @@ void FTrail::Pass(FRangeLife& L,uint32 Key,double To)
     TArray<int,TInlineAllocator<16>> Bites;
     for(int I=0;I<Moves.Num();I++){
         const auto& M=Moves[I];
-        const double Hit=M.Until+BiteRule.Windup;
+        const double Hit=M.Until;
         if(M.Target>=0&&Hit>Seconds&&Hit<=End)Bites.Add(I);
     }
     Bites.Sort([&](int A,int B){return Moves[A].Until==Moves[B].Until?A<B:Moves[A].Until<Moves[B].Until;});
     for(int I:Bites){
-        auto& M=Moves[I];auto& A=Small[M.Target];const auto& B=Moves[M.Target];
+        auto& M=Moves[I];
+        if(M.Target==INDEX_NONE)continue;
+        auto& A=Small[M.Target];const auto& B=Moves[M.Target];
         const bool Pack=I>=Small.Num();
-        if(!A.Alive()||A.Id!=B.Id||M.Id!=(Pack?L.Wolves[I-Small.Num()].Id:Small[I].Id))continue;
-        const double Hit=M.Until+BiteRule.Windup;
+        if(!A.Alive()||A.Id!=B.Id||!M.Id||M.Id!=(Pack?L.Wolves[I-Small.Num()].Id:Small[I].Id))continue;
+        const double Hit=M.Until;
         // The attacker's windup gives a fleeing animal time to break contact.
-        const auto Point=M.At(M.Until)+M.Velocity*BiteRule.Windup;
+        const auto Point=M.At(Hit);
         if((Point-B.At(Hit)).Size()>BiteRule.Reach+UE_KINDA_SMALL_NUMBER)continue;
-        const double Yield=(NurseryLaw.Meat*(A.Hunter?Foraging.HunterScale:Foraging.GrazerScale)+A.Food)*Web.FoxEfficiency;
+        const double Yield=(NurseryLaw.Meat*TrailSize(A,L.Step)+A.Food)*Web.FoxEfficiency;
+        // Others reaching this quarry later find no second meal.
+        for(auto& Rival:Moves)if(Rival.Target==M.Target&&Rival.Until>Hit){
+            Rival.Until=Hit;Rival.Target=INDEX_NONE;
+        }
         if(Pack){
             ++PackKills;PackMeals+=Yield*TrailLaw.MeatShare;L.LocalFood+=Yield*TrailLaw.MeatShare;
         }else{
@@ -147,9 +156,10 @@ void FTrail::Forage(FRangeLife& L,uint32 Key)
             if(!A.Hunter){
                 const double Meal=FMath::Min(L.Grass,TrailLaw.Browse);
                 L.Grass-=Meal;L.Rations+=Meal;
-                A.Food=FMath::Min(1.f,A.Food+float(Meal/TrailLaw.Browse)*Web.HareStart);
+                A.Food=FMath::Min(Web.Reproduce+TrailLaw.Upkeep,A.Food+float(Meal/TrailLaw.Browse)*Web.HareStart);
             }
-            A.Food=FMath::Max(0.f,A.Food-TrailLaw.Upkeep);
+            const bool Young=L.Step-A.Born<=TrailLaw.MatureSteps;
+            A.Food=FMath::Max(0.f,A.Food-TrailLaw.Upkeep*(Young?float(Pasture.PupRation):1.f));
             if(A.Food<=0||Dice.FRand()<Pasture.AdultMortality/Pasture.StepsPerYear){A.Id=0;A.Food=0;++Losses;}
         }
         if(!A.Alive())Free.Add(I);
@@ -161,12 +171,13 @@ void FTrail::Forage(FRangeLife& L,uint32 Key)
         if(Adults.IsEmpty())continue;
         auto& Parent=Small[Adults[Dice.RandRange(0,Adults.Num()-1)]];
         if(Parent.Food<=TrailLaw.BirthCost+Web.YoungEnergy)continue;
-        const auto& Mate=Small[Adults[Dice.RandRange(0,Adults.Num()-1)]];
+        // As in the plot, one parent supplies the young's food and soul.
+        if(Dice.FRand()>=Parent.Food/Web.Reproduce)continue;
         Parent.Food-=TrailLaw.BirthCost+Web.YoungEnergy;
         auto& A=Small[I];A=FTrailAnimal{};A.Hunter=Hunter;A.Id=Next++;
-        A.Parent=Parent.Id;A.Sire=Mate.Id;A.Born=L.Step;A.Food=Web.YoungEnergy;
+        A.Parent=Parent.Id;A.Born=L.Step;A.Food=Web.YoungEnergy;
         A.Male=Dice.FRand()<Pasture.MaleShare;
-        A.Soul=FFaunaSouls::Shared().Child(TrailKind(Hunter),Parent.Soul,Mate.Soul,Dice);
+        A.Soul=FFaunaSouls::Shared().Child(TrailKind(Hunter),Parent.Soul,Parent.Soul,Dice);
     }
 }
 
@@ -183,9 +194,13 @@ bool FTrail::Valid(const FRangeLife& L)const
         if(A.Alive())Alive.Add(A.Id);
         for(int Q:A.Soul.Q)if(Q< -1000||Q>1000)return false;
     }
-    for(const auto& M:Moves)if(M.Start.ContainsNaN()||M.Velocity.ContainsNaN()||M.Target<INDEX_NONE||
-        M.Target>=Small.Num()||!FMath::IsFinite(M.Until)||M.Until<0||M.Until>NurseryLaw.WindS||
-        M.Id<0||M.Meal<0||M.Meal>=Next)return false;
+    for(int I=0;I<Moves.Num();I++){
+        const auto& M=Moves[I];
+        const int Owner=I<Small.Num()?Small[I].Id:L.Wolves[I-Small.Num()].Id;
+        if(M.Start.ContainsNaN()||M.Velocity.ContainsNaN()||M.Target<INDEX_NONE||
+           M.Target>=Small.Num()||M.Target==I||!FMath::IsFinite(M.Until)||M.Until<0||M.Until>NurseryLaw.WindS||
+           M.Id<0||(Owner>0&&M.Id!=Owner)||(M.Target>=0&&!M.Id)||M.Meal<0||M.Meal>=Next)return false;
+    }
     return int64(Alive.Num())+Losses+PackKills+OtherKills==Next-1;
 }
 FArchive& operator<<(FArchive& Ar,FTrail& T)

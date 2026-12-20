@@ -891,22 +891,34 @@ void AGenesis::RecordEncounter()
 {
     using namespace Biosphere;
     if(!DayWatch||!DayWatch->Surveyed||!Migration||Migration->Year<=0||!Migration->Tracks.IsValidIndex(Follow))return;
-    if(DayWatch->Settled)return;
+    if(DayWatch->Settled||DayWatch->Tick<=0)return;
     DayWatch->Settled=true;
     auto& C=Migration->Tracks[Follow];
     auto& L=C.Life;
     auto& D=DayWatch->Now;
+    auto& Trail=L.Trail;
+    if(Trail.Moves.IsEmpty())Trail.Begin(L,C.Key);
+    const auto H=Migration->Locate(*this,Follow);
+    for(int I=0;I<C.Members+L.Wolves.Num();I++)if(C.Present(I)){C.Member(*this,H,I);break;}
+    // Return each participant to its exit point in the moving frame.
+    auto Finish=[&](int Index,const FSubject& A){
+        auto& M=Trail.Moves[Index];
+        M.Start=A.At-FVector2D(H.RearM,0.);
+        M.Velocity=FVector2D::ZeroVector;M.Until=0;M.Target=INDEX_NONE;M.Fleeing=false;
+    };
     const double Meal=FMath::Min(L.Grass,D.Grazed+D.HerdGrazed);
     L.Grass-=Meal;L.Rations+=Meal;
-    // The id of whoever last struck a subject, when it is a range animal.
-    auto Killer=[&](const FSubject& A){
-        if(!D.Life.IsValidIndex(A.LastAttacker))return 0;
-        const auto& K=D.Life[A.LastAttacker];
-        if(K.Local()||K.Slot<0)return 0;
-        const bool Pack=D.Hunter(A.LastAttacker);
+    // Capture attribution before any death clears a resident's id.
+    TArray<int,TInlineAllocator<FFirstDay::Capacity>> Identity;
+    for(int I=0;I<D.Count;I++){
+        const auto& A=D.Life[I];
+        const bool Pack=D.Hunter(I);
         const auto& Group=Pack?L.Wolves:L.Elk;
-        const int Slot=K.Slot-(Pack?C.Members:0);
-        return Group.IsValidIndex(Slot)?Group[Slot].Id:0;
+        const int Slot=A.Slot-(Pack?C.Members:0);
+        Identity.Add(!A.Local()&&Group.IsValidIndex(Slot)?Group[Slot].Id:0);
+    }
+    auto Killer=[&](const FSubject& A){
+        return Identity.IsValidIndex(A.LastAttacker)?Identity[A.LastAttacker]:0;
     };
     for(int I=0;I<D.Count;I++){
         const auto& A=D.Life[I];
@@ -914,6 +926,7 @@ void AGenesis::RecordEncounter()
             if(!L.Trail.Small.IsValidIndex(A.PlotSlot))continue;
             auto& B=L.Trail.Small[A.PlotSlot];
             if(!B.Alive()||B.Id!=A.Slot)continue;
+            Finish(A.PlotSlot,A);
             B.Damage=FMath::Max(B.Damage,float(1.-A.Trauma.Blood));
             B.Food=float(A.Food);
             if(A.Act==EAct::Dead){
@@ -929,6 +942,7 @@ void AGenesis::RecordEncounter()
         auto& Group=Pack?L.Wolves:L.Elk;
         if(!Group.IsValidIndex(Slot)||!Group[Slot].Alive())continue;
         auto& Resident=Group[Slot];
+        if(Pack)Finish(Trail.Small.Num()+Slot,A);
         if(Pack&&A.MeatEaten>0){
             const double Food=A.MeatEaten*Web.FoxEfficiency*TrailLaw.MeatShare;
             L.Trail.PackMeals+=Food;L.LocalFood+=Food;
@@ -938,9 +952,6 @@ void AGenesis::RecordEncounter()
         const int By=Killer(A);
         Bury(L,C,Pack,Slot,Pack?ELoss::Wounds:By?ELoss::Predation:ELoss::Wounds,By,SystemDays);
     }
-    // The detailed day replaces this range's open sprint. Never let a
-    // pending coarse bite resolve a second time after leaving.
-    if(DayWatch->Tick>0)L.Trail.Seconds=NurseryLaw.WindS+BiteRule.Windup;
     Migration->Dirty=true;
     AdvanceRanges(SystemDays);
     SaveRanges();
