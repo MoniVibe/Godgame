@@ -246,6 +246,9 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
             }
             TestTrue(TEXT("A first crossing then a death retain the same animal"),Crossed);
             auto Later=Monthly;
+            // GRA5 has no small residents. Isolate lineage retention from
+            // the independently seeded, newly introduced food supply.
+            for(int T=0;T<Later.Tracks.Num();T++)Later.Tracks[T].Life.Trail=Imported.Tracks[T].Life.Trail;
             for(int Y=1;Y<=4;Y++){
                 Later.Graze(Date+Y*Later.Year);
                 Imported.Graze(Date+Y*Imported.Year);

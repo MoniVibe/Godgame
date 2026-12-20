@@ -150,6 +150,7 @@ inline constexpr FGrazeLaw GrazeLaw{};
 // choices. Steps are the range's monthly steps; exposure is dimensionless.
 struct FHuntLaw
 {
+    int FirstHuntSteps=6;          // months before leaving the family to hunt
     int MeetSample=6;              // elk a hunting wolf comes across in one step
     int AssistMax=1;               // hunting packmates that join one wolf's hunt
     double AssistShare=.5;         // strength a joining packmate adds, per unit of its condition
@@ -245,8 +246,52 @@ struct FWolfStory
     bool Male=false;
     ELoss Cause=ELoss::None;
 };
+// A moving encounter in the tangent plane of the trailing edge of a herd.
+// Small residents have a separate, monotone id space within each range.
+struct FTrailAnimal:FRangeAnimal
+{
+    bool Hunter=false;
+    float Food=0;
+    friend FArchive& operator<<(FArchive& Ar,FTrailAnimal& A){
+        return Ar<<static_cast<FRangeAnimal&>(A)<<A.Hunter<<A.Food;
+    }
+};
+struct FTrailMove
+{
+    FVector2D Start{},Velocity{};
+    double Until=0;
+    int Id=0,Target=INDEX_NONE,Meal=0;
+    bool Fleeing=false;
+    FVector2D At(double S)const{return Start+Velocity*FMath::Min(S,Until);}
+    friend FArchive& operator<<(FArchive& Ar,FTrailMove& M){
+        return Ar<<M.Start<<M.Velocity<<M.Until<<M.Id<<M.Target<<M.Meal<<M.Fleeing;
+    }
+};
+struct FTrailLaw
+{
+    int Places=32,MatureSteps=4; // places per crossing, grazing intervals to maturity
+    double SecondsPerDay=2400.; // movement seconds per calendar day on the trail
+    double Browse=.008,MeatShare=.035; // grass rations per grazer, fresh elk equivalents per unit of food
+    float Upkeep=.11f,BirthCost=.16f; // energy per grazing interval and per offspring
+    double RearM=37.,FrontM=4.; // feeding grounds behind/ahead of last rank
+};
+inline constexpr FTrailLaw TrailLaw{};
+struct FTrail
+{
+    TArray<FTrailAnimal> Small;
+    TArray<FTrailMove> Moves; // small slots then wolf slots, stable for this interval only
+    int Next=1,PackKills=0,OtherKills=0,Losses=0;
+    double Seconds=0,PackMeals=0;
+    void Settle(uint32 Key,int Step);
+    void Begin(const struct FRangeLife& L,uint32 Key);
+    void Pass(struct FRangeLife& L,uint32 Key,double To);
+    void Forage(struct FRangeLife& L,uint32 Key);
+    bool Valid(const struct FRangeLife& L)const;
+    friend FArchive& operator<<(FArchive& Ar,FTrail& T);
+};
 struct FRangeLife
 {
+    FTrail Trail;
     int Arrived=0,Departed=0;
     TArray<FNatalTrail> Abroad; // living wolves from other trails only
     TArray<FWolfFate> WolfFates; // newest last, independent of slot reuse
@@ -300,6 +345,7 @@ struct FCrossing
     float Thrift(int Slot,const FRangeCensus& Census,double Day,double Year) const;
     FVitalBody Health(int Slot,double Day,double YearDays) const;
     FTraveller Member(const AGenesis& P,const FPassage& Herd,int Id) const;
+    bool TrailMember(const AGenesis& P,const FPassage& Herd,int Slot,struct FAnimal& Out)const;
 private:
     FTraveller March(const AGenesis& P,const FPassage& Herd,int Id) const;
     void SpaceHerd(const AGenesis& P,const FPassage& Herd) const;
@@ -332,6 +378,8 @@ struct FPassage
     FRangeCensus Census{};
     // Only expand a passage when someone asks for an individual.
     mutable TArray<FTraveller> Travellers{};
+    mutable double RearM=0;
+    mutable TArray<FTrailMove> Opening{};
 };
 // An individual a village could reach: where it is in the range records and
 // how far from the asking place, in metres along the chord.

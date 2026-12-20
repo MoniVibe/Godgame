@@ -285,6 +285,13 @@ void FCrossing::SpaceHerd(const AGenesis& P,const FPassage& H) const
         A.Position=D*(P.Radius()+P.Sample(D,false).Height);
         A.Forward=FVector::VectorPlaneProject(Facing,D).GetSafeNormal();
     };
+    H.RearM=(Rear==DBL_MAX?0.:Rear)-H.PackLagM*R.TrailFraction;
+    if(Life.Trail.Moves.IsEmpty()){
+        auto Preview=Life.Trail;
+        Preview.Begin(Life,Key);
+        H.Opening=MoveTemp(Preview.Moves);
+    }
+    const auto& Paths=Life.Trail.Moves.IsEmpty()?H.Opening:Life.Trail.Moves;
     // Wolves that intend to hunt take the near ranks. Others leave the herd
     // a full sight radius. Empty slots contribute neither tracks nor noise.
     TArray<int,TInlineAllocator<16>> Pack;
@@ -294,17 +301,15 @@ void FCrossing::SpaceHerd(const AGenesis& P,const FPassage& H) const
     if(Pack.IsEmpty()&&Followers.IsEmpty())return;
     const int Hunters=Pack.Num();
     Pack.Append(Followers);
-    double Behind[2]={0.,0.};
     for(int K=0;K<Pack.Num();K++){
-        const int J=Pack[K],Flank=(J/R.PackSize)%2;
+        const int J=Pack[K];
         auto& W=Group[Members+J];
         W=March(P,H,Members+J);
-        const double Lead=K<Hunters&&Rear!=DBL_MAX?
-            FMath::Lerp(N.AlertM,R.ApproachM,Life.Hunger(Life.Wolves[J])):N.WatchM+R.BufferM;
-        Behind[Flank]=FMath::Max(Behind[Flank]+R.RankM,Lead);
-        const double AlongM=(Rear==DBL_MAX?0.:Rear)-Behind[Flank]-H.PackLagM*R.TrailFraction;
-        const double Lateral=(Flank?1.:-1.)*(R.FlankM+R.FanM*(J%R.PackSize)+R.WanderM*FMath::Sin(W.Stride*R.SwayPerStride));
-        Place(W,H.D*P.Radius()+H.Forward*AlongM+Side*Lateral,H.Forward);
+        const auto& Path=Paths[Life.Trail.Small.Num()+J];
+        const auto At=Path.At(Life.Trail.Seconds);
+        const auto Move=Life.Trail.Seconds<Path.Until?Path.Velocity:FVector2D::ZeroVector;
+        Place(W,H.D*P.Radius()+H.Forward*(H.RearM+At.X)+Side*At.Y,
+            H.Forward*(R.WalkMps+Move.X)+Side*Move.Y);
         Sites.Pass(W.Position,W.Forward,W.Scale);
     }
     if(!Hunters||Rear==DBL_MAX)return;
@@ -359,6 +364,27 @@ void FCrossing::SpaceHerd(const AGenesis& P,const FPassage& H) const
         if(A.Warning==EWarning::Seen||A.Warning==EWarning::Heard)
             Avoid(A,Group[Members+A.Source].Position,FlightDistance(Life.Elk[I].Soul,false,A.Fleeing)+R.BufferM);
     }
+}
+
+bool FCrossing::TrailMember(const AGenesis& P,const FPassage& H,int Slot,FAnimal& Out)const
+{
+    const auto& T=Life.Trail;
+    if(!T.Small.IsValidIndex(Slot)||!T.Small[Slot].Alive())return false;
+    if(H.Travellers.IsEmpty())SpaceHerd(P,H);
+    const auto& Path=(T.Moves.IsEmpty()?H.Opening:T.Moves)[Slot];
+    const auto& A=T.Small[Slot];
+    const auto At=Path.At(T.Seconds);
+    const FVector Side=H.D^H.Forward;
+    const auto D=(H.D*P.Radius()+H.Forward*(H.RearM+At.X)+Side*At.Y).GetSafeNormal();
+    const auto Site=P.Sample(D,false);
+    const auto Move=T.Seconds<Path.Until?Path.Velocity:FVector2D::ZeroVector;
+    const auto Facing=H.Forward*(RangeRules.WalkMps+Move.X)+Side*Move.Y;
+    Out={D*(P.Radius()+Site.Height),FVector::VectorPlaneProject(Facing,D).GetSafeNormal(),Site.Zone,A.Hunter,
+        A.Food,0,Web.MatureSeconds*FMath::Clamp(float(Life.Step-A.Born)/TrailLaw.MatureSteps,0.f,1.f),
+        float(FMath::Fmod(H.Distance+Move.Size()*T.Seconds,2.*UE_DOUBLE_PI)),uint32(A.Id)};
+    Out.Soul=A.Soul;
+    Out.Activity=Move.IsNearlyZero()?EActivity::Explore:Path.Fleeing?EActivity::Flee:EActivity::Hunt;
+    return true;
 }
 
 FTraveller FCrossing::March(const AGenesis& P,const FPassage& H,int Id) const

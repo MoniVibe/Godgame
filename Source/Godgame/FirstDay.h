@@ -67,6 +67,18 @@ struct FForagingLaw
     double BandSlope=.0045; // tangent of the vertical angle per stripe
 };
 inline constexpr FForagingLaw Foraging{};
+inline bool CanTake(double Size,double Other,double Jaw){
+    return Other<=Size*(Jaw>0?Foraging.RivalScale:Foraging.SizeLimit);
+}
+inline double MealScore(double Food,double Yield,double Gap,double Size,double Jaw,double Walk=1.,int Company=0,bool Carrion=false){
+    const auto& R=NurseryLaw;
+    const double Need=FMath::Max(Foraging.MealFloor,R.Full-Food);
+    const double Meal=FMath::Min(1.,Yield*Web.FoxEfficiency/Need);
+    const double Catch=Foraging.InterceptWorth*FMath::Max(0.,1.-Gap/R.CutOffM);
+    return Catch+Meal*Foraging.MealWorth-R.DistanceCost*Gap+
+        (Carrion?R.Meat:R.SizeBias*(1.-Size)+R.LimpBias*(1.-Walk)-Company*R.NumbersCost-Jaw*Foraging.RivalRisk);
+}
+bool ChoosesHunt(const FSoul& Soul,double Hunger,double Damage,bool Support=false);
 // Geometry shared by the travelling herd and the detailed encounter. Obstacles
 // and cover can further shorten sight in a surveyed patch.
 inline bool InSightArc(double Gap,double ForwardM,double ArcDeg)
@@ -222,7 +234,7 @@ struct FFirstDay
     static constexpr int Focus=0,FocusKin=1,FirstHunter=2,Others=4,HerdLimit=Others+22,Capacity=HerdLimit+Web.MaxHares+Web.MaxFoxes;
     // Older names of the framing places, for captures and the renderer.
     static constexpr int Calf=Focus,Dam=FocusKin,Pack=FirstHunter,Herd=Others;
-    bool PackMember(int I) const{return Life[I].Pack>=0;}
+    bool PackMember(int I) const{return I>=0&&I<Count&&Life[I].Pack>=0;}
     bool Hunter(int I) const{return Life[I].Jaw>0;}
     // The nearest other wolf of the same range pack, or I.
     int Partner(int I) const;
@@ -273,6 +285,7 @@ struct FFirstDay
 };
 struct FDayWatch
 {
+    bool Settled=false;
     FFirstDay Now,Initial;
     bool Surveyed=false;
     TArray<int> PlantIndex,AnimalIndex;

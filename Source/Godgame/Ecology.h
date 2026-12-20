@@ -248,6 +248,7 @@ struct FCommunity
 };
 struct FPlot
 {
+    bool OnTrail=false;
     const FAxialRig& Rig(const FAnimal& A)const{
         static const FAxialRig Standard;
         return A.Mode==ELocomotion::Swimmer&&A.Hunter?Now.Lineage:Standard;

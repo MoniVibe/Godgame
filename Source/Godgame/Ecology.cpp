@@ -52,7 +52,7 @@ void FPlot::Start(const AGenesis& P)
             Plants.Add(Plant);
             Now.Herbs.Add({Web.InitialFood*float(.6+.4*Plant.Rain),Plant.Rain});
         }
-        if(Now.Animals.Num()>=Web.MaxHares)continue;
+        if(OnTrail||Now.Animals.Num()>=Web.MaxHares)continue;
         for(const auto& D:Tile.Sightings){
             const auto S=P.Sample(D);
             const FVector Point=D*(P.Radius()+S.Height);
@@ -727,8 +727,19 @@ void AGenesis::UpdateEcology()
         return;
     }
     const FVector Foot=Axis*(Radius()+Here.SurfaceHeight());
-    if(!Plot||(Plot->Tracked==INDEX_NONE&&!(DayWatch&&DayWatch->Surveyed)&&FVector::DistSquared(Foot,Plot->Centre)>FMath::Square(Web.RefocusM))){
+    bool OnTrail=false;
+    if(Migration&&Migration->Year>0&&!Migration->Winter)for(int I=0;I<Migration->Tracks.Num();I++){
+        const auto& C=Migration->Tracks[I];
+        const double Reach=RangeRules.DetailM+TrailLaw.RearM+NurseryLaw.WindS*Web.FoxSpeedMps+
+            RangeRules.SpacingM*(C.Members/RangeRules.Columns+1);
+        if((C.At(C.Progress(*this,SystemDays)*C.Length())-Axis).SizeSquared()<FMath::Square(Reach/Radius())){
+            OnTrail=true;break;
+        }
+    }
+    if(!Plot||(!(DayWatch&&DayWatch->Surveyed)&&(OnTrail!=Plot->OnTrail||
+        (Plot->Tracked==INDEX_NONE&&FVector::DistSquared(Foot,Plot->Centre)>FMath::Square(Web.RefocusM))))){
         Plot=MakeShared<FPlot>();
+        Plot->OnTrail=OnTrail;
         Plot->Start(*this);
     }
     if(!Plot->Now.Herbs.Num()&&!Plot->Now.Animals.Num()){

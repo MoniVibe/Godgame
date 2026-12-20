@@ -245,8 +245,7 @@ int FFirstDay::Nearby(int Id,double Range) const
 static bool Edible(const FSubject& Hunter,const FSubject& Other)
 {
     if(&Hunter==&Other||Other.Grip>=0)return false;
-    if(Other.Jaw>0&&Other.Scale>Hunter.Scale*Foraging.RivalScale)return false;
-    return Other.Meat>0||(Other.Act!=EAct::Dead&&Other.Scale<=Hunter.Scale*Foraging.SizeLimit);
+    return Other.Meat>0||(Other.Act!=EAct::Dead&&CanTake(Hunter.Scale,Other.Scale,Other.Jaw));
 }
 int FFirstDay::PickPrey(int Id,double Range) const
 {
@@ -255,10 +254,11 @@ int FFirstDay::PickPrey(int Id,double Range) const
     int Best=-1;
     double Highest=-DBL_MAX;
     bool Detected[Capacity]{};
-    const auto& Mate=Life[Partner(Id)];
-    const bool Escort=Partner(Id)!=Id&&Mate.Grip>=0&&V::Distance(W.At,Mate.At)<R.CallM;
+    const int Ally=Partner(Id);
+    const auto& Mate=Life[Ally];
+    const bool Escort=Ally!=Id&&Mate.Grip>=0&&V::Distance(W.At,Mate.At)<R.CallM;
     for(int J=0;J<Count;J++)
-        Detected[J]=J!=Partner(Id)&&Edible(W,Life[J])&&(Visible(W,Life[J],Range)||Audible(W,Life[J]));
+        Detected[J]=J!=Ally&&Edible(W,Life[J])&&(Visible(W,Life[J],Range)||Audible(W,Life[J]));
     for(int J=0;J<Count;J++){
         if(!Detected[J])continue;
         const auto& B=Life[J];
@@ -268,13 +268,9 @@ int FFirstDay::PickPrey(int Id,double Range) const
         const bool Screen=Escort&&B.Act==EAct::Rescue&&V::Distance(B.At,Mate.At)<GripLaw.ScreenM;
         const double Gap=V::Distance(W.At,B.At);
         // A quick meal can outrank a more valuable but distant or guarded one.
-        const double Need=FMath::Max(Foraging.MealFloor,R.Full-W.Food);
         const double Yield=B.Meat>0?B.Meat:R.Meat*B.Scale+B.Food;
-        const double Meal=FMath::Min(1.,Yield*Web.FoxEfficiency/Need);
-        const double Catch=Foraging.InterceptWorth*FMath::Max(0.,1.-Gap/R.CutOffM);
-        const double Merit=Catch+Meal*Foraging.MealWorth+(Screen?GripLaw.ScreenWorth:0.)+
-            (B.Meat>0?R.Meat:R.SizeBias*(1.-B.Scale)+R.LimpBias*(1.-B.Body.Walk)-Company*R.NumbersCost-B.Jaw*Foraging.RivalRisk)
-            -R.DistanceCost*Gap+(W.Quarry==J?R.Fixation:0.);
+        const double Merit=MealScore(W.Food,Yield,Gap,B.Scale,B.Jaw,B.Body.Walk,Company,B.Meat>0)+
+            (Screen?GripLaw.ScreenWorth:0.)+(W.Quarry==J?R.Fixation:0.);
         if(Merit>Highest){Highest=Merit;Best=J;}
     }
     return Best;
@@ -503,15 +499,18 @@ void FFirstDay::ResolveContacts()
 }
 // Whether a wolf would hunt now: hunger against rest through its own soul,
 // the same rows and modifiers the far-away range uses.
-static bool WantsToHunt(const FSubject& W,bool Support)
+bool ChoosesHunt(const FSoul& Soul,double Hunger,double Damage,bool Support)
 {
     const auto& S=FFaunaSouls::Shared();
     const auto& L=FaunaLaw;
-    const double Hunger=FMath::Clamp(1.-W.Food,0.,1.);
     const FFaunaOffer Offers[]={
-        {EFaunaAct::Hunt,S.Worth(EFaunaAct::Hunt,FMath::RoundToInt(L.HungerQ*Hunger+(Support?L.PackSupportQ:0)-L.WolfWoundQ*(1.-W.Trauma.Blood)))},
+        {EFaunaAct::Hunt,S.Worth(EFaunaAct::Hunt,FMath::RoundToInt(L.HungerQ*Hunger+(Support?L.PackSupportQ:0)-L.WolfWoundQ*Damage))},
         {EFaunaAct::Rest,S.Worth(EFaunaAct::Rest,FMath::RoundToInt(L.HungerQ*(1.-Hunger)))}};
-    return S.Choose(W.Soul,Offers)==EFaunaAct::Hunt;
+    return S.Choose(Soul,Offers)==EFaunaAct::Hunt;
+}
+static bool WantsToHunt(const FSubject& W,bool Support)
+{
+    return ChoosesHunt(W.Soul,FMath::Clamp(1.-W.Food,0.,1.),1.-W.Trauma.Blood,Support);
 }
 void FFirstDay::Step(double Sun)
 {
@@ -1102,7 +1101,7 @@ bool AGenesis::BeginFirstDay()
         const double Score=-FMath::Abs((Sun|D.Up)-R.Sunrise)+((Later-Sun)|D.Up);
         if(Score>Best){Best=Score;D.Dawn=At;}
     }
-    D.Now.Start();
+    const bool Live=Migration->Year>0;
     D.Now.Count=0;
     AnnualView=Descending=PackView=false;
     SeekFirstDay(0);
@@ -1122,26 +1121,31 @@ bool AGenesis::BeginFirstDay()
             E.Body=Route.Health(Slot,D.Dawn,YearDays);
             E.Crown=M.Crowned?1.f:0.f;
             E.Food=E.AgeSteps<Pasture.AdultSteps?R.CalfFood:FMath::Lerp(R.Hungry-R.Drift,R.DamFood,double(M.Thrift));
-        }else E.Food=R.WolfFood;
+        }else E.Food=Live?1.-Residents.Hunger(Animal):R.WolfFood;
         if(Animal.Lean)E.Food=FMath::Min(E.Food,R.Hungry/Animal.Lean);
         E.At={M.Position|D.Along,M.Position|Across};
+        if(Live)E.Facing={M.Forward|D.Along,M.Forward|Across};
         return E;
     };
     // The followed young at the centre with its mother beside it.
     auto Young=Entrant(YoungSlot,false);
-    const FVector2D Shift=Young.At;
-    Young.At={0,0};Young.Scale=FMath::Min(Young.Scale,R.CalfScale+(1.-R.CalfScale)*Young.AgeSteps/Pasture.AdultSteps);
+    const FVector2D Shift=Live?FVector2D::ZeroVector:Young.At;
+    Young.At-=Shift;
+    if(!Live)Young.Scale=FMath::Min(Young.Scale,R.CalfScale+(1.-R.CalfScale)*Young.AgeSteps/Pasture.AdultSteps);
     D.Now.Admit(Young);
     auto Mother=Entrant(MotherSlot,false);
-    Mother.At=R.DamStart;
+    if(!Live)Mother.At=R.DamStart;
     D.Now.Admit(Mother);
     D.Now.Life[FFirstDay::Focus].Mother=FFirstDay::FocusKin;
-    // Wolves that would hunt now come in from the den, in slot order.
-    for(int Slot=0,Placed=0;Slot<Residents.Wolves.Num()&&Placed<2;Slot++){
+    // Live entrants keep their trail positions. The nursery preview has
+    // its own initial conditions and cannot write into a live range.
+    for(int Slot=0,Placed=0;Slot<Residents.Wolves.Num()&&(Live||Placed<2);Slot++){
         const auto& W=Residents.Wolves[Slot];
         if(!Residents.WillHunt(W)||!Route.Present(Route.Members+Slot))continue;
         auto E=Entrant(Slot,true);
-        E.At=R.Den+R.PackSpacing*Placed++;E.Facing=-E.At;
+        if(Live){
+            if((E.At-Young.At).Size()>R.RoamM)continue;
+        }else{E.At=R.Den+R.PackSpacing*Placed++;E.Facing=-E.At;}
         D.Now.Admit(E);
     }
     if(Residents.Active()){
@@ -1155,7 +1159,7 @@ bool AGenesis::BeginFirstDay()
         if(Slot==YoungSlot||Slot==MotherSlot||!Route.Present(Slot)||!Residents.Elk[Slot].Alive())continue;
         auto E=Entrant(Slot,false);
         E.At-=Shift;
-        if(E.At.Size()>R.RoamM||E.At.Size()<R.CrowdM||D.Now.Cell(E.At).Depth>R.WadeM)continue;
+        if((E.At-Young.At).Size()>R.RoamM||(!Live&&E.At.Size()<R.CrowdM)||D.Now.Cell(E.At).Depth>R.WadeM)continue;
         DayOf.Add(Residents.Elk[Slot].Id,D.Now.Admit(E));
     }
     // Bonds between the elk in view, from their parent ids.
@@ -1165,7 +1169,15 @@ bool AGenesis::BeginFirstDay()
         if(const int* M=DayOf.Find(Residents.Elk[A.Slot].Parent))
             if(!D.Now.Life[*M].Young)A.Mother=*M;
     }
-    if(Plot){
+    if(Live){
+        for(int I=0;I<Residents.Trail.Small.Num();I++){
+            FAnimal A{};
+            if(!Route.TrailMember(*this,H,I,A))continue;
+            const FVector2D Point(A.Position|D.Along,A.Position|Across);
+            D.Now.Include(A,I,Point,{A.Heading|D.Along,A.Heading|Across});
+            D.Now.Life[D.Now.Count-1].Trauma.Blood=1.-Residents.Trail.Small[I].Damage;
+        }
+    }else if(Plot){
         D.AnimalIndex.Init(-1,Plot->Now.Animals.Num());
         for(int I=0;I<Plot->Now.Animals.Num();I++){
             const auto& A=Plot->Now.Animals[I];
