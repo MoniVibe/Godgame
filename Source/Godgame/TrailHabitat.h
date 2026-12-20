@@ -8,13 +8,14 @@ struct FTrailHabitat
     static constexpr double Length=TrailLaw.FrontM+TrailLaw.RearM,Width=RangeRules.TrailWidthM;
     static constexpr int Across=int(Width/TrailLaw.RoamM)+1,Along=int(Length/TrailLaw.RoamM)+1;
     static constexpr int Patches=Across*Along;
-    double BrowseShare=.48,SeasonSpread=.75; // share of a full browse, seasonal fraction either side
-    double DenPrey=14.; // grazer signs per hunting household for full reproductive investment
+    double BrowseShare=.54,SeasonSpread=.75; // share of a full browse, seasonal fraction either side
+    double DenPrey=10.; // grazer signs per hunting household for full reproductive investment
     double EdgeScreen=.76; // fraction of sight range lost in sheltered margins
     double DenHerdShare=1.15; // herd relative to initial pasture demand needed for a new wolf den
     double SettleShare=.15; // fraction of a full trip spent establishing a new home
     double BuildGain=.55,StrideGain=.19; // fractional advantage at either habitat extreme
-    double BirthChance=.32,Crowding=.55; // per fed adult per interval, pressure per extra neighbour
+    double BirthChance=.66,Crowding=.55; // per fed adult per interval, pressure per extra neighbour
+    double RearingShare=.38; // hunting time remaining while raising young
     int SaveRows=65536; // archive allocation guard only, rows per range
 
     int Patch(FVector2D At)const{
