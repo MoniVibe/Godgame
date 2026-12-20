@@ -1,6 +1,16 @@
 # Handoff to Codex: Godgame (Genesis)
 
-## Haven habitat and dispersal, 2026-12-20
+## Haven nutrition and introductions, 2026-12-20
+
+Integrated from `2f565e4` through `6eceaa2`. On fresh seed 48217 at year four, use **G 32.233 Enter** and **E**. The two observatory captures show a migrant hare in range 04 at 1280×720 and a migrant fox in range 23 at 960×540. The fox is close to an elk in the smaller capture. Visual review covered stills only.
+
+`Diet.h` governs digestion. `RangeLife.cpp` writes GRAB, reads GRA4 through GRAA and applies the pack’s pooled meat at ration time. `Trail.cpp` runs opportunistic feeding, inheritance and litter. Small animals can try the other food, while active hunting still follows the body plan. Litter represents a fraction of small remains and unused browse. The observatory reports reference meals.
+
+Development build succeeded. Local `Saved/Automation/codex-diet-release.log` covers 19 Genesis checks and `codex-diet-light.log` covers FirstLight. The earlier `codex-diet-b.log` had zero qualifying paired gifts over one year. The check now searches up to five years, found two transfers and verified both debits. All 50 PackLab century summaries matched `codex-diet-c.log`. The release timing samples for FaunaCost preceded observed external CPU bursts during later checks. No compiler, linker or second editor overlapped the measurements.
+
+See README for the 13 introduction runs in FaunaCost. Next, separate geography from founder variation by moving the same lineage between sites. Measure which food shortages and assimilation costs explain failure. Planetary transplantation, foreign biochemistry and new hunting anatomy remain open.
+
+## Earlier Haven habitat and dispersal, 2026-12-20
 
 Integrated from `4fa42cf` through `ba5cdb3`. Follow a wolf, press **E**, switch residents with **Tab** and browse with the arrows. Try seed 48217 in year four with **G 13.312 Enter**. Range totals show last settled sunlight, arrivals and departures. Home patch fit is the inherited multiplier applied to browse efficiency and site choice. It is not a survival probability.
 
