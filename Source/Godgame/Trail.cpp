@@ -1,8 +1,13 @@
 #include "Genesis.h"
+#include "SmallGame.h"
 
 namespace Biosphere
 {
 static EFaunaKind TrailKind(bool Hunter){return Hunter?EFaunaKind::SmallHunter:EFaunaKind::SmallPrey;}
+static double PackBuild(const FRangeLife& L,int J)
+{
+    return FMath::Lerp(FamilyRules.CalfScale,1.,FMath::Min(1.,double(L.Step-L.Wolves[J].Born)/Pasture.AdultSteps));
+}
 static double TrailSize(const FTrailAnimal& A,int Step)
 {
     // Reuse an empty body for scale. Constructing one per candidate
@@ -78,8 +83,7 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
     auto Flight=[&](int J,FVector2D Ray,double When){
         auto& B=Moves[J];
         const auto& Prey=Small[J];
-        const double Dash=Prey.Hunter?Web.FoxSpeedMps:Foraging.SmallDashMps;
-        B.Velocity=Ray.GetSafeNormal()*Dash*PaceFactor(Size[J],Prey.Hunter)*(1.-Prey.Damage);
+        B.Velocity=Ray.GetSafeNormal()*SmallSprint(Size[J],Prey.Hunter)*(1.-Prey.Damage);
         B.StartS=When;B.Fleeing=true;B.Target=INDEX_NONE;
     };
     auto Search=[&](int I,double Body,double Food,double Pace){
@@ -107,11 +111,10 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
     for(int K=0;K<Hunting;K++){
         const int J=Order[K];
         const auto& W=L.Wolves[J];
-        Search(Count+J,FMath::Lerp(FamilyRules.CalfScale,1.,FMath::Min(1.,double(L.Step-W.Born)/Pasture.AdultSteps)),
-            1.-L.Hunger(W),N.Dash*(1.-W.Damage));
+        Search(Count+J,PackBuild(L,J),1.-L.Hunger(W),N.Dash*(1.-W.Damage));
     }
     auto Speed=[&](int I){
-        return I<Count?Web.FoxSpeedMps*PaceFactor(Size[I],true)*(1.-Small[I].Damage):N.Dash*(1.-L.Wolves[I-Count].Damage);
+        return I<Count?SmallSprint(Size[I],true)*(1.-Small[I].Damage):N.Dash*(1.-L.Wolves[I-Count].Damage);
     };
     for(int I=0;I<Count;I++){
         const auto& A=Small[I];
@@ -143,7 +146,8 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
         M.Velocity=(B.At(N.LeadS)-M.Start).GetSafeNormal()*Speed(I);
         const auto Ray=B.Start-M.Start-M.Velocity*B.StartS;
         const auto Closing=M.Velocity-B.Velocity;
-        const double A=Closing.SizeSquared(),Dot=Closing|Ray,C=Ray.SizeSquared()-FMath::Square(BiteRule.Reach);
+        const double Reach=SmallBiteM(I<Count?Size[I]:PackBuild(L,I-Count),Size[M.Target]);
+        const double A=Closing.SizeSquared(),Dot=Closing|Ray,C=Ray.SizeSquared()-FMath::Square(Reach);
         const double Disc=Dot*Dot-A*C;
         M.Until=N.WindS;
         if(C<=0)M.Until=B.StartS+BiteRule.Windup;
@@ -190,14 +194,16 @@ void FTrail::Pass(FRangeLife& L,uint32 Key,double To)
         const double Hit=M.Until;
         // The attacker's windup gives a fleeing animal time to break contact.
         const auto Point=M.At(Hit);
-        if((Point-B.At(Hit)).Size()>BiteRule.Reach+UE_KINDA_SMALL_NUMBER)continue;
+        const double Build=Pack?PackBuild(L,I-Small.Num()):TrailSize(Small[I],L.Step);
+        const double Size=TrailSize(A,L.Step);
+        if((Point-B.At(Hit)).Size()>SmallBiteM(Build,Size)+UE_KINDA_SMALL_NUMBER)continue;
         // Others reaching this quarry later find no second meal.
         for(auto& Rival:Moves)if(Rival.Target==M.Target&&Rival.Until>Hit){
             Rival.Until=Hit;Rival.Target=INDEX_NONE;
         }
         if(Pack)++PackKills;else ++OtherKills;
         B.Start=B.At(Hit);B.Velocity=FVector2D::ZeroVector;B.StartS=B.Until=0;B.Target=INDEX_NONE;
-        A.Food+=float(NurseryLaw.Meat*TrailSize(A,L.Step));
+        A.Food+=float(NurseryLaw.Meat*Size);
         M.Meal=A.Id;A.Id=0;
     }
     Seconds=End;
@@ -269,7 +275,7 @@ void FTrail::Forage(FRangeLife& L,uint32 Key)
                         {EFaunaAct::Disperse,Souls.Worth(EFaunaAct::Disperse,Need+(Path.Fleeing?TrailLaw.DangerQ:0))}};
                     if(Souls.Choose(A.Soul,Move)==EFaunaAct::Disperse){
                         // A hungry hunter can follow local grazing signs.
-                        // Only the spent browse is known, never the next
+                        // Only recent use of a patch is known, never the next
                         // position or identity of an animal that fed here.
                         auto Goal=Path.Fleeing?Path.At(Seconds):Path.Start;
                         if(A.Hunter&&!Path.Fleeing&&!Young){

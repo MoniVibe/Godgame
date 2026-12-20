@@ -1,4 +1,5 @@
 #include "FirstDay.h"
+#include "SmallGame.h"
 #include "HabitatSteps.h"
 #include "Genesis.h"
 #include "Hearth.h"
@@ -401,8 +402,9 @@ void FFirstDay::ResolveContacts()
         const bool Charge=A.Act==EAct::Charge;
         const bool LostCharge=Charge&&(!A.CanBrace()||(A.Facing|Toward)<ChargeLaw.Heading);
         A.Act=EAct::Watch;
-        const bool Lost=LostCharge||B.Act==EAct::Dead||(!Hunter(J)&&B.Grip>=0)||V::Distance(A.At,B.At)>Hit.Reach||
-            (Hunter(I)&&(A.Facing|Toward)<0)||!Visible(A,B,Hit.Reach);
+        const double Reach=B.Local() && &Hit==&BiteRule?SmallBiteM(A.Scale,B.Scale):Hit.Reach;
+        const bool Lost=LostCharge||B.Act==EAct::Dead||(!Hunter(J)&&B.Grip>=0)||V::Distance(A.At,B.At)>Reach||
+            (Hunter(I)&&(A.Facing|Toward)<0)||!Visible(A,B,Reach);
         if(Lost){
             Note(I,EIncident::Miss,J,-1,Hit.Type);
             ++Misses;
@@ -687,7 +689,7 @@ void FFirstDay::Step(double Sun)
         if(W.Panic>0){
             Do(W,EAct::Run,Danger);
             Move(W,W.At+(W.At-W.Escape).GetSafeNormal()*R.RetreatM,
-                RunSpeed(W,W.Local()?Web.FoxSpeedMps*PaceFactor(W.Scale,true):R.Stalk));
+                RunSpeed(W,W.Local()?SmallSprint(W.Scale,true):R.Stalk));
             continue;
         }
         // A nearby packmate can call the other back to a meal even when live
@@ -787,7 +789,7 @@ void FFirstDay::Step(double Sun)
         }else{
             W.Conceal=0;
             Do(W,Cut?EAct::Flank:EAct::Stalk,W.Quarry);
-            Move(W,Aim,RunSpeed(W,(W.Local()?Web.FoxSpeedMps*PaceFactor(W.Scale,true):R.Stalk)*(1.+W.Practice*R.TrackGain)));
+            Move(W,Aim,RunSpeed(W,(W.Local()?SmallSprint(W.Scale,true):R.Stalk)*(1.+W.Practice*R.TrackGain)));
         }
     }
     if(Chasing)Pursuit+=Dt;
@@ -896,7 +898,7 @@ void FFirstDay::Step(double Sun)
             const bool Flee=A.Panic>0||(!A.Local()&&Threat[J]<0);
             Do(A,Flee?EAct::Run:EAct::Watch,Threat[J]);
             if(Flee)Move(A,A.At+(A.At-A.LastKnown).GetSafeNormal()*R.RetreatM+Group,
-                RunSpeed(A,A.Local()?Foraging.SmallDashMps*PaceFactor(A.Scale,A.Jaw>0):R.Flight));
+                RunSpeed(A,A.Local()?SmallSprint(A.Scale,A.Jaw>0):R.Flight));
             else A.Facing=(A.LastKnown-A.At).GetSafeNormal();
             return;
         }
@@ -1014,7 +1016,8 @@ void FFirstDay::Step(double Sun)
                 BreakAway(W,EBreak::Crowd,Prey.At);++Repels;continue;
             }
         }
-        if(Gap<=BiteRule.Reach&&(FacingNow(I)|(Prey.At-W.At))>=0&&Visible(W,Prey,Range))
+        const double Reach=Prey.Local()?SmallBiteM(W.Scale,Prey.Scale):BiteRule.Reach;
+        if(Gap<=Reach&&(FacingNow(I)|(Prey.At-W.At))>=0&&Visible(W,Prey,Range))
             BeginContact(I,W.Quarry,FMath::Max(0.,W.Speed-Prey.Speed));
     }
     for(int I=0;I<Count;I++){
