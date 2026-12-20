@@ -510,6 +510,7 @@ bool ChoosesHunt(const FSoul& Soul,double Hunger,double Damage,bool Support)
 }
 static bool WantsToHunt(const FSubject& W,bool Support)
 {
+    if(W.Young)return false;
     return ChoosesHunt(W.Soul,FMath::Clamp(1.-W.Food,0.,1.),1.-W.Trauma.Blood,Support);
 }
 void FFirstDay::Step(double Sun)
@@ -1081,7 +1082,7 @@ bool AGenesis::BeginFirstDay()
         }
     }
     if(YoungSlot==INDEX_NONE)return false;
-    if(ParkedWatch&&ParkedSeed==Seed&&ParkedWorld==ActiveWorld&&ParkedWatch->Key==Migration->Tracks[Follow].Key){
+    if(Migration->Year<=0&&ParkedWatch&&ParkedSeed==Seed&&ParkedWorld==ActiveWorld&&ParkedWatch->Key==Migration->Tracks[Follow].Key){
         DayWatch=MoveTemp(ParkedWatch);Plot=MoveTemp(ParkedPlot);
         DayWatch->Original=SystemDays;DayWatch->Paused=true;
         AnnualView=Descending=PackView=false;
@@ -1143,9 +1144,7 @@ bool AGenesis::BeginFirstDay()
         const auto& W=Residents.Wolves[Slot];
         if(!Residents.WillHunt(W)||!Route.Present(Route.Members+Slot))continue;
         auto E=Entrant(Slot,true);
-        if(Live){
-            if((E.At-Young.At).Size()>R.RoamM)continue;
-        }else{E.At=R.Den+R.PackSpacing*Placed++;E.Facing=-E.At;}
+        if(!Live){E.At=R.Den+R.PackSpacing*Placed++;E.Facing=-E.At;}
         D.Now.Admit(E);
     }
     if(Residents.Active()){
@@ -1176,6 +1175,7 @@ bool AGenesis::BeginFirstDay()
             const FVector2D Point(A.Position|D.Along,A.Position|Across);
             D.Now.Include(A,I,Point,{A.Heading|D.Along,A.Heading|Across});
             D.Now.Life[D.Now.Count-1].Trauma.Blood=1.-Residents.Trail.Small[I].Damage;
+            if(A.Hunter)D.Now.Life[D.Now.Count-1].Young=A.Age<Web.MatureSeconds;
         }
     }else if(Plot){
         D.AnimalIndex.Init(-1,Plot->Now.Animals.Num());
@@ -1267,7 +1267,7 @@ static FString Identity(const FFirstDay& Day,int Id)
     if(Id==FFirstDay::Calf)return TEXT("Calf");
     if(Id==FFirstDay::Dam)return TEXT("Mother");
     if(Day.Life[Id].Local())return FString::Printf(TEXT("%s %d"),Day.Hunter(Id)?TEXT("Fox"):TEXT("Hare"),Day.Life[Id].Slot);
-    return Day.Hunter(Id)?FString::Printf(TEXT("Wolf %d"),Id-1):FString::Printf(TEXT("Elk %d"),Day.Life[Id].Slot);
+    return FString::Printf(TEXT("%s slot %d"),Day.Hunter(Id)?TEXT("Wolf"):TEXT("Elk"),Day.Life[Id].Slot);
 }
 static FString Describe(const FFirstDay& Day,const FIncident& E)
 {
@@ -1396,7 +1396,7 @@ void AGenesis::DrawFirstDay(AHearthHUD& Hud,int W,int H)
         if(Day.Life[Id].Local()){
             UI.Text(Identity(Day,Id),X,Y-19,15,Color,.5);
         }else if(Hunter||Id>=FFirstDay::Herd){
-            UI.Text(FString::FromInt(Hunter?Id-1:Day.Life[Id].Slot),X,Y-16,16,Color,.5);
+            UI.Text(FString::FromInt(Day.Life[Id].Slot),X,Y-16,16,Color,.5);
         }
     }
     UI.Card(Margin,Margin,UI.W-2*Margin,69,Gold);

@@ -38,19 +38,22 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
     constexpr int Years=10,Repeats=5;
     double Best=DBL_MAX;
     int64 AnimalYears=0;
+    int64 TrailYears=0;
     TArray<int> Control,Removed;
     for(int R=0;R<Repeats;R++){
         auto Run=Fresh;
-        int64 Lived=0;
+        int64 Lived=0,Small=0;
         Control.Reset();Control.Add(Count(Run,false));
         const double T0=FPlatformTime::Seconds();
         for(int Y=1;Y<=Years;Y++){
             Run.Graze(Run.Epoch+Run.Year*Y);
             Control.Add(Count(Run,false));
             Lived+=Control.Last()+Count(Run,true);
+            for(const auto& C:Run.Tracks)for(const auto& A:C.Life.Trail.Small)Small+=A.Alive();
         }
         Best=FMath::Min(Best,FPlatformTime::Seconds()-T0);
         AnimalYears=Lived;
+        TrailYears=Small;
     }
     {
         auto Run=Fresh;
@@ -70,12 +73,20 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
             int Packs=0;
             for(const auto& C:Long.Tracks)Packs+=C.WolvesAlive()>0;
             Century+=FString::Printf(TEXT(" y%d=%d/%d/%d"),Y,Count(Long,false),Count(Long,true),Packs);
+            int Grazers=0,Hunters=0,Caught=0;
+            for(const auto& C:Long.Tracks){
+                Caught+=C.Life.Trail.PackKills;
+                for(const auto& A:C.Life.Trail.Small)if(A.Alive())++(A.Hunter?Hunters:Grazers);
+            }
+            UE_LOG(LogTemp,Display,TEXT("FaunaCost trail y%d grazers=%d hunters=%d packKills=%d"),Y,Grazers,Hunters,Caught);
         }
         UE_LOG(LogTemp,Display,TEXT("FaunaCost century elk/wolves/rangesWithWolves%s"),*Century);
     }
     UE_LOG(LogTemp,Display,TEXT("FaunaCost ranges=%d elk=%d wolves=%d years=%d bestMs=%.2f msPerRangeYear=%.4f usPerAnimalYear=%.3f"),
         Fresh.Tracks.Num(),Count(Fresh,false),Count(Fresh,true),Years,Best*1000.,Best*1000./(Years*Fresh.Tracks.Num()),Best*1.e6/FMath::Max<int64>(1,AnimalYears));
     UE_LOG(LogTemp,Display,TEXT("FaunaCost experiment control/removed%s"),*Line);
+    UE_LOG(LogTemp,Display,TEXT("FaunaCost all largeYears=%lld smallYears=%lld usPerAnimalYear=%.3f"),
+        AnimalYears,TrailYears,Best*1.e6/FMath::Max<int64>(1,AnimalYears+TrailYears));
     int Connections=0,Linked=0;
     for(const auto& Neighbours:Fresh.Junctions){
         Connections+=Neighbours.Num()-1;
