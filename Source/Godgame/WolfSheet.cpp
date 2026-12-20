@@ -69,9 +69,13 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
         if(Slot>=0){
             const auto& A=Trail.Small[Slot];
             UI.Text(FString::Printf(TEXT("%.2f yr"),double(Life.Step-A.Born)/Pasture.StepsPerYear),Left+TextW,Pad+71,Theme.Body,Slate,1);
-            UI.Text(FString::Printf(TEXT("Adult build %.0f%%    /    Stride %d of 255"),100.*RelativeBuild(A.Trait),int(A.Stride)),Left,Pad+113,Theme.Body,Ivory,0,TextW);
-            UI.Text(FString::Printf(TEXT("Food %.2f    /    Alarm %d"),A.Food,int(A.Alarm)),Left,Pad+144,Theme.Body,Aqua,0,TextW);
+            UI.Text(FString::Printf(TEXT("Build %.0f%%   /   Food %.2f   /   Alarm %d"),100.*RelativeBuild(A.Trait),A.Food,int(A.Alarm)),Left,Pad+113,Theme.Body,Ivory,0,TextW);
+            const double Limb=TrailLaw.Limb(A.Stride);
+            UI.Text(FString::Printf(TEXT("Stride   /   speed %+.1f%%   upkeep %+.1f%%"),100.*Limb*TrailLaw.PaceSpread,
+                100.*Limb*TrailLaw.CostSpread),Left,Pad+144,Theme.Small,Aqua,0,TextW);
             UI.Text(A.FedStep<0?FString(TEXT("No feeding site remembered")):
+                A.FedStep==Life.Step?FString(TEXT("Fed here this interval")):
+                A.FedStep==Life.Step-1?FString(TEXT("Fed last interval")):
                 FString::Printf(TEXT("Last fed %d intervals ago"),Life.Step-A.FedStep),Left,Pad+174,Theme.Small,Slate,0,TextW);
             bool Parent=false;
             int Young=0;
@@ -91,10 +95,10 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
                     if(V.X>0&&V.SizeSquared()<=FMath::Square(RangeRules.DetailM)){
                         const double Scale=.5*UI.W/(V.X*FMath::Tan(FMath::DegreesToRadians(Camera->GetCameraComponent()->FieldOfView*.5)));
                         const float CX=float(.5*UI.W+Scale*V.Y),CY=float(.5*UI.H-Scale*V.Z);
-                        if(CX>Pad+Width+40&&CX<Right-40&&CY>68&&CY<UI.H-112){
+                        if(CX>Pad+Width+40&&CX<Right-40&&CY>68&&CY<UI.H-140){
                             UI.Arc(CX,CY,22,20,160,Ink,6);UI.Arc(CX,CY,22,20,160,Aqua,3);
-                            UI.Plate(CX-38,CY-60,76,28,10,Ink,Ink);
-                            UI.Text(WolfNumber(A.Id),CX,CY-46,Theme.Body,Aqua,.5f,70);
+                            UI.Plate(CX-38,CY+30,76,28,10,Ink,Ink);
+                            UI.Text(WolfNumber(A.Id),CX,CY+44,Theme.Body,Aqua,.5f,70);
                         }
                     }
                 }
