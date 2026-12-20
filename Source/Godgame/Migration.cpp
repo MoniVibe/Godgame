@@ -1,5 +1,6 @@
 #include "Migration.h"
 #include "FirstDay.h"
+#include "SmallGame.h"
 #include "WolfLens.h"
 #include "TrailTrees.h"
 #include "Folk.h"
@@ -410,7 +411,8 @@ bool FCrossing::TrailMember(const AGenesis& P,const FPassage& H,int Slot,FAnimal
         float(FMath::Fmod(H.Distance*H.Sign-Lag+Path.Velocity.Size()*Path.MovingS(T.Seconds),2.*UE_DOUBLE_PI)),uint32(Path.Id)};
     Out.Soul=A.Soul;Out.Trait=A.Trait;Out.Marks=A.Marks;
     Out.Activity=!A.Alive()?EActivity::Rest:Move.IsNearlyZero()?(Lag>0?EActivity::Watch:EActivity::Explore):
-        Path.Fleeing?EActivity::Flee:Path.Returning?EActivity::Home:Path.Target<0?EActivity::Forage:EActivity::Hunt;
+        Path.Fleeing?EActivity::Flee:Path.StartS==HuntEndS?EActivity::Scavenge:
+        Path.Returning?EActivity::Home:Path.Target<0?EActivity::Forage:EActivity::Hunt;
     if(A.Alive())Planet::FTreeSites(P).Pass(Out.Position,Out.Heading,EncounterScale(Out));
     return true;
 }
@@ -564,7 +566,8 @@ void AGenesis::TrackMigration(double Fraction)
     using namespace Biosphere;
     if(WolfLens)ResolveWolf();
     if(Follow<0||!Migration||!Migration->Tracks.IsValidIndex(Follow))return;
-    if(WolfLens&&!AnnualView&&FollowedWolfSlot()<0)return;
+    const bool Inspect=WolfLens&&WolfLens->Scope.Track==Follow;
+    if(WolfLens&&!AnnualView&&!Inspect&&FollowedWolfSlot()<0)return;
     const auto& R=RangeRules;
     if(Fraction>=0){
         const double T=FMath::Clamp((Fraction-.075)/.68,0.,1.);
@@ -594,7 +597,13 @@ void AGenesis::TrackMigration(double Fraction)
     FVector Target=H.D;
     if(WolfLens){
         const auto& Route=Migration->Tracks[Follow];
-        Target=Route.Member(*this,H,Route.Members+FollowedWolfSlot()).Position.GetSafeNormal();
+        if(Inspect){
+            const auto& Scope=WolfLens->Scope;
+            const int Slot=Scope.Slot(Route.Life.Trail);
+            FAnimal Subject{};
+            if(Slot==INDEX_NONE||!Route.TrailMember(*this,H,Slot,Subject))return;
+            Target=Subject.Position.GetSafeNormal();
+        }else Target=Route.Member(*this,H,Route.Members+FollowedWolfSlot()).Position.GetSafeNormal();
     }
     else if(PatientSlot>=0)Target=Migration->Tracks[Follow].Member(*this,H,PatientSlot).Position.GetSafeNormal();
     else if(PackView&&Migration->Tracks[Follow].WolvesAlive()){

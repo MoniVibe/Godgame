@@ -4,6 +4,7 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "Serialization/BufferArchive.h"
+#include "Serialization/MemoryReader.h"
 #include "Kismet/GameplayStatics.h"
 #include "Engine/Engine.h"
 
@@ -64,7 +65,7 @@ bool FTrailCheck::RunTest(const FString& Params)
         for(int J=0;J<T.Moves.Num();J++){
             const auto& M=T.Moves[J];
             Warned+=M.Fleeing;
-            if(M.StartS>0){
+            if(M.StartS>0&&M.Fleeing){
                 ++Late;
                 Contact&=M.At(M.StartS)==M.Start&&M.At(M.Until)!=M.Start&&M.Fleeing;
             }
@@ -152,10 +153,46 @@ bool FTrailCheck::RunTest(const FString& Params)
     auto Families=Fresh;
     int Gifts=0,Shifts=0,Kept=0,Inherited=0,Changed=0,Limbs=0,Alarms=0;
     bool Conserved=true,Related=true;
+    int Trips=0;
+    bool ResumedTrip=false;
     for(int Month=1;Month<=Pasture.StepsPerYear;Month++){
         for(auto& C:Families.Tracks){
             auto& L=C.Life;
-            L.Trail.Pass(L,C.Key,NurseryLaw.WindS+Web.FeedDelayS);
+            auto& Trail=L.Trail;
+            Trail.Pass(L,C.Key,HuntEndS);
+            const auto BeforeTrip=Trail.Small;
+            const double FoodBefore=Trail.Scavenged;
+            Trail.Pass(L,C.Key,HuntEndS+Web.FeedDelayS*.5);
+            Conserved&=Trail.Scavenged==FoodBefore&&L.Valid();
+            if(!ResumedTrip&&Trail.Moves.ContainsByPredicate([](const auto& M){return M.StartS==HuntEndS;})){
+                FBufferArchive Mid;
+                Mid<<L;
+                FMemoryReader Reader(Mid);
+                FRangeLife Loaded;
+                Reader<<Loaded;
+                if(!TestTrue(TEXT("A scavenger in transit restores"),!Reader.IsError()&&Loaded.Valid()))return false;
+                Loaded.Trail.Pass(Loaded,C.Key,TrailEndS);
+                auto Direct=L;
+                Direct.Trail.Pass(Direct,C.Key,TrailEndS);
+                FBufferArchive Expected,Actual;
+                Expected<<Direct;Actual<<Loaded;
+                ResumedTrip=static_cast<const TArray<uint8>&>(Expected)==static_cast<const TArray<uint8>&>(Actual);
+                if(!TestTrue(TEXT("A restored trip pays exactly once"),ResumedTrip))return false;
+            }
+            Trail.Pass(L,C.Key,TrailEndS);
+            double Lost=0,Gained=0;
+            for(int I=0;I<Trail.Small.Num();I++){
+                const auto& A=Trail.Small[I];
+                if(!A.Alive()){Lost+=BeforeTrip[I].Food-A.Food;continue;}
+                const double Gain=A.Food-BeforeTrip[I].Food;
+                if(Gain<=0)continue;
+                ++Trips;Gained+=Gain;
+                const auto& M=Trail.Moves[I];
+                Conserved&=M.StartS==HuntEndS&&M.Target>=0&&!Trail.Small[M.Target].Alive()&&
+                    FVector2D::Distance(M.At(M.Until),Trail.Moves[M.Target].At(M.Until))<UE_KINDA_SMALL_NUMBER;
+            }
+            Conserved&=FMath::IsNearlyEqual(Lost,Trail.Scavenged-FoodBefore,1.e-5)&&
+                FMath::IsNearlyEqual(Gained,Lost*Web.FoxEfficiency,1.e-5);
             for(int I=0;I<L.Trail.Small.Num();I++){
                 const auto& A=L.Trail.Small[I];
                 if(!A.Alive()||!A.Parent||!A.Hunter||Month-A.Born>TrailLaw.MatureSteps)continue;
@@ -211,7 +248,8 @@ bool FTrailCheck::RunTest(const FString& Params)
     }
     UE_LOG(LogTemp,Display,TEXT("Biosphere late=%d births=%d changed=%d gifts=%d shifted=%d kept=%d"),
         Late,Inherited,Changed,Gifts,Shifts,Kept);
-    TestTrue(TEXT("A living parent pays for the extra food of its own young"),Gifts>0&&Conserved);
+    UE_LOG(LogTemp,Display,TEXT("Biosphere scavenging trips=%d limbChanges=%d learnedAlarms=%d"),Trips,Limbs,Alarms);
+    TestTrue(TEXT("Parents and scavengers account for every transfer"),ResumedTrip&&Trips>0&&Gifts>0&&Conserved);
     TestTrue(TEXT("Longer limbs carry a real speed and maintenance tradeoff"),
         Limbs>0&&SmallSprint(Foraging.HunterScale,true,255)>SmallSprint(Foraging.HunterScale,true,0)&&
         TrailLaw.Cost(255)>TrailLaw.Cost(0));

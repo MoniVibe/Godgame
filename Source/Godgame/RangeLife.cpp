@@ -1,5 +1,6 @@
 #include <bit>
 #include "Genesis.h"
+#include "SmallGame.h"
 #include "Serialization/MemoryReader.h"
 #include "Serialization/MemoryWriter.h"
 #include "Misc/FileHelper.h"
@@ -249,7 +250,7 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year,con
     Herd.Reserve(Elk.Num());
     TArray<TPair<double,int>> Scramble; // grazing order keys when grass is short
     while(Step<Goal){
-        Trail.Pass(*this,Key,NurseryLaw.WindS+Web.FeedDelayS);
+        Trail.Pass(*this,Key,TrailEndS);
         FRandomStream Dice(Key+uint32(++Step)*0x9e3779b9u);
         const double Capacity=Founders*R.StorageSteps;
         Grass=FMath::Min(Capacity,Grass+Capacity*R.Regrowth*(Cover()+R.SeedBank)*(1.-Cover())*(1.-R.SeedBank*Dry));
