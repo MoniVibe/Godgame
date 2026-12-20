@@ -99,6 +99,25 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
                 FString::Printf(TEXT("Home patch %d   /   seasonal browse %+.0f%%"),Patch+1,
                 100.*(TrailHabitat.Yield(Patch,Trail.Season)/TrailHabitat.BrowseShare-1.)),
                 Left,Pad+397,Theme.Small,Slate,0,TextW);
+            const auto& Gut=A.Gut;
+            const float DietY=Pad+430+Law.Gap;
+            UI.Card(Pad,DietY,Width,154,Gold);
+            UI.Text(TEXT("RESERVES"),Left,DietY+15,Theme.Caption,Gold);
+            UI.Text(FString::Printf(TEXT("Plasticity  %.0f%%"),100.*Gut.Plastic/255.),Left+TextW,DietY+15,Theme.Small,Slate,1,TextW*.55f);
+            UI.Text(FString::Printf(TEXT("Protein  %.0f%%"),100.*Gut.Protein),Left,DietY+36,Theme.Small,Ivory,0,TextW*.49f);
+            UI.Text(FString::Printf(TEXT("Water  %.0f%%"),100.*Gut.Water),Left+TextW,DietY+36,Theme.Small,Ivory,1,TextW*.49f);
+            UI.Text(FString::Printf(TEXT("Minerals  %.0f%%"),100.*Gut.Minerals),Left,DietY+56,Theme.Small,Ivory,0,TextW*.49f);
+            UI.Text(FString::Printf(TEXT("Trace  %.0f%%"),100.*Gut.Trace),Left+TextW,DietY+56,Theme.Small,Ivory,1,TextW*.49f);
+            UI.Line(Left,DietY+68,Left+TextW,DietY+68,Slate.CopyWithNewOpacity(.4f));
+            auto DietRow=[&](float Offset,const TCHAR* Label,const FString& Plants,const FString& Meat,FLinearColor Tint){
+                UI.Text(Label,Left,DietY+Offset,Theme.Small,Tint,0,TextW*.42f);
+                UI.Text(Plants,Left+TextW*.70f,DietY+Offset,Theme.Small,Tint,1,TextW*.26f);
+                UI.Text(Meat,Left+TextW,DietY+Offset,Theme.Small,Tint,1,TextW*.28f);
+            };
+            DietRow(81,TEXT("Diet"),TEXT("Plants"),TEXT("Meat"),Gold);
+            DietRow(101,TEXT("Inherited"),FString::Printf(TEXT("%.0f%%"),100.*Gut.Plant/255.),FString::Printf(TEXT("%.0f%%"),100.*Gut.Meat/255.),Ivory);
+            DietRow(121,TEXT("Acclimation"),FString::Printf(TEXT("%.0f%%"),100.*Gut.PlantPractice),FString::Printf(TEXT("%.0f%%"),100.*Gut.MeatPractice),Aqua);
+            DietRow(141,TEXT("Lifetime intake"),FString::Printf(TEXT("%.2f"),Gut.Browse),FString::Printf(TEXT("%.2f"),Gut.Eaten),Ivory);
             if(Scope.Track==Follow&&!AnnualView){
                 const auto Hike=Migration->Locate(*this,Follow);
                 FAnimal Subject{};
@@ -147,10 +166,11 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
         const float Y=Pad+386+Law.Gap;
         UI.Card(Right,Y,Width,198,Aqua);
         UI.Text(FString::Printf(TEXT("RANGE TOTALS   /   Sun %+.2f"),Trail.Season),X,Y+25,Theme.Caption,Aqua,0,TextW);
-        UI.Text(FString::Printf(TEXT("%d arrivals    /    %d departures"),Trail.Arrivals,Trail.Departures),X,Y+166,Theme.Small,Aqua,0,TextW);
-        UI.Text(FString::Printf(TEXT("%d gifts    /    %d returns"),Trail.Gifts,Trail.Returns),X,Y+59,Theme.Body,Ivory,0,TextW);
-        UI.Text(FString::Printf(TEXT("%d scavenges    /    %.2f food"),Trail.Scavenges,Trail.Scavenged),X,Y+96,Theme.Body,Ivory,0,TextW);
-        UI.Text(FString::Printf(TEXT("Kills    /    pack %d    others %d"),Trail.PackKills,Trail.OtherKills),X,Y+133,Theme.Small,Slate,0,TextW);
+        UI.Text(FString::Printf(TEXT("%d arrivals    /    %d departures"),Trail.Arrivals,Trail.Departures),X,Y+147,Theme.Small,Aqua,0,TextW);
+        UI.Text(FString::Printf(TEXT("%d gifts    /    %d returns"),Trail.Gifts,Trail.Returns),X,Y+56,Theme.Body,Ivory,0,TextW);
+        UI.Text(FString::Printf(TEXT("%d scavenges    /    %.2f food"),Trail.Scavenges,Trail.Scavenged),X,Y+87,Theme.Body,Ivory,0,TextW);
+        UI.Text(FString::Printf(TEXT("Kills    /    pack %d    others %d"),Trail.PackKills,Trail.OtherKills),X,Y+118,Theme.Small,Slate,0,TextW);
+        UI.Text(FString::Printf(TEXT("Recycled   /   %.2f grass units"),Trail.Recycled),X,Y+175,Theme.Small,Aqua,0,TextW);
         UI.Dock({{TEXT("Left"),TEXT("Prev")},{TEXT("Right"),TEXT("Next")},{TEXT("Tab"),Scope.Hunter?TEXT("Hares"):TEXT("Foxes")},
             {TEXT("F"),TEXT("Interval")},{TEXT("Space"),TEXT("Year")},{TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},{TEXT("Esc"),TEXT("Wolf")}});
         return;
