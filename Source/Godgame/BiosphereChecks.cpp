@@ -44,6 +44,7 @@ bool FTrailCheck::RunTest(const FString& Params)
     int Kills=0,Escaped=0,Warned=0,Sated=0,Absent=0,Named=0,Films=0,Contested=0;
     bool Balanced=true,Contact=true,Handled=false;
     int Rivals=0,Late=0;
+    double PendingS=0;
     for(int I=0;I<Map.Tracks.Num();I++){
         const auto& C=Unwatched.Tracks[I];
         const auto& T=C.Life.Trail;
@@ -90,6 +91,7 @@ bool FTrailCheck::RunTest(const FString& Params)
                 const double PaidBefore=U.PackMeals;
                 U.Pass(Copy,C.Key,Hit+Web.FeedDelayS);
                 Handled=Down&&U.Small[M.Target].Food==0&&U.PackMeals>PaidBefore&&Copy.Valid();
+                if(Handled)PendingS=Hit+Web.FeedDelayS*.5;
             }
             const double Rate=RangeRules.GroundRate(H.Speed)*TrailLaw.SecondsPerDay;
             if((H.D|P.Poses[P.ActiveWorld].LocalSun)>NurseryLaw.Dark&&Hit/Rate>.65&&Hit/Rate<9&&Films++<8)
@@ -108,6 +110,16 @@ bool FTrailCheck::RunTest(const FString& Params)
     const auto File=FPaths::ProjectSavedDir()/TEXT("Automation")/FGuid::NewGuid().ToString()/TEXT("Trail.bin");
     auto Revisit=Fresh;
     Map.File=Revisit.File=File;
+    if(PendingS>0){
+        auto Pending=Fresh,Reloaded=Fresh;
+        Pending.File=Reloaded.File=File;
+        Pending.Graze(Pending.Epoch+PendingS/TrailLaw.SecondsPerDay);
+        if(!TestTrue(TEXT("Save between a natural strike and feeding"),
+            Pending.Save()&&Reloaded.Restore()&&Bytes(Pending)==Bytes(Reloaded)))return false;
+        Reloaded.Graze(End);
+        TestTrue(TEXT("Resuming a pending meal neither loses nor doubles the proceeds"),
+            Bytes(Reloaded)==Bytes(Unwatched));
+    }
     for(int Frame=1;Frame<=30;Frame++){
         Map.Graze(FMath::Lerp(Map.Epoch,End,Frame/30.));
         if(Frame==3){
@@ -138,7 +150,7 @@ bool FTrailCheck::RunTest(const FString& Params)
     // Walk the real population one interval at a time. For each eligible
     // juvenile try the same forage with just that relationship removed.
     auto Families=Fresh;
-    int Gifts=0,Shifts=0,Kept=0,Inherited=0,Changed=0;
+    int Gifts=0,Shifts=0,Kept=0,Inherited=0,Changed=0,Limbs=0,Alarms=0;
     bool Conserved=true,Related=true;
     for(int Month=1;Month<=Pasture.StepsPerYear;Month++){
         for(auto& C:Families.Tracks){
@@ -163,6 +175,9 @@ bool FTrailCheck::RunTest(const FString& Params)
                 const double Gain=Fed[I].Food-Solo[I].Food;
                 if(Gain<=0)continue;
                 ++Gifts;
+                const auto& Paths=L.Trail.Moves;
+                Conserved&=Fed[I].Mentor==A.Parent&&FVector2D::Distance(
+                    Paths[I].At(L.Trail.Seconds),Paths[J].At(L.Trail.Seconds))<=TrailLaw.RoamM;
                 Conserved&=FMath::IsNearlyEqual(Gain,double(Solo[J].Food-Fed[J].Food),1.e-6)&&Fed[J].Food>0;
             }
         }
@@ -176,12 +191,19 @@ bool FTrailCheck::RunTest(const FString& Params)
                 if(!A.Alive())continue;
                 if(A.Id==Past.Small[I].Id){
                     ++(A.Home==Past.Small[I].Home?Kept:Shifts);
-                    Related&=A.Trait==Past.Small[I].Trait&&A.Marks==Past.Small[I].Marks;
+                    Related&=A.Trait==Past.Small[I].Trait&&A.Marks==Past.Small[I].Marks&&A.Stride==Past.Small[I].Stride;
+                    if(A.Alarm>Past.Small[I].Alarm){
+                        ++Alarms;
+                        Related&=SmallAlert(A.Soul,A.Alarm)>SmallAlert(A.Soul,Past.Small[I].Alarm);
+                    }
                     continue;
                 }
                 const auto* Parent=Now.Small.FindByPredicate([&](const auto& B){return B.Id==A.Parent;});
                 if(!Parent||!A.Parent)return false;
                 ++Inherited;Changed+=A.Trait!=Parent->Trait;
+                Limbs+=A.Stride!=Parent->Stride;
+                Related&=FMath::Abs(int(A.Stride)-Parent->Stride)<=FlightLaw.MutationSteps&&
+                    A.FedStep==INDEX_NONE&&A.Mentor==0&&A.Alarm==0;
                 Related&=Parent->Home==A.Home&&(Parent->Marks>>2)==(A.Marks>>2)&&
                     FMath::Abs(int(A.Trait)-Parent->Trait)<=FlightLaw.MutationSteps;
             }
@@ -190,16 +212,28 @@ bool FTrailCheck::RunTest(const FString& Params)
     UE_LOG(LogTemp,Display,TEXT("Biosphere late=%d births=%d changed=%d gifts=%d shifted=%d kept=%d"),
         Late,Inherited,Changed,Gifts,Shifts,Kept);
     TestTrue(TEXT("A living parent pays for the extra food of its own young"),Gifts>0&&Conserved);
+    TestTrue(TEXT("Longer limbs carry a real speed and maintenance tradeoff"),
+        Limbs>0&&SmallSprint(Foraging.HunterScale,true,255)>SmallSprint(Foraging.HunterScale,true,0)&&
+        TrailLaw.Cost(255)>TrailLaw.Cost(0));
+    TestTrue(TEXT("Survivors remember danger"),Alarms>0);
     TestTrue(TEXT("Bodies persist, young inherit their site and build with variation"),Related&&
         Inherited&&Changed&&Kept&&Shifts&&Bytes(Families)==Bytes(Map));
     for(int Y=2;Y<=100;Y++)Families.Graze(Families.Epoch+Families.Year*Y);
-    int Places=0,Descendants=0;
+    int Places=0,Descendants=0,Scavenges=0,Returns=0;
+    double Scavenged=0;
     for(const auto& C:Families.Tracks){
+        Scavenges+=C.Life.Trail.Scavenges;Returns+=C.Life.Trail.Returns;
+        Scavenged+=C.Life.Trail.Scavenged;
         const int Before=Descendants;
         for(const auto& A:C.Life.Trail.Small)Descendants+=A.Alive()&&A.Hunter&&A.Parent>0;
         Places+=Before!=Descendants;
     }
     TestTrue(TEXT("Haven sustains multiple small hunter lineages over a century"),Places>1);
+    TestTrue(TEXT("Wild encounters produce actual scavenged food and returns to known sites"),
+        Scavenges>0&&Scavenged>0&&Returns>0);
+    Families.File=File;
+    if(!TestTrue(TEXT("A century of experience survives a save"),
+        Families.Save()&&Revisit.Restore()&&Bytes(Families)==Bytes(Revisit)))return false;
     auto Invalid=Fresh.Tracks[0].Life;
     Invalid.Trail.Small[0].Home.X=TrailLaw.FrontM+TrailLaw.RoamM;
     TestFalse(TEXT("Reject an out-of-range family site"),Invalid.Valid());
@@ -213,6 +247,7 @@ bool FTrailCheck::RunTest(const FString& Params)
         if(A.Local()){
             if(!Route.Life.Trail.Small.IsValidIndex(A.PlotSlot)||A.Slot!=Route.Life.Trail.Small[A.PlotSlot].Id)return false;
             const auto& Small=Route.Life.Trail.Small[A.PlotSlot];
+            if(A.LimbLength!=Small.Stride||A.TrailAlarm!=Small.Alarm)return false;
             if(!FMath::IsNearlyEqual(A.Scale,SmallScale(Small.Hunter)*RelativeBuild(Small.Trait)))return false;
             ++Residents;
         }
