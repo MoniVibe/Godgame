@@ -120,8 +120,20 @@ struct FResident
 // One elk or wolf of a range: the resident record plus its father (Sire, 0
 // for founders) and its stored soul, founded from its kind row and inherited
 // from both parents.
+struct FDiet
+{
+    // Food or lean steps already track energy. The other stores are fractions of capacity.
+    float Protein=.7f,Water=.7f,Minerals=.7f,Trace=.7f;
+    uint8 Plant=0,Meat=0,Plastic=0;
+    float PlantPractice=0,MeatPractice=0,Browse=0,Eaten=0;
+    friend FArchive& operator<<(FArchive& Ar,FDiet& G){
+        return Ar<<G.Protein<<G.Water<<G.Minerals<<G.Trace<<G.Plant<<G.Meat<<G.Plastic
+            <<G.PlantPractice<<G.MeatPractice<<G.Browse<<G.Eaten;
+    }
+};
 struct FRangeAnimal:FResident
 {
+    FDiet Gut;
     int Sire=0;
     FSoul Soul;
     bool Male=false; // drawn at birth from the seeded stream (Pasture.MaleShare); antlers follow (FRangeRules::Antlered)
@@ -302,6 +314,7 @@ struct FTrail
     int Scavenges=0,Gifts=0,Returns=0;
     int Arrivals=0,Departures=0;
     double Season=0;
+    double Recycled=0,Litter=0; // cumulative and pending pasture rations
     void Experience(FArchive& Ar);
     void Settle(uint32 Key,int Step);
     void Begin(const struct FRangeLife& L,uint32 Key);
