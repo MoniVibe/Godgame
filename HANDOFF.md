@@ -1,5 +1,19 @@
 # Handoff to Codex: Godgame (Genesis)
 
+## Haven living savanna, 2026-12-20
+
+Integrated from `5cefb0a` through `08a0d00`. On fresh Haven seed 48217, use **Y**, **L**, then **G 01.228 Enter** at the start for a wolf with a pursuit. Use **−** and **=** for seconds, minutes and hours. At year five try **G 14.370 Enter** for a migrant with a child. The older #233 example belongs to an earlier survey. The family check also follows a surviving descendant of #231 after his death.
+
+`Migration.cpp` reconstructs the herd and its terrain and trunk sight lines. `Trail.cpp` carries the relative positions of wolves and small residents, resolves pursuit, feeding, travel and a second check for danger at the end of the site search. `RangeLife.cpp` writes GRAC and imports prior grazing formats. `FirstDay.cpp` handles short, detailed encounters. `AirVision.h` governs hunting flyers in the existing ecology plots. The wolf observer advances the same range history at all three rates. **R** explicitly simulates local outcomes and can change it. Travel still samples hunts by grazing interval, uses a mean pursuit pace and patch cover, and does not continuously solve collisions with individual obstacles. Animals can still pass close between checks. The travelling herd does not carry each elk's alert history.
+
+The first fast-wolf trial left no delayed escapes. Revised small-body speeds restored them. The Surface regression expected a grazer to flee backwards immediately. It now checks that the animal pivots, then moves away while the bold peer watches. A still of #426 showed a grazer next to a wolf after both settled. Rechecking at the site produced 277 retreats. A matched test removes the new grazer flights by moving the threats away. The subsequent diet census missed carrion intake by grazers that died before winter. The test now verifies the intake itself (month 10) and reports the year-end count separately (zero). Some compile actions were automatically retried after low memory. The Development Editor build succeeded.
+
+The release run in `Saved/Automation/codex-sav-sites.log` passed 22 Genesis tests including FaunaCost. `codex-sav-hearth.log` passed FirstLight. The run monitor detected no overlapping compiler or second editor. Headless costs rose from 81.54 to 109.12 ms per ten years across Haven and from 1.726 to 2.699 µs per subject-step in the detailed encounter. Placement took 16.45 ms for all 32 routes and 7,342 travellers. Different rosters limit attribution. These are simulation measurements, not frame rates.
+
+The millennium controls changed materially when residents gained a second chance to flee. Before that change, the original draw first lost foxes at year 564 with wolves and 880 without. It now loses foxes at year 342 with wolves and retains 259 without them at year 1,000. Across five draws the current counts of surviving fox populations are three with wolves and five without. No rescue, replacement or protection was applied. Next, separate competition for food from direct predation and inspect long gaps between approaches. Profile sight and spacing before increasing sampling frequency.
+
+Offscreen review covered the family panel for #370 and daughter #673 on range 22 and sampled frames of the #228 pursuit of hare #29. A tree can briefly hide the chase, herd warning counts fluctuate, and wolves travelling together can look tightly aligned. Human play and packaged performance remain open.
+
 ## Haven nutrition and introductions, 2026-12-20
 
 Integrated from `2f565e4` through `6eceaa2`. On fresh seed 48217 at year four, use **G 32.233 Enter** and **E**. The two observatory captures show a migrant hare in range 04 at 1280×720 and a migrant fox in range 23 at 960×540. The fox is close to an elk in the smaller capture. Visual review covered stills only.
