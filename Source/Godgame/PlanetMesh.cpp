@@ -1502,11 +1502,13 @@ void AGenesis::RenderMigration()
                 double HandlingS=-1;
                 const auto& Trail=Route.Life.Trail;
                 const int HunterSlot=Trail.Small.Num()+Id-Route.Members;
-                if(LiveWolf&&Trail.Moves.IsValidIndex(HunterSlot)){
+                const FTrailMove* Path=nullptr;
+                if(LiveWolf&&Trail.Moves.IsValidIndex(HunterSlot)&&Trail.Moves[HunterSlot].Id==Route.Life.Wolves[Id-Route.Members].Id){
+                    Path=&Trail.Moves[HunterSlot];
                     const auto& M=Trail.Moves[HunterSlot];
                     if(M.Meal&&Trail.Small.IsValidIndex(M.Target)&&Trail.Small[M.Target].Food>0)HandlingS=Trail.Seconds-M.Until;
                 }
-                if(AnimalSkin::HerdSkins().Draw(*this,Actor?Id<=FFirstDay::Dam:PatientSlot==Id||SelectedWolf,Batch,A,Health,Actor,A.Position-Foot,X,Y,Z,View,Young,AnimalSkin::Express(A,Route,Kid,Diet,Hide,Young,Range?(Wolf?Range->Ruff:Range->Fur):-1.f),HerdReview,HandlingS)){
+                if(AnimalSkin::HerdSkins().Draw(*this,Actor?Id<=FFirstDay::Dam:PatientSlot==Id||SelectedWolf,Batch,A,Health,Actor,A.Position-Foot,X,Y,Z,View,Young,AnimalSkin::Express(A,Route,Kid,Diet,Hide,Young,Range?(Wolf?Range->Ruff:Range->Fur):-1.f),HerdReview,HandlingS,Path,Trail.Seconds)){
                     ++HerdDrawn;
                     if(!ReducedMotion&&View<16.&&Tracks.Num()<16)
                         Tracks.Add(FTrack{A.Position-Foot,X});
