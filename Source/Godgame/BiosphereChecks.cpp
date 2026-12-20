@@ -281,6 +281,7 @@ bool FTrailCheck::RunTest(const FString& Params)
             Conserved&=FMath::IsNearlyEqual(Gain,double(Solo[J].Food-Fed[J].Food),1.e-6)&&Fed[J].Food>0;
         }
     };
+    int FirstGrazerMeal=0;
     bool ResumedTrip=false;
     for(int Month=1;Month<=Pasture.StepsPerYear;Month++){
         for(auto& C:Families.Tracks){
@@ -323,6 +324,7 @@ bool FTrailCheck::RunTest(const FString& Params)
                 const auto& Previous=BeforeTrip[I].Gut;
                 const double Taken=A.Gut.Eaten-Previous.Eaten;
                 Consumed+=Taken;
+                if(!A.Hunter&&Taken>0&&!FirstGrazerMeal)FirstGrazerMeal=Month;
                 ExpectedGain+=Taken*Web.FoxEfficiency*DietLaw.Efficiency(Previous,true);
                 const auto& M=Trail.Moves[I];
                 Conserved&=M.StartS==HuntEndS&&M.Target>=0&&!Trail.Small[M.Target].Alive()&&
@@ -385,10 +387,17 @@ bool FTrailCheck::RunTest(const FString& Params)
     UE_LOG(LogTemp,Display,TEXT("Savanna year pack prey=%d predators=%d"),AnnualPrey,AnnualRivals);
     TestTrue(TEXT("Both small grazers and smaller predators are taken in a year"),AnnualRivals>0&&AnnualRivals<AnnualPrey);
     auto LaterFamilies=Families;
-    for(int Month=Pasture.StepsPerYear+1;!Gifts&&Month<=5*Pasture.StepsPerYear;Month++){
+    for(int Month=Pasture.StepsPerYear+1;(!Gifts||!FirstGrazerMeal)&&Month<=5*Pasture.StepsPerYear;Month++){
         for(auto& C:LaterFamilies.Tracks){
-            C.Life.Trail.Pass(C.Life,C.Key,TrailEndS);
-            CheckCare(C);
+            auto& T=C.Life.Trail;
+            T.Pass(C.Life,C.Key,HuntEndS);
+            const auto Before=T.Small;
+            T.Pass(C.Life,C.Key,TrailEndS);
+            for(int I=0;I<T.Small.Num()&&!FirstGrazerMeal;I++){
+                const auto& A=T.Small[I];
+                if(!A.Hunter&&A.Alive()&&A.Gut.Eaten>Before[I].Gut.Eaten&&A.Food>Before[I].Food)FirstGrazerMeal=Month;
+            }
+            if(!Gifts)CheckCare(C);
         }
         LaterFamilies.Graze(LaterFamilies.Epoch+LaterFamilies.Year*Month/Pasture.StepsPerYear);
     }
@@ -402,7 +411,9 @@ bool FTrailCheck::RunTest(const FString& Params)
         }
     }
     UE_LOG(LogTemp,Display,TEXT("Diet year one browsingHunters=%d scavengingGrazers=%d recycled=%.5f"),Browsers,Scavengers,Returned);
-    TestTrue(TEXT("Alternative food reaches residents and litter returns to grass"),Browsers>0&&Scavengers>0&&Returned>0);
+    // Census survivors exclude animals that ate and died before the first winter.
+    UE_LOG(LogTemp,Display,TEXT("Diet first verified grazer carrion meal month=%d"),FirstGrazerMeal);
+    TestTrue(TEXT("Alternative food reaches residents and litter returns to grass"),Browsers>0&&FirstGrazerMeal>0&&Returned>0);
     // Withhold just the accumulated litter. Compare grass left plus grass eaten.
     double Released=0,Available=0;
     for(const auto& C:Families.Tracks){
