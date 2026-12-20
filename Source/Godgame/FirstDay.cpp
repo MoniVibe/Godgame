@@ -1,5 +1,5 @@
 #include "FirstDay.h"
-#include "Diet.h"
+#include "Stride.h"
 #include "SmallGame.h"
 #include "HabitatSteps.h"
 #include "Genesis.h"
@@ -157,15 +157,23 @@ void FFirstDay::Move(FSubject& A,V Goal,double Speed)
     const auto Here=Cell(A.At);
     const bool Sprint=A.Act==EAct::Charge||A.Act==EAct::Run||A.Act==EAct::Rescue||A.Act==EAct::Flank||A.Act==EAct::Stalk;
     if(Sprint&&Speed>R.Walk&&A.Wind>=FocusLaw.LowWind)
-        Speed*=1.+FocusLaw.SpeedGain*A.Focus.Spend(EEffort::Stride,R.Step*FocusLaw.TravelPerS,A.Food);
-    const double Step=FMath::Min(D,Speed*A.Trauma.Pace()*R.Step);
+        Speed*=1.+FocusLaw.SpeedGain*A.Focus.Spend(EEffort::Stride,R.Step*FocusLaw.TravelPerS,StrideFuel(A.Food,A.Gut));
+    const double Pace=Speed*A.Trauma.Pace()*(1.-A.Debt*R.FatigueDrag)*A.Body.Walk;
     for(int K:{0,1,-1,2,-2,3,-3}){
         const V Try=Dir.GetRotated(A.SteerSide*K*R.SlideAngle);
         const auto Ahead=Cell(A.At+Try*R.CellM);
         const double Cost=1.+R.SlopeCost*FMath::Max(0.,Ahead.Z-Here.Z)/R.CellM+
             Here.Depth/R.WadeM+R.TurnCost*(1.-(Try|A.Facing));
-        const double Travel=Step*(1.-A.Debt*R.FatigueDrag)*A.Body.Walk/Cost;
-        const V Next=A.At+Try*Travel;
+        const double Approach=FMath::Min(Pace/Cost,FMath::Sqrt(2.*StrideLaw.BrakeMps2*D));
+        const V Velocity=StrideVelocity(A.Facing,A.LastSpeed,Try,Approach,R.Step,R.TurnRadiansPerS);
+        const double Mps=Velocity.Size();
+        if(Mps<=UE_SMALL_NUMBER){
+            A.Facing=StrideHeading(A.Facing,Try,R.TurnRadiansPerS*R.Step);
+            return;
+        }
+        const double Travel=FMath::Min(D,Mps*R.Step);
+        const V Heading=Velocity/Mps;
+        const V Next=A.At+Heading*Travel;
         if(!ClearStep(*this,A,Here,Next))continue;
         // Keep adults from converging on the same point at a plant. A young
         // and the mother keeping it stay close instead.
@@ -179,11 +187,13 @@ void FFirstDay::Move(FSubject& A,V Goal,double Speed)
             }
             if(Crowded)continue;
         }
-        A.Facing=Try;A.At=Next;A.Speed=Travel/R.Step;
+        A.Facing=Heading;A.At=Next;A.Speed=Travel/R.Step;
         A.Stride+=Travel*UE_DOUBLE_PI;A.Travel+=Travel;
         A.Food=FMath::Max(0.,A.Food-R.StrideCost*Travel);
         return;
     }
+    // A body stopped by an obstacle can still pivot toward the open flank.
+    A.Facing=A.Facing.GetRotated(A.SteerSide*FMath::RadiansToDegrees(R.TurnRadiansPerS*R.Step));
 }
 int FDaySoul::Score(int Worth,int Courage,int Cohesion,int Kindness) const
 {
@@ -379,7 +389,7 @@ void FFirstDay::BeginContact(int Id,int Target,double Closing)
     A.RunUp=0;
     A.Act=Charge?EAct::Charge:Opening(Id,Target)?EAct::Seize:EAct::Watch;
     A.Opponent=Target;A.Windup=A.Attack().Windup;A.Closing=Closing;
-    A.Strike=A.Focus.Spend(A.Act==EAct::Seize?EEffort::Grip:EEffort::Strike,FocusLaw.ContactCost,A.Food);
+    A.Strike=A.Focus.Spend(A.Act==EAct::Seize?EEffort::Grip:EEffort::Strike,FocusLaw.ContactCost,StrideFuel(A.Food,A.Gut));
     A.Wind=FMath::Max(0.,A.Wind-A.Attack().Cost);
     if(!Hunter(Id))A.Food=FMath::Max(0.,A.Food-NurseryLaw.GuardDrain);
     A.Target=Target;A.Elapsed=0;
@@ -418,7 +428,7 @@ void FFirstDay::ResolveContacts()
             ?uint32(I)*LegacyStride+uint32(J):HashCombine(uint32(I),uint32(J));
         FRandomStream Roll(StepIndex*0x9e3779b9u+Pair);
         if(!B.Busy()&&B.Act==EAct::Run&&(B.Alarm>0||B.Panic>0)&&(Visible(B,A,R.WatchM)||Audible(B,A))){
-            const float Evade=B.Focus.Spend(EEffort::Dodge,FocusLaw.DodgeCost,B.Food);
+            const float Evade=B.Focus.Spend(EEffort::Dodge,FocusLaw.DodgeCost,StrideFuel(B.Food,B.Gut));
             if(Roll.FRand()<FocusLaw.DodgeChance*Evade*B.Wind*B.Body.Walk*FMath::Max(0.f,1.f-A.Strike)){
                 Note(I,EIncident::Miss,J);Note(J,EIncident::Dodged,I);++Misses;
                 continue;
@@ -568,21 +578,31 @@ void FFirstDay::Step(double Sun)
         A.BiteDelay=FMath::Max(0.,A.BiteDelay-Dt);
         const bool Sprint=A.LastSpeed>R.Walk;
         const bool Quiet=A.Act==EAct::Watch&&A.Alarm<=0&&!A.Busy()&&A.LastSpeed==0;
-        A.Focus.Advance(Dt,A.Food,Quiet,A.Act==EAct::Rest);
+        const double Fuel=StrideFuel(A.Food,A.Gut);
+        const double Recovery=FMath::Lerp(StrideLaw.EmptyRecovery,1.,Fuel/FocusLaw.FullFuel);
+        A.Focus.Advance(Dt,Fuel,Quiet,A.Act==EAct::Rest);
         A.Hearing=A.Sight=0;
         if(!A.Busy()){
             if(A.Act==EAct::Search||(A.Act==EAct::Watch&&A.Alarm>0))
-                A.Sight=A.Focus.Spend(EEffort::Sight,Dt*FocusLaw.ScanPerS,A.Food);
+                A.Sight=A.Focus.Spend(EEffort::Sight,Dt*FocusLaw.ScanPerS,Fuel);
             if(A.Act==EAct::Hide||A.Act==EAct::Search||A.Act==EAct::Run)
-                A.Hearing=A.Focus.Spend(EEffort::Hearing,Dt*FocusLaw.ScanPerS,A.Food);
+                A.Hearing=A.Focus.Spend(EEffort::Hearing,Dt*FocusLaw.ScanPerS,Fuel);
         }
         const double Saving=Sprint&&A.Wind<FocusLaw.LowWind&&!A.Busy()?
-            FocusLaw.WindSaving*A.Focus.Spend(EEffort::Endurance,Dt*FocusLaw.TravelPerS,A.Food):0.;
-        const double WindRate=Sprint?-(1.-Saving)/R.WindS:A.Act==EAct::Carry?0.:1./R.RestS;
+            FocusLaw.WindSaving*A.Focus.Spend(EEffort::Endurance,Dt*FocusLaw.TravelPerS,Fuel):0.;
+        const double Effort=FMath::Max(0.,(A.LastSpeed-R.Walk)/(R.Stalk-R.Walk));
+        const double WindRate=Sprint?-(1.-Saving)*Effort/R.WindS:A.Act==EAct::Carry?0.:Recovery/R.RestS;
         A.Wind=FMath::Clamp(A.Wind+Dt*WindRate,0.,1.);
         const double Burn=A.Local()?TrailLaw.Cost(A.LimbLength)/TrailLaw.Upkeep:1.;
-        A.Food=FMath::Max(0.,A.Food-Dt*(R.Metabolism+(Sprint?R.ChaseCost:0.))*Burn);
-        A.Debt=FMath::Clamp(A.Debt+Dt*(A.Act==EAct::Rest?-R.Recovery:R.Fatigue),0.,1.);
+        const double Used=Dt*(R.Metabolism+Effort*R.ChaseCost)*Burn;
+        A.Food=FMath::Max(0.,A.Food-Used);
+        const double Demand=Used*StrideLaw.DemandIntervalsPerFood;
+        auto& G=A.Gut;
+        G.Protein=FMath::Max(0.,G.Protein-Demand*DietLaw.Demand.Protein);
+        G.Water=FMath::Max(0.,G.Water-Demand*DietLaw.Demand.Water);
+        G.Minerals=FMath::Max(0.,G.Minerals-Demand*DietLaw.Demand.Minerals);
+        G.Trace=FMath::Max(0.,G.Trace-Demand*DietLaw.Demand.Trace);
+        A.Debt=FMath::Clamp(A.Debt+Dt*(A.Act==EAct::Rest?-R.Recovery*Recovery:R.Fatigue),0.,1.);
         A.Alarm=FMath::Max(0.,A.Alarm-Dt);
         A.Panic=FMath::Max(0.,A.Panic-Dt);
     }
@@ -617,8 +637,7 @@ void FFirstDay::Step(double Sun)
         return A.Debt>(A.Act==EAct::Rest?R.WakeAt:Night?R.WakeAt:R.SleepAt);
     };
     auto FacingNow=[&](int I){
-        const double Turn=FMath::Atan2(Before[I]^Life[I].Facing,Before[I]|Life[I].Facing);
-        return Before[I].GetRotated(FMath::RadiansToDegrees(FMath::Clamp(Turn,-R.TurnRadiansPerS*Dt,R.TurnRadiansPerS*Dt)));
+        return StrideHeading(Before[I],Life[I].Facing,R.TurnRadiansPerS*Dt);
     };
     auto RunSpeed=[&](const FSubject& A,double Pace){
         return FMath::Lerp(R.Walk,Pace,FMath::Min(1.,A.Wind/R.Press));
@@ -655,7 +674,7 @@ void FFirstDay::Step(double Sun)
         const auto& Mate=Life[MateId];
         if(W.Grip>=0){
             auto& B=Life[W.Grip];
-            const float Brace=W.Focus.Spend(EEffort::Grip,Dt*FocusLaw.CarryPerS,W.Food);
+            const float Brace=W.Focus.Spend(EEffort::Grip,Dt*FocusLaw.CarryPerS,StrideFuel(W.Food,W.Gut));
             const double Load=LoadRatio(W,B)/(1.+FocusLaw.GripSaving*Brace);
             W.Elapsed+=Dt;
             W.Wind=FMath::Max(0.,W.Wind-Dt*GripLaw.DrainPerS*Load);
@@ -793,7 +812,7 @@ void FFirstDay::Step(double Sun)
             }
             Move(W,Waypoint,Foraging.CreepMps);
             W.Brush=CoverAt(W.At);
-            const float Concealment=W.Focus.Spend(EEffort::Stealth,Dt*FocusLaw.StalkPerS,W.Food);
+            const float Concealment=W.Focus.Spend(EEffort::Stealth,Dt*FocusLaw.StalkPerS,StrideFuel(W.Food,W.Gut));
             const double Mask=Foraging.BaseStealth+W.Brush*Foraging.BrushBonus+Concealment*FocusLaw.MaskGain;
             W.Conceal=FMath::Min(Mask,Foraging.MaxStealth)*FMath::Min(1.,W.Elapsed/Foraging.FadeS);
             if(PackMember(I)){Sneaking+=Dt;DeepestCover=FMath::Max(DeepestCover,W.Brush);}

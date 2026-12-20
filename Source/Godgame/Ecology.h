@@ -271,6 +271,7 @@ struct FPlot
     FVector Centre;
     TArray<FSeedling> Plants;
     TArray<FSphere> Blocks;
+    TArray<int> TreeBlocks; // Indices into Blocks for trunk and crown sight tests.
     TArray<FSphere> Reefs;
     bool Skeleton=false;
     FVector2D LocalPoint(FVector Position)const{

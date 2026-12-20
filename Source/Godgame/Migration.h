@@ -134,6 +134,8 @@ struct FDiet
 struct FRangeAnimal:FResident
 {
     FDiet Gut;
+    FVector2f Foot{0,0}; // settled position in the crossing frame for animals on the trail
+    bool Placed=false;
     int Sire=0;
     FSoul Soul;
     bool Male=false; // drawn at birth from the seeded stream (Pasture.MaleShare); antlers follow (FRangeRules::Antlered)
@@ -281,7 +283,17 @@ struct FTrailMove
     int Id=0,Target=INDEX_NONE,Meal=0;
     bool Fleeing=false,Returning=false;
     double MovingS(double S)const{return FMath::Max(0.,FMath::Min(S,Until)-StartS);}
-    FVector2D At(double S)const{return Start+Velocity*MovingS(S);}
+    FVector2D Destination{0,0}; // next feeding or resting site after handling
+    double DepartS=0,TravelMps=0;
+    FVector2D At(double S)const{
+        const auto End=Start+Velocity*MovingS(S);
+        if(!TravelMps||S<=DepartS)return End;
+        return End+(Destination-End).GetClampedToMaxSize((S-DepartS)*TravelMps);
+    }
+    FVector2D Pace(double S)const{
+        if(TravelMps&&S>=DepartS)return (Destination-At(S)).GetSafeNormal()*TravelMps;
+        return S>=StartS&&S<Until?Velocity:FVector2D::ZeroVector;
+    }
     friend FArchive& operator<<(FArchive& Ar,FTrailMove& M){
         return Ar<<M.Start<<M.Velocity<<M.Until<<M.Id<<M.Target<<M.Meal<<M.Fleeing;
     }
@@ -291,7 +303,12 @@ struct FTrailLaw
     int Places=32,MatureSteps=4; // initial founders, intervals to maturity
     float CrossingFood=.09f; // reserves per full-length crossing
     int CrossingQ=180; // full-length travel penalty, thousandths
-    double SecondsPerDay=2400.; // movement seconds per calendar day on the trail
+    double SecondsPerDay=86400.; // SI seconds per Earth day, independent of the planet's spin
+    double PackReachM=68.,PackSpreadM=24.; // range of founding pack sites behind the crossing
+    double SearchM=39.,StalkMps=.84,ForageMps=.11; // voluntary approach and browsing speeds
+    double PassHours=1.; // duration of a dispersed feeding-site search
+    double EffortPerM=.0006; // reserve spent per metre during a pursuit
+    double TrailBurstMps=9.2; // mature uninjured pack member
     double Browse=.008,MeatShare=.035; // grass rations per grazer, fresh elk equivalents per unit of food
     float Upkeep=.11f,BirthCost=.16f; // energy per grazing interval and per offspring
     double RearM=37.,FrontM=4.; // feeding grounds behind/ahead of last rank

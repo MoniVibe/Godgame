@@ -3,6 +3,7 @@
 #include "Ecology.h"
 #include "Soul.h"
 #include "Fauna.h"
+#include "Stride.h"
 
 namespace Biosphere
 {
@@ -44,7 +45,7 @@ struct FDayRules
     double Hungry=.59,Full=.86,SleepAt=.73,WakeAt=.12,Fatigue=.034,Recovery=.082;
     double FirstSteps=1.6,HeadRate=3,LearnRate=.28,ChaseCost=.035;
     double CalfFood=.35,DamFood=.81,WolfFood=.82; // starting food of a young, of the best-fed adult, of a wolf
-    double TurnRadiansPerS=8,MilkDip=.18,WatchOffsetM=1.3;
+    double TurnRadiansPerS=StrideLaw.TurnRadiansPerS,MilkDip=.18,WatchOffsetM=1.3;
     double FillDistance=10000,FillTilt=.46; // Off-camera light, in apparent disc radii.
     // Framing of the opening shot: the followed young sits at the origin, its
     // mother at DamStart and arriving wolves at the den, PackSpacing apart.
@@ -253,7 +254,7 @@ struct FFirstDay
     double SmallMeals=0,Sneaking=0,DeepestCover=0;
     int Count=Herd,Deaths=0,Stands=0,Bolts=0,Hides=0,Withdrawals=0;
     double Pursuit=0,Vigil=0,HerdGrazed=0;
-    bool Raining=false;
+    bool Raining=false,LiveRange=false; // live residents use the planetary clock
     FBloodField BloodField;
     int ScentSteps=0;
     uint32 StepIndex=0;
