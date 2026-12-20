@@ -192,6 +192,17 @@ bool FTrailCheck::RunTest(const FString& Params)
     TestTrue(TEXT("A living parent pays for the extra food of its own young"),Gifts>0&&Conserved);
     TestTrue(TEXT("Bodies persist, young inherit their site and build with variation"),Related&&
         Inherited&&Changed&&Kept&&Shifts&&Bytes(Families)==Bytes(Map));
+    for(int Y=2;Y<=100;Y++)Families.Graze(Families.Epoch+Families.Year*Y);
+    int Places=0,Descendants=0;
+    for(const auto& C:Families.Tracks){
+        const int Before=Descendants;
+        for(const auto& A:C.Life.Trail.Small)Descendants+=A.Alive()&&A.Hunter&&A.Parent>0;
+        Places+=Before!=Descendants;
+    }
+    TestTrue(TEXT("Haven sustains multiple small hunter lineages over a century"),Places>1);
+    auto Invalid=Fresh.Tracks[0].Life;
+    Invalid.Trail.Small[0].Home.X=TrailLaw.FrontM+TrailLaw.RoamM;
+    TestFalse(TEXT("Reject an out-of-range family site"),Invalid.Valid());
     Map=Fresh;
     if(!TestTrue(TEXT("Live encounter opens"),P.BeginFirstDay()))return false;
     const auto& Route=Map.Tracks[P.Follow];
