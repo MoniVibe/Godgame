@@ -191,6 +191,7 @@ struct FSubject
     double Learned=1;
     int Slot=-1,Quarry=-1,PlotSlot=-1;
     uint8 LimbLength=128,TrailAlarm=0;
+    FDiet Gut;
     double Conceal=0,Brush=0;
     FAnimalFocus Focus;
     float Sight=0,Hearing=0,Strike=0;
