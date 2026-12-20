@@ -680,6 +680,161 @@ Still weak:
 - Mood still falls with village age (5.0 in year 1, -5.9 in year 25), now mostly from the one in five without a bed: wood regrows but slowly.
 - A tie to a house can flip and form again within days ("began to resent house X" twice).
 
+### Intent and attempt (2026-12-19)
+
+A person now notices, judges, chooses and tries, and a try can go well or badly. One check does all of it. Branch `claude/folk-rolls-20261219`; it was handed over at a checkpoint (see "Status by part" and "Left for the next builder").
+
+**The check.**
+- Code: `Source/Godgame/FolkRolls.h` and `FolkRolls.cpp`.
+- Data: `Content/Seed/Souls/folk-checks.json`.
+- The method is the d20 check of D&D with the four degrees of Pathfinder 2e:
+  - a die plus a modifier against a difficulty;
+  - ten or more over is a critical success, ten or more under a critical failure;
+  - a natural 20 raises the degree one step, a natural 1 lowers it.
+- An opposed check rolls both dice from one draw, so A against B is exactly the mirror of B against A.
+- Types:
+  - `FFolkChecks` holds the rows. `Find(ECheckUse)` returns one row per use, or null.
+  - `Roll(Mod,Dc,Dice)` and `Read(Die,Mod,Dc)` give an `FCheckResult` (degree, margin, die).
+  - `FCheckRow::Of(EDegree)` gives an `FCheckDegree`. Its fields are factors or points: yield, days, skill, harm, hurt, drift, sway, error.
+- The modifier is `FFolkMap::Mod`: the row's weighted stat points from the sheet (`FolkStatPoints`; `(points - 10) / 2`, rounded down), plus the deed's trade skill (up to `skillMost` 8), plus `while` modifiers (for example a keeper on watch).
+- `FFolkMap::Check` makes an unopposed roll; `Contest` makes an opposed one. Both draw from the village's own stream and fire the `Checked` hook.
+- One law: a stat enters a deed through its check or through its scale, never both. A checked deed drops its trait, body and skill factors.
+- A use with no row keeps the previous step's behaviour exactly.
+
+**Where degrees become outcomes** (all in `Folk.cpp`):
+
+| Function | What it reads |
+|---|---|
+| `Work` | forage, gather, study, make, build: yield, practice, harm |
+| `Finish` | make, build, watch-learn |
+| `Heal` | mend |
+| `Lesson` | learn; the teacher's modifier lowers the learner's difficulty |
+| `Watching` | watch-notice, watch-learn |
+| `Decide` | notice: one roll a decision, read against each option's `dc` in the file's `notice` list, eased by `needEase` times urgency; judge: one roll per judged option, error points |
+| `Answer` | persuade: sway points on the answerer's yes options |
+| `Start` | take against guard; force against resist |
+| `Trouble` | confront (fight against fight); drive against stand |
+| `Drift` | hold: a soul push lands times the degree's `drift` |
+
+Injuries from fights use the `fight` row in `folk-bodies.json`.
+
+**Trouble, and how wrongs end (option C).**
+- Memory rows marked `"wrong": true` in `folk-mind.json`: robbed, robbed by force, foiled thief, beaten, justice denied, driven off, kin wronged.
+- `FFolkMap::Wronged` finds the strongest wrong still felt against a living person. It drives the options `confront`, `let-go` and `drive-off`, and the grudge need (not felt in mood: the memory already is).
+- `watch-store` is `"prompted": true`: it is offered only while a felt memory tilts it, and it is asked first in `Decide`.
+- Endings are tie events (`PaidBack`, `MadeGood`, `Rebuffed`, `Forgave`, `DrivenOff`). Each forms memory rows whose `ends` list closes the wrong and whose `drift` turns the soul:
+  - paid back: toward Warlike and Vengeful;
+  - made good: toward Forgiving, Good and Peaceful;
+  - justice denied: toward Chaotic and Vengeful;
+  - let go: toward Forgiving and Peaceful.
+- Being beaten or beaten off tilts confront by -250 while felt (less for bold souls).
+
+**Counts for the view.**
+- `FSettlement::Today` counts, per village for the day just lived: requests for food, takings (stealth and force), foiled takings, confrontations, fights, and watches.
+- It is zeroed when the village's day starts and is not saved.
+- The gate checks it against the map's tallies.
+- `FGodAct::FeltAfterDays` (1): `Give` applies an act at once, between days, so the next day is the first one lived with it.
+
+**Lab folders** (`Content/Seed/SoulsLab/`):
+- `NoRolls`: main's data with an empty checks file. It reproduces main exactly (the control).
+- `RollsDeeds`: deed checks only.
+- `RollsNotice`: deeds plus notice and judge.
+- `RollsTrouble`: every check except persuade, hold and watch.
+- `BadRolls` and `BadTrouble`: must fail to load (hold drift past SoulSketcher's ±15; a watch option without check rows).
+- Every older control folder (`NoMind`, `NoTies`, `NoChange`, `MindNoVisit`) has an empty checks file.
+
+**Tuning.** Tuned on salts 0 to 2 only; salts 3 to 6 were run as held out. The tuned numbers:
+- deed yields: forage and gather success 1.6, critical success 2.3, failure 0.75, critical failure 0;
+- learn difficulty 8;
+- persuasion sway -60 / 0 / +40 / +90;
+- hold critical success 0 (it used to reverse the push, which made a wrong made good push toward Evil);
+- watch-store worth 200;
+- the defeat tilt -250.
+
+**Run it.**
+- Gate: `Godgame.Genesis.FolkRolls`, in `Tools/Verify.ps1` after FolkChange. It checks:
+  - degree shares within 5 standard deviations of the exact chances;
+  - opposed mirroring, one draw per check, same seed same result;
+  - modifiers as stated, and that every use rolls;
+  - that the day counts add up;
+  - 15 malformed-data cases and the two bad folders.
+- Lab: `-FolkLab -FolkLabSalts=3,4,5,6 -FolkLabYears=5`.
+- Cost by part: `-FolkRollsCost`.
+- Lives: `Godgame.Genesis.FolkMind` with `-FolkLab -FolkLabSalts=3 -FolkLife=most-robbed+most-bereaved+most-regarded`.
+- Chronicles: `Godgame.Genesis.FolkTies` with `-FolkLab -FolkLabSalts=3 -FolkChronicle=kindest+hardest`.
+
+**Status by part** (the eight parts of the brief):
+
+1. **Lodging on events: done** (commit `4292bab`). It is history-identical; `NoRolls` matches main.
+2. **One check and one table: done and proven.**
+   - 36 of 36 unopposed pairs within 5 standard deviations (worst 4.13).
+   - 16 of 16 opposed pairs mirrored; one draw each; same seed same result.
+   - 200 of 200 modifiers as stated.
+3. **Deed attempts: done and proven.**
+   - Food per forage day by Senses+Might tenth: 4.57 to 5.49.
+   - Lessons per person-year by Wits tenth: 0.215 to 0.274 (`NoRolls` flat at about 0.26).
+4. **Notice and judge: done and proven.**
+   - Share not noticed by Senses tenth: 33% to 11%.
+   - Judging error by Wits tenth: 96 to 69 worth points.
+   - Audit 100%.
+5. **Trouble with option C: done and proven.**
+   - Confront per 1,000 decisions, low / middle / high third: Bold 0.20 / 0.31 / 0.57, Chaotic 0.16 / 0.31 / 0.58.
+   - Over five years: 3,359 wrongs; endings: 424 paid back, 670 made good, 1,388 let go, 904 driven off; 154 still felt at the end.
+   - Watching foiled 35 of 358 foiled takings. Fights hurt 722 people and killed none.
+   - Materialist and Corrupt show no gradient: no trouble option leans on them.
+6. **The mind rolls: done and proven** by the FolkChange drift-row test, which reads each hold degree through `Checked`.
+7. **Initiative: not started.** It rides with ambitions.
+8. **Upbringing wording: done** (`F.Raised`, 2 bytes).
+9. **Cost: done but over the one-worker guard.** See below.
+
+**Held-out results** (salts 3 to 6, against `NoRolls` = main):
+
+| five years | Souls | `NoRolls` |
+|---|---|---|
+| starved | 74 (0.34 per 1,000 person-years) | 199 (0.91) |
+| injury deaths | 654 | 565 |
+| wear / sickness / exposure | 766 / 180 / 202 | 767 / 261 / 205 |
+| births | 8,709 | 8,800 |
+| lessons | 54,573 | 59,317 |
+| asks / gifts / refusals | 65,652 / 47,607 / 5,770 | 65,609 / 47,573 / 5,904 |
+| takings by stealth / force | 308 / 296 | 767 / 0 |
+| visits | 97,226 | 156,474 |
+
+- Twenty-five years: starved 3.03 against 3.66 per 1,000 person-years; injury deaths 3,450 against 3,402; fights killed 3.
+- A century (salt 3) against the yardstick:
+  - living 17,618 (17,285);
+  - starved 22.1 per 1,000 person-years (24.8);
+  - mood -10.4 (-10.6);
+  - asks 3.79 million (4.27); refusals 0.45 million (0.81);
+  - takings by stealth 8,118 (26,471).
+- Callings: 6.8 distinct per village (5.4 under `NoRolls`), but "master brewer" still holds 85% of callings. That comes from product worth, not dice.
+
+**Cost** (one worker, 10,000 folk, clean window, other load under one core):
+
+| Part | ms per day |
+|---|---|
+| `NoRolls` | 5.55 |
+| deeds | 5.63 |
+| notice | 5.69 |
+| trouble | 6.15 |
+| all | 6.13 |
+
+- Every worker: 0.71 to 0.77 (guard 1.5).
+- The trouble part is the cost. A section probe put it in `Decide`: five more options are weighed every decision. Urgency for confront takes 0.15 ms a day, let-go 0.11, drive-off 0.05, take-by-force 0.06; the rest is notice and judge reads for those options. There is no hot spot; it is per-option work.
+- The one-worker guard is 6.0 ms, and main was already at 5.99 in the FolkMind harness. In a clean full Verify on this branch that check reads 6.09 ms (every worker 0.71), so `Godgame.Genesis.FolkMind` fails on cost alone. Every other Genesis gate passes.
+
+**Left for the next builder:**
+- Bring the one-worker day under 6.0 ms.
+  - Cheapest honest cut: offer confront, let-go and drive-off only when `Wronged` finds a wrong. That means a stored "felt wrong until" day beside `FFolk::FeltUntil`, so the three options skip Urgency for the nineteen in twenty people with no wrong.
+  - Or cache the day situation's per-person options.
+  - Prove it history-identical by matching the held-out totals above.
+- Injury deaths are up 16% (deed harm from bad rolls plus fights). Lessons are down 8% and visits 38% (teach, learn and visit must now be noticed). Decide whether those notice difficulties are right.
+- Materialist and Corrupt souls do not reach for trouble. If the owner wants them to, add their axes to the trouble options' `tagsQ`.
+- Initiative, with ambitions.
+- Be careful about two things:
+  - `NoRolls` must keep reproducing main. Any new rule needs its use absent from `NoRolls`' checks file.
+  - Bad-data cases in `FolkRollsChecks.cpp` replace exact strings in `folk-checks.json`: change the data, change the case.
+
 ## Day Zero · Let there be light
 
 Press **B** at the Aurum star map before selecting a planet. The default 30-second flight starts inside a molecular cloud. Look for a brightening core, a rotating disk, glowing rock collecting in orbit and the gaps opening between bands of dust. A turquoise ring follows the selected world once its core forms. Choose a destination while the material is gathering, then follow it to the ground. The normal planetary controls take over on landing.
