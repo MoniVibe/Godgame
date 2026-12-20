@@ -56,6 +56,8 @@ inline const FDayRules NurseryLaw{};
 struct FForagingLaw
 {
     double GrazerScale=.19,HunterScale=.42,SmallEyeM=.27,FoxEyeM=.61,SmallArc=320;
+    // Land mesh units per unit of relative encounter size (coast rigs have their own units).
+    double GrazerMesh=2.55,HunterMesh=1.23;
     double SmallHide=.08,SmallBone=.14,FoxJaw=.43,DefendScale=.65,SizeLimit=1.12;
     double RivalScale=.62,RivalRisk=.74;
     double ShockLimit=1.65,BloodPerExcess=.76; // tissue overload and blood fraction per excess
@@ -95,10 +97,12 @@ inline double FlightDistance(const FSoul& Soul,bool Small,bool Pursued)
     if(!Small&&Pursued)return NurseryLaw.AlertM;
     return FMath::Lerp(Small?Foraging.SmallDangerM:NurseryLaw.ThreatM,NurseryLaw.AlertM,Caution(Soul));
 }
+inline double SmallScale(bool Hunter){return Hunter?Foraging.HunterScale:Foraging.GrazerScale;}
+inline double PaceFactor(double Scale,bool Hunter){return FMath::Sqrt(Scale/SmallScale(Hunter));}
 inline double EncounterScale(const FAnimal& Animal)
 {
-    return (Animal.Hunter?Foraging.HunterScale:Foraging.GrazerScale)*
-        Animal.Maturity();
+    return SmallScale(Animal.Hunter)*Animal.Maturity()*
+        (Animal.Mode==ELocomotion::Land?Animal.BuildScale():1.f);
 }
 enum class EAct:uint8 { Creep,Seize,Carry,Held,Rescue,Hide,Regroup,March,Flank,Search,Rise,Follow,Nurse,Graze,Rest,Watch,Run,Shield,Stalk,Retreat,Feed,Dead,Charge };
 struct FDayPlant

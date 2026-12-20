@@ -405,13 +405,13 @@ bool FCrossing::TrailMember(const AGenesis& P,const FPassage& H,int Slot,FAnimal
             if(Dice.FRand()*Total<Habitat.HareRate)Coat=Habitat.Id;
         }
     }
-    const auto Move=T.Seconds<Path.Until?Path.Velocity:FVector2D::ZeroVector;
+    const auto Move=T.Seconds>=Path.StartS&&T.Seconds<Path.Until?Path.Velocity:FVector2D::ZeroVector;
     const auto Facing=Move.IsNearlyZero()?H.Forward:H.Forward*Move.X+Side*Move.Y;
     const double Lag=FeedingLag(P,H,Life);
     Out={D*(P.Radius()+Site.SurfaceHeight()),FVector::VectorPlaneProject(Facing,D).GetSafeNormal(),Coat,A.Hunter,
         A.Food,0,Web.MatureSeconds*FMath::Clamp(float(Life.Step-A.Born)/TrailLaw.MatureSteps,0.f,1.f),
-        float(FMath::Fmod(H.Distance*H.Sign-Lag+Path.Velocity.Size()*FMath::Min(Path.Until,T.Seconds),2.*UE_DOUBLE_PI)),uint32(Path.Id)};
-    Out.Soul=A.Soul;
+        float(FMath::Fmod(H.Distance*H.Sign-Lag+Path.Velocity.Size()*Path.MovingS(T.Seconds),2.*UE_DOUBLE_PI)),uint32(Path.Id)};
+    Out.Soul=A.Soul;Out.Trait=A.Trait;Out.Marks=A.Marks;
     Out.Activity=!A.Alive()?EActivity::Rest:Move.IsNearlyZero()?(Lag>0?EActivity::Watch:EActivity::Explore):Path.Fleeing?EActivity::Flee:EActivity::Hunt;
     if(A.Alive())Planet::FTreeSites(P).Pass(Out.Position,Out.Heading,EncounterScale(Out));
     return true;
