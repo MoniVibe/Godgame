@@ -73,12 +73,12 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
             int Packs=0;
             for(const auto& C:Long.Tracks)Packs+=C.WolvesAlive()>0;
             Century+=FString::Printf(TEXT(" y%d=%d/%d/%d"),Y,Count(Long,false),Count(Long,true),Packs);
-            int Grazers=0,Hunters=0,Caught=0;
+            int Browsers=0,Hunters=0,Caught=0;
             for(const auto& C:Long.Tracks){
                 Caught+=C.Life.Trail.PackKills;
-                for(const auto& A:C.Life.Trail.Small)if(A.Alive())++(A.Hunter?Hunters:Grazers);
+                for(const auto& A:C.Life.Trail.Small)if(A.Alive())++(A.Hunter?Hunters:Browsers);
             }
-            UE_LOG(LogTemp,Display,TEXT("FaunaCost trail y%d grazers=%d hunters=%d packKills=%d"),Y,Grazers,Hunters,Caught);
+            UE_LOG(LogTemp,Display,TEXT("FaunaCost trail y%d grazers=%d hunters=%d packKills=%d"),Y,Browsers,Hunters,Caught);
         }
         UE_LOG(LogTemp,Display,TEXT("FaunaCost century elk/wolves/rangesWithWolves%s"),*Century);
     }
