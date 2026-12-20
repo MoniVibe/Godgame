@@ -239,6 +239,7 @@ bool FWolfLensCheck::RunTest(const FString& Params)
             }
         }
         UE_LOG(LogTemp,Display,TEXT("WolfLens trail kin visited=%d"),int(Visited));
+        if(!TestTrue(TEXT("The Haven survey exercised a living parent and child"),Visited))return false;
     }
     if(!Press(EKeys::E)||!TestTrue(TEXT("Camera returns to the migrant in his new range"),Following(Father))||!Same())return false;
     const auto Adult=P.WolfLens->Wolf;
