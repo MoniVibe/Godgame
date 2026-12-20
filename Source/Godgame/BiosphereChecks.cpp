@@ -163,6 +163,35 @@ bool FTrailCheck::RunTest(const FString& Params)
     int Gifts=0,Shifts=0,Kept=0,Inherited=0,Changed=0,Limbs=0,Alarms=0;
     bool Conserved=true,Related=true;
     int Trips=0;
+    // Gifts are rare. Compare the same natural family with and without kinship.
+    auto CheckCare=[&](const FCrossing& C){
+        const auto& L=C.Life;
+        const int Month=L.Step+1;
+        for(int I=0;I<L.Trail.Small.Num();I++){
+            const auto& A=L.Trail.Small[I];
+            if(!A.Alive()||!A.Parent||Month-A.Born>TrailLaw.MatureSteps)continue;
+            const int J=L.Trail.Small.IndexOfByPredicate([&](const auto& B){return B.Id==A.Parent;});
+            if(J<0)continue;
+            auto Care=L,Alone=L;
+            Alone.Trail.Small[I].Parent=0;
+            for(auto* Arm:{&Care,&Alone}){
+                ++Arm->Step;Arm->Trail.Forage(*Arm,C.Key);
+            }
+            const auto& Fed=Care.Trail.Small;
+            const auto& Solo=Alone.Trail.Small;
+            // Unrelated births do not change the two food balances.
+            auto Bred=[&](const auto& B){return B.Parent==A.Parent&&B.Born==Month;};
+            if(Fed.ContainsByPredicate(Bred)||Solo.ContainsByPredicate(Bred)||Fed[I].Id!=A.Id||
+                Solo[I].Id!=A.Id||Fed[J].Id!=A.Parent||Solo[J].Id!=A.Parent)continue;
+            const double Gain=Fed[I].Food-Solo[I].Food;
+            if(Gain<=0)continue;
+            ++Gifts;
+            const auto& Paths=L.Trail.Moves;
+            Conserved&=Fed[I].Mentor==A.Parent&&FVector2D::Distance(
+                Paths[I].At(L.Trail.Seconds),Paths[J].At(L.Trail.Seconds))<=TrailLaw.RoamM;
+            Conserved&=FMath::IsNearlyEqual(Gain,double(Solo[J].Food-Fed[J].Food),1.e-6)&&Fed[J].Food>0;
+        }
+    };
     bool ResumedTrip=false;
     for(int Month=1;Month<=Pasture.StepsPerYear;Month++){
         for(auto& C:Families.Tracks){
@@ -206,30 +235,7 @@ bool FTrailCheck::RunTest(const FString& Params)
             }
             Conserved&=FMath::IsNearlyEqual(Lost,Trail.Scavenged-FoodBefore,1.e-5)&&
                 FMath::IsNearlyEqual(Consumed,Lost,1.e-5)&&FMath::IsNearlyEqual(Gained,ExpectedGain,1.e-5);
-            for(int I=0;I<L.Trail.Small.Num();I++){
-                const auto& A=L.Trail.Small[I];
-                if(!A.Alive()||!A.Parent||Month-A.Born>TrailLaw.MatureSteps)continue;
-                const int J=L.Trail.Small.IndexOfByPredicate([&](const auto& B){return B.Id==A.Parent;});
-                if(J<0)continue;
-                auto Care=L,Alone=L;
-                Alone.Trail.Small[I].Parent=0;
-                for(auto* Arm:{&Care,&Alone}){
-                    ++Arm->Step;Arm->Trail.Forage(*Arm,C.Key);
-                }
-                const auto& Fed=Care.Trail.Small;
-                const auto& Solo=Alone.Trail.Small;
-                // Unrelated births do not change the two food balances.
-                auto Bred=[&](const auto& B){return B.Parent==A.Parent&&B.Born==Month;};
-                if(Fed.ContainsByPredicate(Bred)||Solo.ContainsByPredicate(Bred)||Fed[I].Id!=A.Id||
-                    Solo[I].Id!=A.Id||Fed[J].Id!=A.Parent||Solo[J].Id!=A.Parent)continue;
-                const double Gain=Fed[I].Food-Solo[I].Food;
-                if(Gain<=0)continue;
-                ++Gifts;
-                const auto& Paths=L.Trail.Moves;
-                Conserved&=Fed[I].Mentor==A.Parent&&FVector2D::Distance(
-                    Paths[I].At(L.Trail.Seconds),Paths[J].At(L.Trail.Seconds))<=TrailLaw.RoamM;
-                Conserved&=FMath::IsNearlyEqual(Gain,double(Solo[J].Food-Fed[J].Food),1.e-6)&&Fed[J].Food>0;
-            }
+            CheckCare(C);
         }
         const auto Before=Families;
         Families.Graze(Families.Epoch+Families.Year*Month/Pasture.StepsPerYear);
@@ -281,6 +287,14 @@ bool FTrailCheck::RunTest(const FString& Params)
     UE_LOG(LogTemp,Display,TEXT("Habitat firstYear crossings=%d peakResidents=%d seasonalRange=%.4f/%.4f"),
         Crossed,Peak,Winter,Summer);
     TestTrue(TEXT("Actual crossings preserve the individual and spend reserves"),Crossed>0&&Intact);
+    auto LaterFamilies=Families;
+    for(int Month=Pasture.StepsPerYear+1;!Gifts&&Month<=5*Pasture.StepsPerYear;Month++){
+        for(auto& C:LaterFamilies.Tracks){
+            C.Life.Trail.Pass(C.Life,C.Key,TrailEndS);
+            CheckCare(C);
+        }
+        LaterFamilies.Graze(LaterFamilies.Epoch+LaterFamilies.Year*Month/Pasture.StepsPerYear);
+    }
     int Browsers=0,Scavengers=0;
     double Returned=0;
     for(const auto& C:Families.Tracks){

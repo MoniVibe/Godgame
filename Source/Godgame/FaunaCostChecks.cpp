@@ -64,23 +64,28 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
     FString Line;
     for(int Y=0;Y<=Years;Y++)Line+=FString::Printf(TEXT(" y%d=%d/%d"),Y,Control[Y],Removed[Y]);
     // Same survey, same first hunter and starting patch. Only the founder's gut differs.
-    for(const TCHAR* Arm:{TEXT("empty"),TEXT("native"),TEXT("generalist")}){
+    constexpr int Sites=4;
+    for(int Site=0;Site<Sites;Site++)
+    for(const TCHAR* Arm:{TEXT("empty"),TEXT("native"),TEXT("rigid"),TEXT("generalist")}){
+        const int Landing=Site*Fresh.Tracks.Num()/Sites;
         auto Run=Fresh;
         const bool Empty=FCString::Strcmp(Arm,TEXT("empty"))==0;
+        if(Empty&&Site)continue;
+        const bool Rigid=FCString::Strcmp(Arm,TEXT("rigid"))==0;
         bool Introduced=false;
         for(auto& C:Run.Tracks){
             C.Life.RemovePack();
             auto& Trail=C.Life.Trail;
             for(auto& A:Trail.Small)if(A.Alive()&&A.Hunter){
-                if(Empty||Introduced){
+                if(Empty||Introduced||&C!=&Run.Tracks[Landing]){
                     A=FTrailAnimal{};
                     ++Trail.Losses;
                     continue;
                 }
                 Introduced=true;
-                if(FCString::Strcmp(Arm,TEXT("generalist"))==0){
+                if(Rigid||FCString::Strcmp(Arm,TEXT("generalist"))==0){
                     A.Gut.Plant=A.Gut.Meat=192;
-                    A.Gut.Plastic=255;
+                    A.Gut.Plastic=Rigid?0:255;
                 }
                 UE_LOG(LogTemp,Display,TEXT("Introduction arm=%s route=%u id=%d plant=%d meat=%d plastic=%d"),
                     Arm,C.Key,A.Id,A.Gut.Plant,A.Gut.Meat,A.Gut.Plastic);
@@ -110,8 +115,9 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
             if(!GrazerCount&&GrazerGone==INDEX_NONE)GrazerGone=Y;
             TestTrue(FString::Printf(TEXT("Introduction %s year %d conserves residents"),Arm,Y),
                 Valid&&In==Out&&(Y||Hunters==int(!Empty))&&(!Empty||(!Hunters&&!Kills)));
-            UE_LOG(LogTemp,Display,TEXT("Introduction arm=%s year=%d hunters=%d livingDescendants=%d occupied=%d grazers=%d kills=%d smallTransfers=%d hunterExtinctionYear=%d grazerExtinctionYear=%d"),
-                Arm,Y,Hunters,Descendants,Occupied,GrazerCount,Kills,In,HunterGone,GrazerGone);
+            if(Y>1&&Y!=5&&Y!=10&&Y!=50&&Y!=100)continue;
+            UE_LOG(LogTemp,Display,TEXT("Introduction arm=%s year=%d hunters=%d livingDescendants=%d occupied=%d grazers=%d kills=%d smallTransfers=%d hunterExtinctionYear=%d grazerExtinctionYear=%d landing=%d"),
+                Arm,Y,Hunters,Descendants,Occupied,GrazerCount,Kills,In,HunterGone,GrazerGone,Landing+1);
         }
     }
     // A century of the same ranges: elk and wolves alive per decade, and ranges with wolves left.

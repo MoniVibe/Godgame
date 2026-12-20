@@ -1,6 +1,7 @@
 #pragma once
 #include "Ecology.h"
 #include "Migration.h"
+#include "Matter.h"
 
 namespace Biosphere
 {
@@ -10,7 +11,7 @@ struct FMealProfile{float Protein,Water,Minerals,Trace;};
 struct FDietLaw
 {
     FMealProfile Leaves{.22f,.44f,.27f,.22f},Flesh{.53f,.33f,.21f,.24f};
-    FMealProfile Demand{.020f,.026f,.016f,.015f}; // per grazing interval
+    FMealProfile Demand{.050f,.070f,.045f,.040f}; // per grazing interval
     int Preferred=248,Alternative=40,Flexibility=80,Spread=18; // founder byte centres and half-width
     float Learn=.68f,Forget=.12f; // response per meal and decay per interval
     float BreadthCost=.055f,FlexCost=.025f; // fractional metabolic load
@@ -56,10 +57,15 @@ struct FDietLaw
     }
     // Return usable reference meals. Acclimation follows exposure, so the
     // current bite cannot benefit from what it teaches the gut.
-    float Eat(FDiet& G,bool Animal,float Meals)const{
+    float Eat(FDiet& G,bool Animal,float Meals,const Matter::FComposition* Tissue=nullptr)const{
         if(Meals<=0)return 0;
         const float Used=Meals*Efficiency(G,Animal);
-        const auto& P=Animal?Flesh:Leaves;
+        auto P=Animal?Flesh:Leaves;
+        if(Tissue){
+            // Resolve local uptake when the actual plant is known.
+            P.Minerals*=Tissue->Silica;
+            P.Trace*=.5f*(Tissue->Iron+Tissue->Sulfur);
+        }
         G.Protein=FMath::Min(1.f,G.Protein+Used*P.Protein);
         G.Water=FMath::Min(1.f,G.Water+Used*P.Water);
         G.Minerals=FMath::Min(1.f,G.Minerals+Used*P.Minerals);
