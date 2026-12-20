@@ -369,7 +369,7 @@ void FCrossing::SpaceHerd(const AGenesis& P,const FPassage& H) const
 bool FCrossing::TrailMember(const AGenesis& P,const FPassage& H,int Slot,FAnimal& Out)const
 {
     const auto& T=Life.Trail;
-    if(!T.Small.IsValidIndex(Slot)||!T.Small[Slot].Alive())return false;
+    if(!T.Small.IsValidIndex(Slot)||(!T.Small[Slot].Alive()&&T.Small[Slot].Food<=0))return false;
     if(H.Travellers.IsEmpty())SpaceHerd(P,H);
     const auto& Path=(T.Moves.IsEmpty()?H.Opening:T.Moves)[Slot];
     const auto& A=T.Small[Slot];
@@ -381,9 +381,10 @@ bool FCrossing::TrailMember(const AGenesis& P,const FPassage& H,int Slot,FAnimal
     const auto Facing=H.Forward*(RangeRules.WalkMps+Move.X)+Side*Move.Y;
     Out={D*(P.Radius()+Site.Height),FVector::VectorPlaneProject(Facing,D).GetSafeNormal(),Site.Zone,A.Hunter,
         A.Food,0,Web.MatureSeconds*FMath::Clamp(float(Life.Step-A.Born)/TrailLaw.MatureSteps,0.f,1.f),
-        float(FMath::Fmod(H.Distance+Move.Size()*T.Seconds,2.*UE_DOUBLE_PI)),uint32(A.Id)};
+        float(FMath::Fmod(H.Distance+Path.Velocity.Size()*FMath::Min(Path.Until,T.Seconds),2.*UE_DOUBLE_PI)),uint32(Path.Id)};
     Out.Soul=A.Soul;
-    Out.Activity=Move.IsNearlyZero()?EActivity::Explore:Path.Fleeing?EActivity::Flee:EActivity::Hunt;
+    Out.Activity=!A.Alive()?EActivity::Rest:Move.IsNearlyZero()?EActivity::Explore:Path.Fleeing?EActivity::Flee:EActivity::Hunt;
+    if(A.Alive())Planet::FTreeSites(P).Pass(Out.Position,Out.Heading,EncounterScale(Out));
     return true;
 }
 

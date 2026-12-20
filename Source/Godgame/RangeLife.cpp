@@ -249,7 +249,7 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year,con
     Herd.Reserve(Elk.Num());
     TArray<TPair<double,int>> Scramble; // grazing order keys when grass is short
     while(Step<Goal){
-        Trail.Pass(*this,Key,NurseryLaw.WindS+BiteRule.Windup);
+        Trail.Pass(*this,Key,NurseryLaw.WindS+Web.FeedDelayS);
         FRandomStream Dice(Key+uint32(++Step)*0x9e3779b9u);
         const double Capacity=Founders*R.StorageSteps;
         Grass=FMath::Min(Capacity,Grass+Capacity*R.Regrowth*(Cover()+R.SeedBank)*(1.-Cover())*(1.-R.SeedBank*Dry));
@@ -925,6 +925,10 @@ void AGenesis::RecordEncounter()
         if(A.Local()){
             if(!L.Trail.Small.IsValidIndex(A.PlotSlot))continue;
             auto& B=L.Trail.Small[A.PlotSlot];
+            if(!B.Alive()&&Trail.Moves[A.PlotSlot].Id==A.Slot){
+                B.Food=float(A.Meat);
+                continue;
+            }
             if(!B.Alive()||B.Id!=A.Slot)continue;
             Finish(A.PlotSlot,A);
             B.Damage=FMath::Max(B.Damage,float(1.-A.Trauma.Blood));
@@ -933,7 +937,7 @@ void AGenesis::RecordEncounter()
                 if(D.PackMember(A.LastAttacker))++L.Trail.PackKills;
                 else if(A.LastAttacker>=0)++L.Trail.OtherKills;
                 else ++L.Trail.Losses;
-                B.Id=0;B.Food=0;
+                B.Id=0;B.Food=float(A.Meat);
             }
             continue;
         }

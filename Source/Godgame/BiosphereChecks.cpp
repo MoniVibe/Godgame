@@ -38,10 +38,10 @@ bool FTrailCheck::RunTest(const FString& Params)
     auto Unwatched=Fresh,Removed=Fresh,Full=Fresh;
     for(auto& C:Removed.Tracks)C.Life.RemovePack();
     for(auto& C:Full.Tracks)C.Life.LocalFood=C.Life.Living(true);
-    const double End=Map.Epoch+(NurseryLaw.WindS+BiteRule.Windup)/TrailLaw.SecondsPerDay;
+    const double End=Map.Epoch+(NurseryLaw.WindS+Web.FeedDelayS)/TrailLaw.SecondsPerDay;
     Unwatched.Graze(End);Removed.Graze(End);Full.Graze(End);
     int Kills=0,Escaped=0,Warned=0,Sated=0,Absent=0,Named=0,Films=0,Contested=0;
-    bool Balanced=true,Contact=true;
+    bool Balanced=true,Contact=true,Handled=false;
     for(int I=0;I<Map.Tracks.Num();I++){
         const auto& C=Unwatched.Tracks[I];
         const auto& T=C.Life.Trail;
@@ -64,6 +64,16 @@ bool FTrailCheck::RunTest(const FString& Params)
             Contact&=FVector2D::Distance(M.At(Hit),T.Moves[M.Target].At(Hit))<=BiteRule.Reach+UE_KINDA_SMALL_NUMBER;
             if(J<T.Small.Num())continue;
             ++Named;
+            if(!Handled){
+                // Isolate the interval between a natural strike and feeding.
+                auto Copy=Fresh.Tracks[I].Life;
+                auto& U=Copy.Trail;
+                U.Pass(Copy,C.Key,Hit);
+                const bool Down=!U.Small[M.Target].Alive()&&U.Small[M.Target].Food>0&&U.Moves[J].Meal==M.Meal;
+                const double PaidBefore=U.PackMeals;
+                U.Pass(Copy,C.Key,Hit+Web.FeedDelayS);
+                Handled=Down&&U.Small[M.Target].Food==0&&U.PackMeals>PaidBefore&&Copy.Valid();
+            }
             const double Rate=RangeRules.GroundRate(H.Speed)*TrailLaw.SecondsPerDay;
             if((H.D|P.Poses[P.ActiveWorld].LocalSun)>NurseryLaw.Dark&&Hit/Rate>.65&&Hit/Rate<9&&Films++<8)
                 UE_LOG(LogTemp,Display,TEXT("Biosphere film birth=%u/%d target=%d hunter=%d hit=%.3fs daylight=%.2f"),
@@ -74,6 +84,7 @@ bool FTrailCheck::RunTest(const FString& Params)
         Kills,Sated,Absent,Escaped,Warned,Contested);
     TestTrue(TEXT("Hunger and presence matter, some prey escape"),Kills>0&&Named==Kills&&Sated<Kills&&Absent==0&&Escaped&&Warned);
     TestTrue(TEXT("Contested prey pay only one hunter at physical contact"),Contested&&Balanced&&Contact);
+    TestTrue(TEXT("Food is only available after handling a real carcass"),Handled);
     const auto File=FPaths::ProjectSavedDir()/TEXT("Automation")/FGuid::NewGuid().ToString()/TEXT("Trail.bin");
     auto Revisit=Fresh;
     Map.File=Revisit.File=File;
@@ -89,7 +100,7 @@ bool FTrailCheck::RunTest(const FString& Params)
             FAnimal A{};
             const bool Found=Route.TrailMember(P,H,I,A);
             const auto& B=Route.Life.Trail.Small[I];
-            if(Found!=B.Alive()||(Found&&(A.Id!=uint32(B.Id)||A.Hunter!=B.Hunter||A.Energy!=B.Food)))return false;
+            if(Found!=(B.Alive()||B.Food>0)||(Found&&((B.Alive()&&A.Id!=uint32(B.Id))||A.Hunter!=B.Hunter||A.Energy!=B.Food)))return false;
         }
     }
     TestTrue(TEXT("Watching, jumping and resuming yield identical deaths and meals"),
