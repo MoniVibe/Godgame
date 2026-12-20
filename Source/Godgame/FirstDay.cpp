@@ -137,16 +137,49 @@ int FFirstDay::Browse(const FSubject& A) const
     }
     return Chosen;
 }
-static bool ClearStep(const FFirstDay& Day,const FSubject& A,FDayCell Here,V Next)
+static bool ClearStep(const FFirstDay& Day,V From,FDayCell Here,V Next,FDayCell There)
 {
     const auto& R=NurseryLaw;
-    if(Day.Cell(Next).Depth>R.WadeM||
-       FMath::Abs(Day.Cell(Next).Z-Here.Z)>R.GradeLimit*R.CellM)return false;
+    if(There.Depth>R.WadeM||FMath::Abs(There.Z-Here.Z)>R.GradeLimit*R.CellM)return false;
+    const V Step=Next-From;
+    const double Len2=FMath::Max(UE_SMALL_NUMBER,Step.SizeSquared());
     for(const auto& B:Day.Blocks){
-        const double Gap=V::Distance(Next,B.Point);
-        if(Gap<B.Radius+R.ClearanceM&&Gap<V::Distance(A.At,B.Point))return false;
+        const V To=B.Point-From;
+        const double T=FMath::Clamp((To|Step)/Len2,0.,1.);
+        // Sweep the segment, allowing a body already inside to walk out.
+        if(T>0&&(To-Step*T).SizeSquared()<FMath::Square(B.Radius+R.ClearanceM))return false;
     }
     return true;
+}
+// Compare short traversable runs only when the direct run is cut or costly.
+// The existing stride still has to turn, and checks its actual endpoint below.
+static V RouteHeading(const FFirstDay& Day,const FSubject& A,FDayCell Here,V Dir,double Distance)
+{
+    const auto& R=NurseryLaw;
+    const double Horizon=FMath::Min(Distance,R.LookCells*R.CellM);
+    V Best=Dir;
+    double BestScore=-DBL_MAX;
+    for(int K:{0,1,-1,2,-2,3,-3}){
+        const V Heading=K?Dir.GetRotated(A.SteerSide*K*R.SlideAngle):Dir;
+        V From=A.At;
+        auto Ground=Here;
+        double Run=0,Drag=0;
+        for(int I=1;I<=R.LookCells&&Run<Horizon;I++){
+            const double Length=FMath::Min(I*R.CellM,Horizon);
+            const V Next=A.At+Heading*Length;
+            const auto There=Day.Cell(Next);
+            if(!ClearStep(Day,From,Ground,Next,There))break;
+            Drag+=R.SlopeCost*FMath::Max(0.,There.Z-Ground.Z)/R.CellM+There.Depth/R.WadeM;
+            Ground=There;From=Next;Run=Length;
+        }
+        if(!K&&Run==Horizon&&Drag<=R.RouteDrag)return Dir;
+        if(Run<=0)continue;
+        const double Cover=(A.Act==EAct::Run||A.Act==EAct::Creep)?Day.CoverAt(From):0.;
+        const double Score=Run/R.CellM*(1.+(Heading|Dir))-Drag+
+            R.RouteCover*Cover+R.RouteTurn*(Heading|A.Facing);
+        if(Score>BestScore){Best=Heading;BestScore=Score;}
+    }
+    return Best;
 }
 void FFirstDay::Move(FSubject& A,V Goal,double Speed)
 {
@@ -157,6 +190,8 @@ void FFirstDay::Move(FSubject& A,V Goal,double Speed)
     V Dir=Delta/D;
     const auto Here=Cell(A.At);
     const bool Sprint=A.Act==EAct::Charge||A.Act==EAct::Run||A.Act==EAct::Rescue||A.Act==EAct::Flank||A.Act==EAct::Stalk;
+    if(Sprint||A.Act==EAct::Creep||(A.Act==EAct::Search&&Speed>R.Walk))
+        Dir=RouteHeading(*this,A,Here,Dir,D);
     if(Sprint&&Speed>R.Walk&&A.Wind>=FocusLaw.LowWind)
         Speed*=1.+FocusLaw.SpeedGain*A.Focus.Spend(EEffort::Stride,R.Step*FocusLaw.TravelPerS,StrideFuel(A.Food,A.Gut));
     const double Pace=Speed*A.Trauma.Pace()*(1.-A.Debt*R.FatigueDrag)*A.Body.Walk;
@@ -175,7 +210,7 @@ void FFirstDay::Move(FSubject& A,V Goal,double Speed)
         const double Travel=FMath::Min(D,Mps*R.Step);
         const V Heading=Velocity/Mps;
         const V Next=A.At+Heading*Travel;
-        if(!ClearStep(*this,A,Here,Next))continue;
+        if(!ClearStep(*this,A.At,Here,Next,Cell(Next)))continue;
         // Keep adults from converging on the same point at a plant. A young
         // and the mother keeping it stay close instead.
         if(!A.Local()&&A.Jaw==0&&A.Mother<0&&A.Ward<0){
@@ -481,7 +516,7 @@ void FFirstDay::ResolveContacts()
         if((Charge||Hit.Type==EImpact::Blunt)&&B.Grip<0){
             const double Push=FMath::Min(R.CellM,Fluid.KnockMps*Fluid.FlinchS*Wound*Leverage);
             const auto Next=B.At+Toward*Push;
-            if(ClearStep(*this,B,Cell(B.At),Next))B.At=Next;
+            if(ClearStep(*this,B.At,Cell(B.At),Next,Cell(Next)))B.At=Next;
         }
         B.LastAttacker=I;
         if(Critical){
@@ -660,9 +695,7 @@ void FFirstDay::Step(double Sun)
             W.Quarry=Choice;W.LastKnown=B.At;W.Trace=R.TraceS;
             W.Course=W.Seen?B.Facing*B.LastSpeed:V::ZeroVector;
         }else{
-            const bool Gone=W.Quarry>=0&&(Life[W.Quarry].Grip>=0||
-                (Life[W.Quarry].Act==EAct::Dead&&Life[W.Quarry].Meat<=0));
-            W.Trace=Gone?0.:FMath::Max(0.,W.Trace-Dt);
+            W.Trace=FMath::Max(0.,W.Trace-Dt);
             if(W.Trace<=0)W.Quarry=-1;
         }
     }
@@ -726,8 +759,8 @@ void FFirstDay::Step(double Sun)
         }
         // A nearby packmate can call the other back to a meal even when live
         // prey is still in sight. Share the location, never copy the food.
-        const bool Dinner=Mate.Act==EAct::Feed&&Mate.Quarry>=0&&Life[Mate.Quarry].Meat>0;
-        if(NearbyMate&&Mate.Grip<0&&Mate.Quarry>=0&&Life[Mate.Quarry].Grip<0&&
+        const bool Dinner=Mate.Act==EAct::Feed;
+        if(NearbyMate&&Mate.Grip<0&&Mate.Quarry>=0&&
            ((Dinner&&W.Quarry!=Mate.Quarry)||((Mate.Seen||Mate.Heard)&&W.Trace<=0))){
             W.Seen=W.Heard=false;
             W.Trace=R.TraceS;W.LastKnown=Mate.LastKnown;W.Course=Mate.Course;W.Quarry=Mate.Quarry;++Calls;
@@ -761,7 +794,7 @@ void FFirstDay::Step(double Sun)
             continue;
         }
         auto& Prey=Life[W.Quarry];
-        if(Distance(W,Prey)<R.ReachM&&Prey.Meat>0){
+        if((W.Seen||W.Heard)&&Distance(W,Prey)<R.ReachM&&Prey.Meat>0){
             Do(W,EAct::Feed,W.Quarry);
             const float Efficiency=DietLaw.Efficiency(W.Gut,true);
             if(Efficiency<=0){W.Quarry=INDEX_NONE;continue;}
@@ -773,7 +806,7 @@ void FFirstDay::Step(double Sun)
             if(W.Food>=R.Full||Prey.Meat<=0)Do(W,EAct::Watch);
             continue;
         }
-        if(Prey.Meat>0){
+        if((W.Seen||W.Heard)&&Prey.Meat>0){
             Do(W,EAct::Stalk,W.Quarry);
             Move(W,W.LastKnown,R.Walk);
             continue;
@@ -1037,7 +1070,7 @@ void FFirstDay::Step(double Sun)
         auto& W=Life[I];
         if(W.Busy()||(W.Act!=EAct::Stalk&&W.Act!=EAct::Flank)||W.Quarry<0)continue;
         auto& Prey=Life[W.Quarry];
-        if(Prey.Act==EAct::Dead)continue;
+        if(!Visible(W,Prey,Range)||Prey.Act==EAct::Dead)continue;
         const int MateId=Partner(I);
         const auto& Mate=Life[MateId];
         const bool Supported=MateId!=I&&Mate.Quarry==W.Quarry&&Distance(Mate,Prey)<R.SupportM&&
@@ -1059,7 +1092,7 @@ void FFirstDay::Step(double Sun)
             }
         }
         const double Reach=Prey.Local()?SmallBiteM(W.Scale,Prey.Scale):BiteRule.Reach;
-        if(Gap<=Reach&&(FacingNow(I)|(Prey.At-W.At))>=0&&Visible(W,Prey,Range))
+        if(Gap<=Reach&&(FacingNow(I)|(Prey.At-W.At))>=0)
             BeginContact(I,W.Quarry,FMath::Max(0.,W.Speed-Prey.Speed));
     }
     for(int I=0;I<Count;I++){
