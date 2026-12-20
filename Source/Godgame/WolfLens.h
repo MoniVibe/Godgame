@@ -28,6 +28,7 @@ struct FTrailScope
 struct FWolfLens
 {
     FTrailScope Scope;
+    int RateIndex=0;
     uint64 Focus=0;
     FWolfStory Wolf;
     TArray<uint64> Children,Living,Back;
@@ -51,6 +52,7 @@ struct FWolfLens
 };
 struct FWolfViewLaw
 {
+    double SecondsPerRealSecond[3]={1.,60.,3600.};
     int BackLimit=64,Rows=4; // recent selections and visible relatives
     double NearM=2.8,FarM=18.; // close camera height
     double OrbitDegPerS=80.,StickDeadZone=.18;

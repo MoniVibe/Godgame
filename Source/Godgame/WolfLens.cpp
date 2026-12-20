@@ -259,6 +259,12 @@ bool AGenesis::WolfAction(FKey Input)
     auto& Lens=*WolfLens;
     auto& Map=*Migration;
     auto& Scope=Lens.Scope;
+    if(Input==EKeys::Hyphen||Input==EKeys::Equals){
+        if(Lens.Finding||AnnualView)return false;
+        Lens.RateIndex=FMath::Clamp(Lens.RateIndex+(Input==EKeys::Equals?1:-1),0,
+            int(UE_ARRAY_COUNT(WolfViewLaw.SecondsPerRealSecond))-1);
+        return true;
+    }
     auto Reframe=[&](){
         Lens.DetourDeg=0.;
         AnnualView=false;Light=Poses[ActiveWorld].LocalSun;
@@ -392,6 +398,7 @@ void AGenesis::TickWolf(APlayerController& PC,float Dt)
     if(!Migration||!Migration->Tracks.IsValidIndex(Follow)){WolfLens.Reset();return;}
     const auto Press=[&](FKey K){return UIPressed(PC,K);};
     for(const auto& K:{EKeys::Escape,EKeys::L,EKeys::E,EKeys::G,EKeys::Enter,EKeys::BackSpace,EKeys::Period,
+         EKeys::Hyphen,EKeys::Equals,
          EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine,EKeys::Zero,
          EKeys::Left,EKeys::Right,EKeys::X,EKeys::M,EKeys::B,EKeys::N,EKeys::Up,EKeys::Down,EKeys::Tab,EKeys::U,EKeys::T,EKeys::F,EKeys::P,EKeys::SpaceBar})
         if(Press(K)){WolfAction(K);return;}

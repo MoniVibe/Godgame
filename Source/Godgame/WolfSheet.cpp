@@ -51,6 +51,21 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
         UI.Text(Label,X+Offset,Y,Theme.Body,Color,0,Span-Offset);
     };
 
+    const bool CloseClock=!AnnualView&&!Lens.Finding;
+    const float Extra=CloseClock?42.f:0.f;
+    const int64 Elapsed=FMath::RoundToInt64((Migration->Through-Migration->Epoch)*TrailLaw.SecondsPerDay);
+    const int InDay=int(Elapsed%int64(TrailLaw.SecondsPerDay));
+    const FString Time=FString::Printf(TEXT("%lldd  %02d:%02d:%02d"),Elapsed/int64(TrailLaw.SecondsPerDay),
+        InDay/3600,InDay/60%60,InDay%60);
+    auto RateRow=[&](float Y){
+        const float X=Right+Inset;
+        Button(EKeys::Hyphen,X,Y,38,TEXT("-"),TEXT(""));
+        Button(EKeys::Equals,X+TextW-30,Y,38,TEXT("="),TEXT(""));
+        const double Rate=Law.SecondsPerRealSecond[Lens.RateIndex];
+        const auto Label=Rate>=3600?FString::Printf(TEXT("%.0f hour / s"),Rate/3600):
+            Rate>=60?FString::Printf(TEXT("%.0f min / s"),Rate/60):FString::Printf(TEXT("%.0f sec / s"),Rate);
+        UI.Text(Label,X+TextW*.5f,Y,Theme.Body,Aqua,.5f,TextW-80);
+    };
     const auto& Scope=Lens.Scope;
     if(Migration->Tracks.IsValidIndex(Scope.Track)){
         const auto& Ground=Migration->Tracks[Scope.Track];
@@ -164,7 +179,11 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
         Chart(Pad+248,TEXT("Stride    /    short to long"),Initial.Stride,Now.Stride,Slot<0?-1:FTrailCensus::Band(Trail.Small[Slot].Stride));
         UI.Text(TEXT("Bars now   /   ticks at opening"),X,Pad+359,Theme.Small,Slate,0,TextW);
         const float Y=Pad+386+Law.Gap;
-        UI.Card(Right,Y,Width,198,Aqua);
+        UI.Card(Right,Y,Width,CloseClock?276:198,Aqua);
+        if(CloseClock){
+            UI.Text(Time,X,Y+209,Theme.Body,Gold,0,TextW);
+            RateRow(Y+247);
+        }
         UI.Text(FString::Printf(TEXT("RANGE TOTALS   /   Sun %+.2f"),Trail.Season),X,Y+25,Theme.Caption,Aqua,0,TextW);
         UI.Text(FString::Printf(TEXT("%d arrivals    /    %d departures"),Trail.Arrivals,Trail.Departures),X,Y+147,Theme.Small,Aqua,0,TextW);
         UI.Text(FString::Printf(TEXT("%d gifts    /    %d returns"),Trail.Gifts,Trail.Returns),X,Y+56,Theme.Body,Ivory,0,TextW);
@@ -251,7 +270,7 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
             Moving+=Elk.Fleeing;
         }
         if(!Lens.Finding){
-            const float Y=Pad+((!Lens.Message.IsEmpty()||Lens.LastNumber)?178:114);
+            const float Y=Pad+((!Lens.Message.IsEmpty()||Lens.LastNumber)?178:114)+Extra;
             UI.Card(Right,Y,Width,205,Aqua);
             UI.Text(TEXT("HERD RESPONSE"),Right+Inset,Y+23,Theme.Caption,Aqua);
             UI.Text(Nearest==DBL_MAX?FString(TEXT("No elk")):FString::Printf(TEXT("Nearest  %.1f m"),Nearest),
@@ -330,8 +349,10 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
         UI.Text(State,Left+TextW,Y,Theme.Small,K.Died>=0?Rose:Ivory,1,TextW*.34f);
     }
     UI.Text(Lens.Partial?TEXT("Earlier records incomplete"):Lens.Descendants?TEXT("Closest generation first"):TEXT("Oldest first"),Left,FamilyY+Rows+134,Theme.Small,Slate,0,TextW);
-    UI.Card(Right,Top,Width,100,Gold);
-    UI.Text(FString::Printf(TEXT("YEAR  %.1f    /    %s"),double(L.Step)/Pasture.StepsPerYear,ClockPaused||Lens.Finding?TEXT("PAUSED"):TEXT("LIVE")),Right+Inset,Top+25,Theme.Caption,Gold,0,TextW);
+    UI.Card(Right,Top,Width,100+Extra,Gold);
+    const FString Stamp=CloseClock?Time:FString::Printf(TEXT("YEAR  %.1f"),double(L.Step)/Pasture.StepsPerYear);
+    UI.Text(Stamp+(ClockPaused||Lens.Finding?TEXT("   /   PAUSED"):TimeRate<0?TEXT("   /   REVERSE"):TEXT("   /   LIVE")),Right+Inset,Top+25,Theme.Caption,Gold,0,TextW);
+    if(CloseClock)RateRow(Top+108);
     Button(EKeys::SpaceBar,Right+Inset,Top+64,TextW*.54f,TEXT("Space"),TEXT("Next year"));
     Button(EKeys::U,Right+Inset+TextW*.55f,Top+64,TextW*.45f,TEXT("U"),AnnualView?TEXT("Close"):TEXT("Survey"),Animal!=nullptr);
     if(Lens.Finding){
@@ -345,8 +366,8 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
     }else{
         if(!Lens.Message.IsEmpty()||Lens.LastNumber){
             const auto Notice=Lens.Message.IsEmpty()?FString::Printf(TEXT("N   /   Next match for #%u"),Lens.LastNumber):Lens.Message;
-            UI.Card(Right,Top+114,Width,50,Aqua);
-            UI.Text(Notice,Right+Inset,Top+139,Theme.Body,Ivory,0,TextW);UI.Action(Right,Top+114,Width,50,EKeys::N);
+            UI.Card(Right,Top+114+Extra,Width,50,Aqua);
+            UI.Text(Notice,Right+Inset,Top+139+Extra,Theme.Body,Ivory,0,TextW);UI.Action(Right,Top+114+Extra,Width,50,EKeys::N);
         }
         UI.Card(Right,UI.H-194,Width,56,Aqua);
         Button(EKeys::E,Right+Inset,UI.H-166,TextW,TEXT("E"),TEXT("Evolution   /   trail life"));
