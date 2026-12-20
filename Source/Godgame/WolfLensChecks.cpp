@@ -75,8 +75,10 @@ bool FWolfLensCheck::RunTest(const FString& Params)
                 }else ++Quiet;
             }
             if(!Removed)for(int J=0;J<Route.Life.Wolves.Num();J++){
+                const auto& Animal=Route.Life.Wolves[J];
+                if(!Animal.Alive()||Route.Life.Step-Animal.Born<Pasture.AdultSteps)continue;
                 const auto& W=Group[Route.Members+J];
-                const bool Hunt=Route.Life.WillHunt(Route.Life.Wolves[J]);
+                const bool Hunt=Route.Life.WillHunt(Animal);
                 double Gap=DBL_MAX;
                 for(int I=0;I<Route.Members;I++)Gap=FMath::Min(Gap,FVector::Dist(W.Position,Group[I].Position));
                 if(Hunt){Nearest=FMath::Min(Nearest,Gap);++Approached;}
@@ -91,7 +93,7 @@ bool FWolfLensCheck::RunTest(const FString& Params)
     UE_LOG(LogTemp,Display,TEXT("WolfLens herd saw=%d heard=%d relay=%d fled=%d quiet=%d hunting=%d nearest_m=%.2f resting=%d rest_min_m=%.2f"),
         Seen,Heard,Relayed,Fled,Quiet,Approached,Nearest,Rested,RestGap);
     TestTrue(TEXT("Direct alarms, local warnings and untouched grazers coexist"),Local&&Seen&&Heard&&Relayed&&Fled&&Quiet>Seen+Heard+Relayed);
-    TestTrue(TEXT("Non-hunters leave more space than pursuing wolves"),Rested&&Approached&&Nearest<RestGap&&RestGap>=NurseryLaw.WatchM);
+    TestTrue(TEXT("Resting adults leave more space than pursuing adults"),Rested&&Approached&&Nearest<RestGap&&RestGap>=NurseryLaw.WatchM);
     TestTrue(TEXT("A silent approach behind the herd is hidden outside contact"),!InSightArc(NurseryLaw.AlertM,-NurseryLaw.AlertM,NurseryLaw.ElkArc)&&
         HearingDistance(0.)==0.&&HearingDistance(RangeRules.WalkMps)>NurseryLaw.ContactM);
     auto Roster=[](FRangeMap& M){
@@ -120,33 +122,97 @@ bool FWolfLensCheck::RunTest(const FString& Params)
         const auto Animal=C.Member(P,Map.Locate(P,P.Follow),C.Members+P.FollowedWolfSlot());
         return FVector::Dist(Animal.Position.GetSafeNormal(),P.Axis)*P.Radius()<2.*VitalLaw.CameraM;
     };
-    // The birth number is only unique within the home range. This is a
-    // recorded Haven family, not a seeded actor or an injected litter.
-    constexpr uint64 Father=(uint64(89064948)<<32)|233;
-    constexpr uint64 Pup=(uint64(82883510)<<32)|587;
+    // Look ahead on the same Haven survey. Read the raw arrival and litter
+    // records independently of the family browser, then replay with the camera.
+    // Require a second birth with the same number so Find must cycle matches.
+    uint64 Father=0,Pup=0;
+    int Born=0,Moved=0,LitterYear=0;
+    {
+        auto Preview=Control;
+        auto HasEarlierMatch=[&](const FNatalTrail& Arrival){
+            for(const auto& Other:Preview.Tracks){
+                if(Other.Key==Arrival.Home)break;
+                FWolfStory Match;
+                if(Preview.WolfStory((uint64(Other.Key)<<32)|uint32(Arrival.Native),Match))return true;
+            }
+            return false;
+        };
+        for(int Y=1;Y<=12&&!Father;Y++){
+            Preview.Graze(Preview.Epoch+Y*Preview.Year);
+            for(const auto& C:Preview.Tracks){
+                const auto& L=C.Life;
+                for(const auto& Arrival:L.Abroad){
+                    const int Slot=L.Index(true,Arrival.Local);
+                    if(Slot==INDEX_NONE||!L.Wolves[Slot].Male||L.Wolves[Slot].Born<=0)continue;
+                    const int Child=L.Wolves.IndexOfByPredicate([&](const auto& W){
+                        return W.Alive()&&W.Born==L.Step&&W.Sire==Arrival.Local;
+                    });
+                    if(Child==INDEX_NONE||!HasEarlierMatch(Arrival))continue;
+                    Father=C.WolfKey(Slot);
+                    Pup=C.WolfKey(Child);
+                    Born=L.Wolves[Slot].Born;
+                    Moved=Arrival.Moved;
+                    LitterYear=Y;
+                    break;
+                }
+                if(Father)break;
+            }
+        }
+    }
+    if(!TestTrue(TEXT("A migrant with an ambiguous birth number sires a litter in twelve years"),Father&&Pup))return false;
     if(!TestTrue(TEXT("Enter from the migration view"),P.WatchWolf()&&P.WolfLens&&Following(P.WolfLens->Focus))||
-       !Same()||!StepYear())return false;
-    if(!TestTrue(TEXT("Choose the year-one pup before dispersal"),P.WatchWolf(Father)&&Following(Father)))return false;
+       !Same())return false;
+    while(Years*Pasture.StepsPerYear<Born)if(!StepYear())return false;
+    if(!TestTrue(TEXT("Choose the newborn before dispersal"),P.WatchWolf(Father)&&Following(Father)))return false;
     const auto Birth=P.WolfLens->Wolf;
-    if(!TestTrue(TEXT("Birth range and local identity"),Birth.Home==Birth.Track&&Birth.LocalId==233&&Birth.Moved==INDEX_NONE))return false;
-    for(int Y=2;Y<=4;Y++){
+    if(!TestTrue(TEXT("Birth range and local identity"),Birth.Home==Birth.Track&&Birth.Born==Born&&Birth.Mother&&Birth.Sire&&
+        Birth.Male&&Birth.LocalId==int(uint32(Father))&&Birth.Moved==INDEX_NONE))return false;
+    // Change only age on a copy of the birth cohort with an empty cache.
+    // Eligibility must open the choice without prescribing a particular soul's answer.
+    int Newborns=0,TooSoon=0,EligibleHunters=0;
+    for(const auto& C:Control.Tracks){
+        auto Hungry=C.Life;
+        Hungry.LocalFood=0.;
+        for(const auto& W:Hungry.Wolves)if(W.Alive()&&W.Born==Born){
+            ++Newborns;
+            Hungry.Step=Born;
+            TooSoon+=Hungry.WillHunt(W);
+            Hungry.Step=Born+HuntLaw.FirstHuntSteps-1;
+            TooSoon+=Hungry.WillHunt(W);
+            ++Hungry.Step;
+            EligibleHunters+=Hungry.WillHunt(W);
+        }
+    }
+    UE_LOG(LogTemp,Display,TEXT("WolfLens birthStep=%d cohort=%d firstHuntSteps=%d premature=%d atThreshold=%d"),
+        Born,Newborns,int(HuntLaw.FirstHuntSteps),TooSoon,EligibleHunters);
+    if(!TestTrue(TEXT("Hungry pups cannot hunt until hunting age, when some do"),
+        Birth.Born==P.WolfLens->Step&&Newborns>0&&TooSoon==0&&EligibleHunters>0))return false;
+    while(Years<LitterYear){
         if(!StepYear()||!TestTrue(TEXT("Camera follows the birth identity across ranges"),Following(Father)))return false;
     }
     const auto Adult=P.WolfLens->Wolf;
     if(!TestTrue(TEXT("Arrival inherited the same parents, soul and birth identity"),
-        Birth.Home==Adult.Home&&Adult.Track!=Adult.Home&&Adult.Moved==3*Pasture.StepsPerYear&&
+        Birth.Home==Adult.Home&&Adult.Track!=Adult.Home&&Adult.Born==Born&&Adult.Moved==Moved&&
+        Moved-Born>=Pasture.AdultSteps&&Moved<LitterYear*Pasture.StepsPerYear&&
         Adult.Mother==Birth.Mother&&Adult.Sire==Birth.Sire&&Adult.Bold==Birth.Bold&&Adult.Male==Birth.Male&&
         Map.Tracks[Adult.Track].Key==uint32(Pup>>32)&&P.WolfLens->Children.Contains(Pup)))return false;
 
-    if(!Press(EKeys::Right)||!Press(EKeys::G)||!Press(EKeys::Two)||!Press(EKeys::Three)||!Press(EKeys::Three)||!Press(EKeys::Enter))return false;
+    auto TypeNumber=[&](int Value){
+        const FKey Digits[]={EKeys::Zero,EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,
+                             EKeys::Five,EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine};
+        for(TCHAR Digit:FString::FromInt(Value))if(!Press(Digits[Digit-'0']))return false;
+        return true;
+    };
+    if(!Press(EKeys::Right)||!Press(EKeys::G)||!TypeNumber(Birth.LocalId)||!Press(EKeys::Enter))return false;
     int NextMatches=0;
     while(P.WolfLens->Focus!=Father&&NextMatches<Map.Tracks.Num()){
-        if(!Press(EKeys::N))return false;
+        if(!TestTrue(TEXT("Find matches the same number in another range"),uint32(P.WolfLens->Focus)==uint32(Father))||
+           !Press(EKeys::N))return false;
         ++NextMatches;
     }
-    if(!TestTrue(TEXT("Find resolves the home range, not a repeated birth number"),Following(Father)))return false;
-    for(const auto& Key:{EKeys::Left,EKeys::G,EKeys::Three,EKeys::Two,EKeys::Period,EKeys::Two,EKeys::Three,EKeys::Three,EKeys::Enter})
-        if(!Press(Key))return false;
+    if(!TestTrue(TEXT("Find cycles to the correct birth range"),NextMatches>0&&Following(Father)))return false;
+    if(!Press(EKeys::Left)||!Press(EKeys::G)||!TypeNumber(Birth.Home+1)||!Press(EKeys::Period)||
+       !TypeNumber(Birth.LocalId)||!Press(EKeys::Enter))return false;
     if(!TestTrue(TEXT("Exact range and number resolve the migrant"),Following(Father)))return false;
     const FVector SideView=P.Axis;
     P.WolfLens->OrbitDeg=90.;P.TrackMigration(-1);
@@ -156,11 +222,12 @@ bool FWolfLensCheck::RunTest(const FString& Params)
         Adult.LocalId,Adult.Moved/Pasture.StepsPerYear,P.WolfLens->Children.Num(),P.WolfLens->Living.Num(),NextMatches);
     if(!Press(EKeys::Tab)||!TestTrue(TEXT("Living offspring tab"),P.WolfLens->Descendants&&P.WolfLens->List().Contains(Pup)))return false;
     const int Index=P.WolfLens->List().IndexOfByKey(Pup);
+    if(!Index&&(!Press(EKeys::Down)||!Press(EKeys::Up)))return false;
     for(int I=0;I<Index;I++)if(!Press(EKeys::Down))return false;
     const int Row=P.WolfLens->Cursor-P.WolfLens->PageStart;
     if(!TestTrue(TEXT("Displayed row matches the selected child"),
         P.WolfLens->Page.IsValidIndex(Row)&&P.WolfLens->Page[Row].Key==Pup))return false;
-    if(!Press(EKeys::Enter)||!TestTrue(TEXT("Follow child 587"),Following(Pup)&&P.WolfLens->Wolf.Sire==Father))return false;
+    if(!Press(EKeys::Enter)||!TestTrue(TEXT("Follow the selected child"),Following(Pup)&&P.WolfLens->Wolf.Sire==Father))return false;
     const uint64 Mother=P.WolfLens->Wolf.Mother;
     if(!Press(EKeys::Two)||!TestTrue(TEXT("Sire leads to the migrant"),Following(Father))||
        !Press(EKeys::B)||!TestTrue(TEXT("Back to the pup"),Following(Pup))||

@@ -50,6 +50,7 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
         UI.Text(Label,X+Offset,Y,Theme.Body,Color,0,Span-Offset);
     };
 
+    FString HuntStatus;
     if(Animal&&!AnnualView){
         const auto Hike=Migration->Locate(*this,Follow);
         const auto Cam=Camera->GetActorQuat();
@@ -81,6 +82,18 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
         }
         Mark(S.Slot,true);
         const auto Wolf=Route.Member(*this,Hike,Route.Members+S.Slot);
+        const auto& Trail=L.Trail;
+        const auto& Moves=Trail.Moves.IsEmpty()?Hike.Opening:Trail.Moves;
+        const int Index=Trail.Small.Num()+S.Slot;
+        if(Moves.IsValidIndex(Index)&&Moves[Index].Id==Animal->Id){
+            const auto& Move=Moves[Index];
+            if(Move.Meal>0)HuntStatus=FString::Printf(TEXT("Caught prey #%d"),Move.Meal);
+            else if(Trail.Seconds<Move.Until&&Trail.Small.IsValidIndex(Move.Target)){
+                const auto& Prey=Trail.Small[Move.Target];
+                if(Prey.Alive()&&Moves[Move.Target].Id==Prey.Id)
+                    HuntStatus=FString::Printf(TEXT("Chasing %s #%d"),Prey.Hunter?TEXT("fox"):TEXT("hare"),Prey.Id);
+            }
+        }
         int Seen=0,Heard=0,Relayed=0,Moving=0;
         double Nearest=DBL_MAX;
         for(int I=0;I<Route.Members;I++)if(Route.Present(I)){
@@ -127,7 +140,9 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
         UI.Line(Middle,Top+219,Tip,Top+219,Gold,4);UI.Line(Middle,Top+213,Middle,Top+225,Ivory,1);
         if(Animal){
             const float Hunger=float(L.Hunger(*Animal));
-            UI.Text(L.WillHunt(*Animal)?TEXT("Inclined to hunt"):TEXT("Inclined to rest"),Left,Top+259,Theme.Body,Aqua,0,TextW*.54f);
+            if(Age<HuntLaw.FirstHuntSteps)HuntStatus=TEXT("Pup");
+            else if(HuntStatus.IsEmpty())HuntStatus=L.WillHunt(*Animal)?TEXT("Inclined to hunt"):TEXT("Inclined to rest");
+            UI.Text(HuntStatus,Left,Top+259,Theme.Body,Aqua,0,TextW*.54f);
             UI.Text(FString::Printf(TEXT("Hunger  %.0f%%"),Hunger*100.f),Left+TextW,Top+259,Theme.Small,Ivory,1,TextW*.44f);
             UI.Bar(Left,Top+282,TextW,Hunger,Gold);
         }else UI.Text(TEXT("Last range shown   /   no live marker"),Left,Top+266,Theme.Small,Slate,0,TextW);

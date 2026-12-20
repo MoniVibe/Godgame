@@ -1212,7 +1212,8 @@ void AGenesis::RenderLife()
     const double Slope=FMath::Tan(FMath::DegreesToRadians(Camera->GetCameraComponent()->FieldOfView*.5));
     int Cursor=0;
     for(int I=0;I<State.Animals.Num();I++){
-        if(DayWatch&&DayWatch->AnimalIndex.IsValidIndex(I)&&DayWatch->AnimalIndex[I]>=0)continue;
+        // A settled encounter indexes the range residents, not the shore or sky in this plot.
+        if(DayWatch&&(!Migration||Migration->Year<=0)&&DayWatch->AnimalIndex.IsValidIndex(I)&&DayWatch->AnimalIndex[I]>=0)continue;
         auto A=State.Animals[I];
         // Use horizontal FOV only. Leave room for a wing, a wake, and
         // interpolated motion around the edge of the viewport.
@@ -1415,13 +1416,19 @@ void AGenesis::RenderMigration()
             const auto* Actor=DayWatch&&!Den?&DayWatch->Now.Life[Id]:nullptr;
             auto& Batch=Actor&&Actor->Act==EAct::Creep&&Camera?Veil:Solid;
             if(Actor&&Actor->Local()){
-                if(Plot&&Plot->Now.Animals.IsValidIndex(Actor->PlotSlot)&&
-                    (Actor->Act!=EAct::Dead||Actor->Meat>0)){
-                    auto Small=Plot->Now.Animals[Actor->PlotSlot];
-                    Small.Position=A.Position;Small.Heading=A.Forward;Small.Stride=Actor->Stride;
-                    Small.Rest=Actor->Speed>0?0.f:1.f;
-                    DrawSmall(Batch,Small,Foot,Actor->Scale,Actor->Trauma.State()>=EAwareness::Unconscious);
+                if(Actor->Act==EAct::Dead&&Actor->Meat<=0)continue;
+                FAnimal Small{};
+                if(Migration->Year>0){
+                    if(!Route.TrailMember(*this,H,Actor->PlotSlot,Small)||Small.Id!=uint32(Actor->Slot))continue;
+                    Small.Activity=Actor->Speed>0?EActivity::Explore:
+                        Actor->Act==EAct::Feed||Actor->Act==EAct::Graze?EActivity::Feed:EActivity::Rest;
+                }else{
+                    if(!Plot||!Plot->Now.Animals.IsValidIndex(Actor->PlotSlot))continue;
+                    Small=Plot->Now.Animals[Actor->PlotSlot];
                 }
+                Small.Position=A.Position;Small.Heading=A.Forward;Small.Stride=Actor->Stride;
+                Small.Rest=Actor->Speed>0?0.f:1.f;
+                DrawSmall(Batch,Small,Foot,Actor->Scale,Actor->Trauma.State()>=EAwareness::Unconscious);
                 continue;
             }
             const double View=FVector::Dist(A.Position,EyeMetres);
@@ -1706,7 +1713,10 @@ void AGenesis::RenderMigration()
     };
     const int Wolves=R.PackCount*R.PackSize;
     double GroundCover=1.;
-    if(DayWatch)Draw(Migration->Tracks[Follow],FPassage{},0,Den?Den->Models():DayWatch->Now.Count);
+    if(DayWatch){
+        const auto H=!Den&&Migration->Year>0?Migration->Locate(*this,Follow):FPassage{};
+        Draw(Migration->Tracks[Follow],H,0,Den?Den->Models():DayWatch->Now.Count);
+    }
     else if(Branch)Draw(Branch->Stock.Corridor,FPassage{},0,Duel?2:1);
     else for(int I=0;I<Migration->Tracks.Num();I++){
         if(Migration->Winter&&Migration->Winter->River&&Migration->Winter->River->Route!=I)continue;
@@ -1721,6 +1731,17 @@ void AGenesis::RenderMigration()
         }else{
             GroundCover=FMath::Min(GroundCover,Route.Life.Cover());
             Draw(Route,H,0,Route.Members+Wolves);
+            if(Migration->Year>0&&Altitude<=R.DetailM){
+                const auto& Trail=Route.Life.Trail;
+                for(int Slot=0;Slot<Trail.Small.Num();Slot++){
+                    FAnimal Small{};
+                    if(!Route.TrailMember(*this,H,Slot,Small))continue;
+                    const double Gap2=FVector::DistSquared(Small.Position,EyeMetres);
+                    if(Gap2>FMath::Square(R.DetailM))continue;
+                    Solid.CompactBuds=Gap2>FMath::Square(R.DetailM*.5);
+                    DrawSmall(Solid,Small,Foot,EncounterScale(Small),false,0.,ReducedMotion?0.:Trail.Seconds);
+                }
+            }
         }
     }
     if(!Migration->Winter&&!DayWatch&&!Branch&&Forest&&Forest->Now.Herd.Count>0){
