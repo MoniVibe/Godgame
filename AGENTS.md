@@ -1,6 +1,6 @@
 # Godgame guide for agents
 
-Unreal Engine 5.8, C++, one module in `Source/Godgame`. `README.md` is the running record of every feature, its controls and its measured results. This file holds the vision and the laws; change them here only.
+Unreal Engine 5.8, C++, one module in `Source/Godgame`. `README.md` is the running record of every feature, its controls and its measured results. This file holds the vision and the laws; change them here only. `HANDOFF.md` holds where the work stands, what is in flight, what comes next and who has custody of each lane.
 
 ## What the game is (owner, 2026-12-19)
 
