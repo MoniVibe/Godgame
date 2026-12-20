@@ -231,6 +231,10 @@ bool AGenesis::WolfAction(FKey Input)
             Lens.ReadPage(Map);Lens.Message.Reset();return true;
         }
         Target=Lens.List()[Lens.Cursor];
+    }else if(Input==EKeys::F){
+        const int Next=Map.Tracks[Follow].Life.Step+1;
+        SetDay(Map.Epoch+Next*Map.Year/Pasture.StepsPerYear,true);
+        ClockPaused=true;Lens.Message.Reset();
     }else if(Input==EKeys::T){
         if(!Lens.Alive()||AnnualView)return false;
         const auto& Route=Map.Tracks[Follow];
@@ -271,7 +275,7 @@ void AGenesis::TickWolf(APlayerController& PC,float Dt)
     const auto Press=[&](FKey K){return UIPressed(PC,K);};
     for(const auto& K:{EKeys::Escape,EKeys::L,EKeys::G,EKeys::Enter,EKeys::BackSpace,EKeys::Period,
          EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine,EKeys::Zero,
-         EKeys::Left,EKeys::Right,EKeys::X,EKeys::M,EKeys::B,EKeys::N,EKeys::Up,EKeys::Down,EKeys::Tab,EKeys::U,EKeys::T,EKeys::P,EKeys::SpaceBar})
+         EKeys::Left,EKeys::Right,EKeys::X,EKeys::M,EKeys::B,EKeys::N,EKeys::Up,EKeys::Down,EKeys::Tab,EKeys::U,EKeys::T,EKeys::F,EKeys::P,EKeys::SpaceBar})
         if(Press(K)){WolfAction(K);return;}
     const TPair<FKey,FKey> Pad[]={
         {EKeys::Gamepad_DPad_Left,EKeys::Left},{EKeys::Gamepad_DPad_Right,EKeys::Right},

@@ -106,7 +106,7 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
         }
         if(!Lens.Finding){
             const float Y=Pad+((!Lens.Message.IsEmpty()||Lens.LastNumber)?178:114);
-            UI.Card(Right,Y,Width,159,Aqua);
+            UI.Card(Right,Y,Width,205,Aqua);
             UI.Text(TEXT("HERD RESPONSE"),Right+Inset,Y+23,Theme.Caption,Aqua);
             UI.Text(Nearest==DBL_MAX?FString(TEXT("No elk")):FString::Printf(TEXT("Nearest  %.1f m"),Nearest),
                 Right+Width-Inset,Y+23,Theme.Small,Ivory,1,TextW*.5f);
@@ -114,6 +114,7 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
                 Right+Inset,Y+57,Theme.Body,Ivory,0,TextW);
             UI.Text(FString::Printf(TEXT("%d warned nearby    /    %d fleeing"),Relayed,Moving),Right+Inset,Y+86,Theme.Small,Slate,0,TextW);
             Button(EKeys::T,Right+Inset,Y+130,TextW,TEXT("T"),TEXT("Advance to daylight"));
+            Button(EKeys::F,Right+Inset,Y+174,TextW,TEXT("F"),TEXT("Next feeding ground"));
         }
     }
 
@@ -141,6 +142,7 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
         if(Animal){
             const float Hunger=float(L.Hunger(*Animal));
             if(Age<HuntLaw.FirstHuntSteps)HuntStatus=TEXT("Pup");
+            else if(HuntStatus.IsEmpty()&&L.Trail.Seconds>=NurseryLaw.WindS)HuntStatus=TEXT("Travelling");
             else if(HuntStatus.IsEmpty())HuntStatus=L.WillHunt(*Animal)?TEXT("Inclined to hunt"):TEXT("Inclined to rest");
             UI.Text(HuntStatus,Left,Top+259,Theme.Body,Aqua,0,TextW*.54f);
             UI.Text(FString::Printf(TEXT("Hunger  %.0f%%"),Hunger*100.f),Left+TextW,Top+259,Theme.Small,Ivory,1,TextW*.44f);
