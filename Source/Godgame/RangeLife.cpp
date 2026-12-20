@@ -785,7 +785,7 @@ bool FRangeMap::Restore()
         uint32 Key=0;auto& NewRoute=Loaded.AddDefaulted_GetRef();auto& L=NewRoute.Life;In<<Key;
         NewRoute.Key=Key;
         RangeRecord(In,L,Tag!=LocalFormat,Tag>=LineFormat,Tag==TrailFormat);
-        if(!In.IsError()&&Tag!=TrailFormat)L.Trail.Settle(Key,L.Step);
+        if(!In.IsError()&&Tag!=TrailFormat&&L.Step>=0)L.Trail.Settle(Key,L.Step);
         if(In.IsError()||Key!=C.Key||L.Founders!=C.Life.Founders||!L.Valid()||!FamilyRecord(In,NewRoute))return false;
     }
     In<<Sum;
@@ -904,7 +904,7 @@ void AGenesis::RecordEncounter()
     auto Finish=[&](int Index,const FSubject& A){
         auto& M=Trail.Moves[Index];
         M.Start=A.At-FVector2D(H.RearM,0.);
-        M.Velocity=FVector2D::ZeroVector;M.Until=0;M.Target=INDEX_NONE;M.Fleeing=false;
+        M.Velocity=FVector2D::ZeroVector;M.Until=0;M.Target=INDEX_NONE;M.Fleeing=false;M.Meal=0;
     };
     const double Meal=FMath::Min(L.Grass,D.Grazed+D.HerdGrazed);
     L.Grass-=Meal;L.Rations+=Meal;
