@@ -68,6 +68,7 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
         auto Long=Fresh;
         FString Century;
         int Killed=0,Dependent=0,FirstMiss=0,LostOnMiss=0,Other=0,Newborn=0,Initial=0,Last=0;
+        int ByParent=0,ByPack=0;
         for(int Y=0;Y<=100;Y++){
             // Count a predation only at a recorded strike. Other losses
             // include both upkeep and background mortality.
@@ -78,8 +79,13 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
                 for(auto& C:Long.Tracks){
                     auto& L=C.Life;
                     L.Trail.Pass(L,C.Key,NurseryLaw.WindS+Web.FeedDelayS);
-                    for(const auto& Move:L.Trail.Moves)
-                        if(Move.Meal&&Move.Target>=0&&L.Trail.Small[Move.Target].Hunter)++Killed;
+                    for(int I=0;I<L.Trail.Moves.Num();I++){
+                        const auto& Move=L.Trail.Moves[I];
+                        if(!Move.Meal||Move.Target<0||!L.Trail.Small[Move.Target].Hunter)continue;
+                        ++Killed;
+                        if(I>=L.Trail.Small.Num())++ByPack;
+                        else ByParent+=Move.Id==L.Trail.Small[Move.Target].Parent;
+                    }
                     for(int I=0;I<L.Trail.Small.Num();I++){
                         const auto& A=L.Trail.Small[I];
                         if(!A.Alive()||!A.Hunter)continue;
@@ -121,6 +127,7 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
         UE_LOG(LogTemp,Display,TEXT("Trail hunter births=%d killed=%d other=%d dependentOther=%d firstUnfed=%d lostFirstUnfed=%d"),
             Newborn,Killed,Other,Dependent,FirstMiss,LostOnMiss);
         TestTrue(TEXT("Every small hunter is accounted for over the century"),Initial+Newborn-Killed-Other==Last);
+        UE_LOG(LogTemp,Display,TEXT("Trail predation wolves=%d parent=%d other=%d"),ByPack,ByParent,Killed-ByPack-ByParent);
         UE_LOG(LogTemp,Display,TEXT("FaunaCost century elk/wolves/rangesWithWolves%s"),*Century);
     }
     UE_LOG(LogTemp,Display,TEXT("FaunaCost ranges=%d elk=%d wolves=%d years=%d bestMs=%.2f msPerRangeYear=%.4f usPerAnimalYear=%.3f"),
