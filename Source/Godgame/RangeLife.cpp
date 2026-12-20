@@ -479,7 +479,7 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year,con
         const int Existing=Wolves.Num();
         const double Provision=Width*R.PackRation;
         const bool Expansion=Living()>Founders*TrailHabitat.DenHerdShare*
-            (Living(true)+Width)/double(RangeRules.PackCount*Width);
+            (Existing+Width)/double(RangeRules.PackCount*Width);
         for(int Start=0;Start<Existing&&Expansion&&R.LitterSize&&LocalFood>=Provision;Start+=Width){
             int Adults[2]{},Leave[2]={INDEX_NONE,INDEX_NONE};
             bool Full=true;
@@ -698,7 +698,8 @@ static void SpreadResidents(FRangeMap& Map,const FPastureLaw& R)
         for(auto& A:Source.Small){
             const int Age=Home.Life.Step-A.Born;
             if(!A.Alive()||A.BirthId||Age<TrailLaw.MatureSteps||Age>=TrailLaw.MatureSteps+R.StepsPerYear)continue;
-            if(Source.Small.ContainsByPredicate([&](const auto& B){return B.Alive()&&B.Parent==A.Id;}))continue;
+            if(Source.Small.ContainsByPredicate([&](const auto& B){return B.Alive()&&B.Parent==A.Id&&
+                Home.Life.Step-B.Born<=TrailLaw.MatureSteps;}))continue;
             const int Patch=TrailHabitat.Patch(A.Home);
             auto Supply=[&](int J){
                 const auto& G=Grounds[J];
