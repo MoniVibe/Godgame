@@ -54,7 +54,8 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
         // Sample around the resident's own feeding ground. Steering towards
         // a uniform point on the whole range funnels every family to the centre.
         const double Growth=FMath::Clamp(double(L.Step-A.Born)/TrailLaw.MatureSteps,0.,1.);
-        const double Reach=Growth*TrailLaw.RoamM;
+        const double Need=FMath::Clamp(1.-A.Food,0.,1.);
+        const double Reach=Growth*FMath::Lerp(TrailLaw.RoamM,N.WatchM,Need);
         const FVector2D Offset{Dice.FRandRange(-Reach,Reach),Dice.FRandRange(-Reach,Reach)};
         M.Start=Ground(A.Home+Offset.GetClampedToMaxSize(Reach));
         Size[I]=TrailSize(A,L.Step);
@@ -77,7 +78,8 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
     auto Flight=[&](int J,FVector2D Ray,double When){
         auto& B=Moves[J];
         const auto& Prey=Small[J];
-        B.Velocity=Ray.GetSafeNormal()*Foraging.SmallDashMps*PaceFactor(Size[J],Prey.Hunter)*(1.-Prey.Damage);
+        const double Dash=Prey.Hunter?Web.FoxSpeedMps:Foraging.SmallDashMps;
+        B.Velocity=Ray.GetSafeNormal()*Dash*PaceFactor(Size[J],Prey.Hunter)*(1.-Prey.Damage);
         B.StartS=When;B.Fleeing=true;B.Target=INDEX_NONE;
     };
     auto Search=[&](int I,double Body,double Food,double Pace){
@@ -250,7 +252,8 @@ void FTrail::Forage(FRangeLife& L,uint32 Key)
                         {EFaunaAct::Stay,Souls.Worth(EFaunaAct::Stay,0)},
                         {EFaunaAct::Disperse,Souls.Worth(EFaunaAct::Disperse,Need+(Path.Fleeing?TrailLaw.DangerQ:0))}};
                     if(Souls.Choose(A.Soul,Move)==EFaunaAct::Disperse){
-                        const auto Goal=Path.Fleeing||Path.Target>=0?Path.At(Seconds):Path.Start;
+                        // Remember where the quarry fed, even if it got away.
+                        const auto Goal=Path.Fleeing?Path.At(Seconds):Path.Target>=0?Moves[Path.Target].Start:Path.Start;
                         A.Home=Ground(A.Home+(Goal-A.Home).GetClampedToMaxSize(TrailLaw.ShiftM));
                     }
                 }
