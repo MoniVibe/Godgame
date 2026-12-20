@@ -42,6 +42,7 @@ bool FTrailCheck::RunTest(const FString& Params)
     Unwatched.Graze(End);Removed.Graze(End);Full.Graze(End);
     int Kills=0,Escaped=0,Warned=0,Sated=0,Absent=0,Named=0,Films=0,Contested=0;
     bool Balanced=true,Contact=true,Handled=false;
+    int Rivals=0;
     for(int I=0;I<Map.Tracks.Num();I++){
         const auto& C=Unwatched.Tracks[I];
         const auto& T=C.Life.Trail;
@@ -64,6 +65,7 @@ bool FTrailCheck::RunTest(const FString& Params)
             Contact&=FVector2D::Distance(M.At(Hit),T.Moves[M.Target].At(Hit))<=BiteRule.Reach+UE_KINDA_SMALL_NUMBER;
             if(J<T.Small.Num())continue;
             ++Named;
+            Rivals+=T.Small[M.Target].Hunter;
             if(!Handled){
                 // Isolate the interval between a natural strike and feeding.
                 auto Copy=Fresh.Tracks[I].Life;
@@ -85,6 +87,8 @@ bool FTrailCheck::RunTest(const FString& Params)
     TestTrue(TEXT("Hunger and presence matter, some prey escape"),Kills>0&&Named==Kills&&Sated<Kills&&Absent==0&&Escaped&&Warned);
     TestTrue(TEXT("Contested prey pay only one hunter at physical contact"),Contested&&Balanced&&Contact);
     TestTrue(TEXT("Food is only available after handling a real carcass"),Handled);
+    UE_LOG(LogTemp,Display,TEXT("Biosphere pack prey grazers=%d smallHunters=%d"),Named-Rivals,Rivals);
+    TestTrue(TEXT("Both small grazers and smaller predators are taken"),Rivals>0&&Rivals<Named);
     const auto File=FPaths::ProjectSavedDir()/TEXT("Automation")/FGuid::NewGuid().ToString()/TEXT("Trail.bin");
     auto Revisit=Fresh;
     Map.File=Revisit.File=File;
@@ -140,6 +144,11 @@ bool FTrailCheck::RunTest(const FString& Params)
     TestTrue(TEXT("Day meals and deaths post exactly once"),Lost>0&&Pack>0&&Eaten>0&&Trail.PackKills==Pack&&
         Trail.OtherKills+Trail.PackKills+Trail.Losses==Lost&&FMath::IsNearlyEqual(Trail.PackMeals,Eaten*Web.FoxEfficiency*TrailLaw.MeatShare,1.e-6)&&
         Route.Life.Valid()&&Settled==Bytes(Map));
+    Map.File=File;
+    if(!TestTrue(TEXT("Detailed range settlements survive a return"),Map.Save()&&Revisit.Restore()&&Settled==Bytes(Revisit)))return false;
+    Revisit.Graze(Revisit.Epoch+Revisit.Year/Pasture.StepsPerYear);
+    for(const auto& A:Revisit.Tracks[P.Follow].Life.Trail.Small)
+        if(!A.Alive()&&A.Food>0)return false;
     return true;
 }
 #endif

@@ -178,7 +178,8 @@ void FTrail::Forage(FRangeLife& L,uint32 Key)
             A.Food=FMath::Max(0.f,A.Food-TrailLaw.Upkeep*(Young?float(Pasture.PupRation):1.f));
             if(A.Food<=0||Dice.FRand()<Pasture.AdultMortality/Pasture.StepsPerYear){A.Id=0;A.Food=0;++Losses;}
         }
-        if(!A.Alive())Free.Add(I);
+        // Unclaimed remains decay here, before the slot can be inherited.
+        if(!A.Alive()){A.Food=0;Free.Add(I);}
         else if(L.Step-A.Born>=TrailLaw.MatureSteps&&A.Food>TrailLaw.BirthCost+Web.YoungEnergy)Parents[A.Hunter].Add(I);
     }
     for(int I:Free){
@@ -208,6 +209,7 @@ bool FTrail::Valid(const FRangeLife& L)const
            A.Parent<0||A.Sire<0||(A.Alive()&&(A.Parent>=A.Id||A.Sire>=A.Id))||
            !FMath::IsFinite(A.Food)||A.Food<0||!FMath::IsFinite(A.Damage)||A.Damage<0||A.Damage>1)return false;
         if(A.Alive())Alive.Add(A.Id);
+        else if(A.Food>0&&Moves.IsEmpty())return false;
         for(int Q:A.Soul.Q)if(Q< -1000||Q>1000)return false;
     }
     for(int I=0;I<Moves.Num();I++){
