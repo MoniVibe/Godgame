@@ -1,6 +1,7 @@
 #include "WolfLens.h"
 #include "Genesis.h"
 #include "FirstDay.h"
+#include "FloraArt.h"
 #include "GameFramework/PlayerController.h"
 
 namespace Biosphere
@@ -26,8 +27,20 @@ FVector FWolfLens::ClearBoom(const AGenesis& P,FVector Target,FVector Boom)
             const auto Delta=B.Center-Target*P.Radius();
             const double X=Delta|Ahead,Y=Delta|Side;
             const double D2=X*X+Y*Y;
-            if(D2>FMath::Square(Reach+Radius))continue;
-            const double Half=FMath::RadiansToDegrees(FMath::Asin(FMath::Min(1.,Radius/FMath::Sqrt(FMath::Max(D2,UE_SMALL_NUMBER)))));
+            // A boom that clears a trunk can still put the lens inside
+            // low branches. Block the arc where its tip enters the crown.
+            const auto& Wood=Planet::FloraArt::Wood;
+            const double Height=B.W/Wood.TrunkRadiusFraction;
+            const double Crown=Height*(Wood.MinWidthFraction+Wood.WidthVariation)+Law.ClearanceM;
+            if(D2>FMath::Square(Reach+Crown))continue;
+            const double D=FMath::Sqrt(FMath::Max(D2,UE_SMALL_NUMBER));
+            double Half=D<=Reach+Radius?FMath::Asin(FMath::Min(1.,Radius/D)):0.;
+            if(FMath::Abs(Reach-D)<Crown){
+                const double Cos=(D2+Reach*Reach-Crown*Crown)/(2.*Reach*D);
+                Half=FMath::Max(Half,FMath::Acos(FMath::Clamp(Cos,-1.,1.)));
+            }
+            if(Half<=0)continue;
+            Half=FMath::RadiansToDegrees(Half);
             const double Mid=FMath::RadiansToDegrees(FMath::Atan2(Y,X));
             Shadows.Add({Mid-Half,Mid+Half});
         }
