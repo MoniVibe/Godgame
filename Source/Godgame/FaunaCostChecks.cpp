@@ -293,17 +293,18 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
                 Places+=Before!=Foxes;
             }
             UE_LOG(LogTemp,Display,TEXT("Trail century seed=%u removeWolves=%d grazers=%d hunters=%d occupied=%d smallKills=%d"),Salt,Cull,Hares,Foxes,Places,Meals);
-        }
-        if(!Salt&&!Cull&&R.Disperse&&R.LitterSize&&R.CacheMeat){
+            int LastFox=Foxes?INDEX_NONE:100;
             for(int Y=101;Y<=1000;Y++){
                 Sim.Graze(Sim.Epoch+Sim.Year*Y,R);
+                Foxes=Hares=0;
+                for(const auto& C:Sim.Tracks)for(const auto& A:C.Life.Trail.Small)if(A.Alive())++(A.Hunter?Foxes:Hares);
+                if(!Foxes&&LastFox==INDEX_NONE)LastFox=Y;
                 if(Y%100)continue;
-                int Surviving=0,Foxes=0;
+                int Surviving=0;
                 bool Balanced=true;
                 for(const auto& C:Sim.Tracks){Surviving+=C.WolvesAlive()>0;Balanced&=C.Life.Valid()&&C.Life.Step==Y*R.StepsPerYear;}
-                for(const auto& C:Sim.Tracks)for(const auto& A:C.Life.Trail.Small)Foxes+=A.Hunter&&A.Alive();
-                UE_LOG(LogTemp,Display,TEXT("PackLab extension year=%d elk=%d wolves=%d ranges=%d balanced=%d smallHunters=%d"),
-                    Y,Count(Sim,false),Count(Sim,true),Surviving,Balanced,Foxes);
+                UE_LOG(LogTemp,Display,TEXT("PackLab extension year=%d elk=%d wolves=%d ranges=%d balanced=%d smallHunters=%d grazers=%d seed=%u removed=%d firstEmpty=%d"),
+                    Y,Count(Sim,false),Count(Sim,true),Surviving,Balanced,Foxes,Hares,Salt,Cull,LastFox);
                 TestTrue(TEXT("Extended observation conserves animals"),Balanced);
             }
         }
