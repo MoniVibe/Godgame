@@ -189,8 +189,8 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
         UI.Text(FString::Printf(TEXT("%d arrivals    /    %d departures"),Trail.Arrivals,Trail.Departures),X,Y+147,Theme.Small,Aqua,0,TextW);
         if(Scope.Hunter){
             const auto& F=Trail.HunterFood;
-            UI.Text(FString::Printf(TEXT("Foxes    %d kills   /   %d scavenges"),F.Kills,F.Scavenges),X,Y+56,Theme.Body,Ivory,0,TextW);
-            UI.Text(FString::Printf(TEXT("%d gifts   /   %d kit shortfalls"),F.Gifts,F.Short),X,Y+87,Theme.Body,Ivory,0,TextW);
+            UI.Text(FString::Printf(TEXT("Fox kills   %d   /   Scavenges   %d"),F.Kills,F.Scavenges),X,Y+56,Theme.Body,Ivory,0,TextW);
+            UI.Text(FString::Printf(TEXT("Gifts   %d   /   Kit shortfalls   %d"),F.Gifts,F.Short),X,Y+87,Theme.Body,Ivory,0,TextW);
         }else{
             UI.Text(FString::Printf(TEXT("%d gifts    /    %d returns"),Trail.Gifts,Trail.Returns),X,Y+56,Theme.Body,Ivory,0,TextW);
             UI.Text(FString::Printf(TEXT("%d scavenges    /    %.2f food"),Trail.Scavenges,Trail.Scavenged),X,Y+87,Theme.Body,Ivory,0,TextW);
@@ -329,7 +329,7 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
             else if(HuntStatus.IsEmpty()&&L.Trail.Seconds>=NurseryLaw.WindS)HuntStatus=TEXT("Travelling");
             else if(HuntStatus.IsEmpty())HuntStatus=L.WillHunt(*Animal)?TEXT("Inclined to hunt"):TEXT("Inclined to rest");
             UI.Text(HuntStatus,Left,Top+259,Theme.Body,Aqua,0,TextW*.54f);
-            UI.Text(FString::Printf(TEXT("Hunger  %.0f%%"),Hunger*100.f),Left+TextW,Top+259,Theme.Small,Ivory,1,TextW*.44f);
+            UI.Text(FString::Printf(TEXT("Hunger  %.1f%%"),Hunger*100.f),Left+TextW,Top+259,Theme.Small,Ivory,1,TextW*.44f);
             UI.Bar(Left,Top+282,TextW,Hunger,Gold);
         }else UI.Text(TEXT("Last range shown   /   no live marker"),Left,Top+266,Theme.Small,Slate,0,TextW);
     }
