@@ -370,7 +370,7 @@ struct FChunk
             }
         }
     }
-    void Hare(FVector Base,FVector Ahead,FVector Up,const Biosphere::FHabitat& Rule,double Listen,double Chew,double Stride)
+    void Hare(FVector Base,FVector Ahead,FVector Up,const Biosphere::FHabitat& Rule,double Listen,double Chew,const AnimalSkin::FSmallPose& Pose)
     {
         const FVector Right=Up^Ahead;
         const double Scale=Rule.HareLengthM;
@@ -386,8 +386,9 @@ struct FChunk
         Part(.469,0,.472,{.134,.15,.116},Cream);
         Part(.59,0,.51,{.033,.045,.032},Black);
         for(int K:{-1,1}){
-            Part(-.22,.157*K,.217,{.242,.154,.224},Fur);
-            Part(.204+.09*Stride*K,.134*K,.084,{.185,.104,.148},Cream);
+            const double Reach=Pose.Bound?AnimalSkin::Motion.BoundReach:.09*K;
+            Part(-.22+.68*Reach*Pose.Rear,.157*K,.217,{.242,.154,.224},Fur);
+            Part(.204+Reach*Pose.Front,.134*K,.084,{.185,.104,.148},Cream);
             Part(.406,.184*K,.577,{.052,.043,.056},Black);
             Part(.43,.213*K,.60,{.016,.014,.016},Cream);
             const FVector Ear=(Up-Ahead*(.29+.42*Listen)+Right*(K*.27+.21*Listen)).GetSafeNormal();
@@ -1027,12 +1028,12 @@ static void DrawSmall(Planet::FChunk& Life,const Biosphere::FAnimal& A,FVector O
     Appearance.Fur=Planet::Blend(Appearance.Fur,AnimalSkin::CoastArt.Ink,.30*double(A.Marks)/255.);
     const double Chew=A.Activity==EActivity::Feed?.5+.5*FMath::Cos(Seconds*12.+A.Id):0.;
     const double Listen=FMath::Sin(Seconds*4.+A.Id)*(A.Activity==EActivity::Watch?.95:.38);
-    const bool Still=A.Activity==EActivity::Watch||A.Activity==EActivity::Rest||A.Activity==EActivity::Feed;
-    const double Hop=Still?.09*(1.+Listen):FMath::Abs(FMath::Sin(A.Stride*4.2));
+    const auto Pose=AnimalSkin::FSmallPose::Sample(A.Activity,A.Stride,Down);
+    const double Hop=Pose.Rise;
     const FVector Base=A.Position-Origin+Ground*(Down?.09:(A.Hunter?.03:.116)*Hop-.048)*Size;
     if(!A.Hunter){
         Appearance.HareLengthM*=Size;
-        Life.Hare(Base,Ahead,Up,Appearance,Listen,Chew,Still?0.:FMath::Sin(A.Stride*5.));
+        Life.Hare(Base,Ahead,Up,Appearance,Listen,Chew,Pose);
         return;
     }
     const FColor Russet=Planet::Blend({209,52,8},Appearance.Fur,.43),Ivory(252,217,154),Socks(24,11,16);
@@ -1047,9 +1048,15 @@ static void DrawSmall(Planet::FChunk& Life,const Biosphere::FAnimal& A,FVector O
     Part(-.72,0,.39,{.45,.14,.167},Russet);
     Part(-1.1,0,.38,{.169,.103,.13},Ivory);
     for(int K:{-1,1}){
-        const double Step=FMath::Sin(A.Stride*5.)*.12*K;
-        Part(.33+Step,.115*K,.235,{.08,.075,.255},Socks);
-        Part(-.32-Step,.115*K,.235,{.108,.091,.26},Socks);
+        const double Reach=Pose.Bound?AnimalSkin::Motion.BoundReach:AnimalSkin::Motion.StepReach*K;
+        auto Leg=[&](double Hip,double Swing,double Width){
+            const auto Axis=(Up*.47-Ahead*Swing).GetSafeNormal();
+            const auto Forward=FVector::VectorPlaneProject(Ahead,Axis).GetSafeNormal();
+            const auto Centre=Base+(Ahead*(Hip+Swing*.5)+Side*(.115*K)+Up*.235)*Size;
+            Life.Bud(Centre,Forward,Axis,FVector(Width,Width*.9,.255)*Size,Socks);
+        };
+        Leg(.33,Pose.Front*Reach,.08);
+        Leg(-.32,Pose.Rear*Reach,.108);
         Part(.647,.163*K,.775,{.041,.043,.049},Socks);
         Life.Spire(Base+(Ahead*.416+Side*(.135*K)+Up*.823)*Size,(Up+Side*(.31*K)).GetSafeNormal(),.29*Size,.12*Size,Russet,4);
     }
@@ -1421,15 +1428,16 @@ void AGenesis::RenderMigration()
                 FAnimal Small{};
                 if(Migration->Year>0){
                     if(!Route.TrailMember(*this,H,Actor->PlotSlot,Small)||Small.Id!=uint32(Actor->Slot))continue;
-                    Small.Activity=Actor->Speed>0?EActivity::Explore:
-                        Actor->Act==EAct::Feed||Actor->Act==EAct::Graze?EActivity::Feed:EActivity::Rest;
                 }else{
                     if(!Plot||!Plot->Now.Animals.IsValidIndex(Actor->PlotSlot))continue;
                     Small=Plot->Now.Animals[Actor->PlotSlot];
                 }
-                Small.Position=A.Position;Small.Heading=A.Forward;Small.Stride=Actor->Stride;
+                Small.Activity=Actor->Speed>NurseryLaw.Walk?EActivity::Burst:Actor->Speed>0?EActivity::Explore:
+                    Actor->Act==EAct::Feed||Actor->Act==EAct::Graze?EActivity::Feed:
+                    Actor->Act==EAct::Rest?EActivity::Rest:EActivity::Watch;
+                Small.Position=A.Position;Small.Heading=A.Forward;Small.Stride=Actor->Stride/UE_DOUBLE_PI;
                 Small.Rest=Actor->Speed>0?0.f:1.f;
-                DrawSmall(Batch,Small,Foot,Actor->Scale,Actor->Trauma.State()>=EAwareness::Unconscious);
+                DrawSmall(Batch,Small,Foot,Actor->Scale,Actor->Trauma.State()>=EAwareness::Unconscious,0.,ReducedMotion?0.:DayWatch->Seconds);
                 continue;
             }
             const double View=FVector::Dist(A.Position,EyeMetres);
@@ -1506,7 +1514,7 @@ void AGenesis::RenderMigration()
                 if(LiveWolf&&Trail.Moves.IsValidIndex(HunterSlot)&&Trail.Moves[HunterSlot].Id==Route.Life.Wolves[Id-Route.Members].Id){
                     Path=&Trail.Moves[HunterSlot];
                     const auto& M=Trail.Moves[HunterSlot];
-                    if(M.Meal&&Trail.Small.IsValidIndex(M.Target)&&Trail.Small[M.Target].Food>0)HandlingS=Trail.Seconds-M.Until;
+                    if(!M.Fed&&M.Meal&&Trail.Small.IsValidIndex(M.Target)&&Trail.Small[M.Target].Food>0)HandlingS=Trail.Seconds-M.Until;
                 }
                 if(AnimalSkin::HerdSkins().Draw(*this,Actor?Id<=FFirstDay::Dam:PatientSlot==Id||SelectedWolf,Batch,A,Health,Actor,A.Position-Foot,X,Y,Z,View,Young,AnimalSkin::Express(A,Route,Kid,Diet,Hide,Young,Range?(Wolf?Range->Ruff:Range->Fur):-1.f),HerdReview,HandlingS,Path,Trail.Seconds)){
                     ++HerdDrawn;

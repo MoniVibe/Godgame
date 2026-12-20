@@ -289,8 +289,11 @@ struct FTrailAnimal:FRangeAnimal
         return Ar<<static_cast<FRangeAnimal&>(A)<<A.Hunter<<A.Food;
     }
 };
+inline constexpr double WolfStrideM=2.3,GrazerStrideM=3.1;
 struct FTrailMove
 {
+    bool Fed=false,Alarmed=false; // outcomes retained across interrupted legs
+    double TravelledM=0; // distance on completed legs this interval
     FVector2D Start{},Velocity{};
     double Until=0,StartS=0;
     int Id=0,Target=INDEX_NONE,Meal=0;
@@ -341,8 +344,28 @@ struct FApproach
     double At;
     int Hunter,Prey;
 };
+struct FFeedingLedger
+{
+    // Cumulative small hunter events on this range. Adults and Eligible are
+    // adult-intervals. Energy totals use the same units as the reserve.
+    int Adults=0,Eligible=0,Gifts=0,Targets=0,Trips=0,Kills=0,Scavenges=0;
+    int Starved=0,YoungStarved=0,Orphans=0,Distant=0,Short=0,Unfunded=0;
+    int ByPack=0,ByParent=0,ByRival=0,YoungKills=0,YoungByPack=0,ByCaregiver=0;
+    int EnergyLimited=0,NutrientLimited=0,LaterHunts=0,LaterKills=0,LaterMeals=0;
+    double Reserve=0,GiftFood=0,Meat=0,Browse=0;
+    friend FArchive& operator<<(FArchive& Ar,FFeedingLedger& F){
+        return Ar<<F.Adults<<F.Eligible<<F.Gifts<<F.Targets<<F.Trips<<F.Kills<<F.Scavenges
+            <<F.Starved<<F.YoungStarved<<F.Orphans<<F.Distant<<F.Short<<F.Unfunded
+            <<F.ByPack<<F.ByParent<<F.ByRival<<F.YoungKills<<F.YoungByPack<<F.ByCaregiver
+            <<F.EnergyLimited<<F.NutrientLimited<<F.LaterHunts<<F.LaterKills<<F.LaterMeals
+            <<F.Reserve<<F.GiftFood<<F.Meat<<F.Browse;
+    }
+};
 struct FTrail
 {
+    FFeedingLedger HunterFood;
+    double IntervalS=0; // duration of this grazing interval from the orbit
+    void ResumeFeeding(struct FRangeLife& L,uint32 Key);
     TArray<FApproach> Approaches;
     bool Scanned=false;
     TArray<FTrailAnimal> Small;

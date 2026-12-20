@@ -50,7 +50,8 @@ bool FFoxCohortCheck::RunTest(const FString& Params)
                 for(auto& C:Run.Tracks){
                     auto& L=C.Life;
                     auto& T=L.Trail;
-                    T.Pass(L,C.Key,Run.Year*TrailLaw.SecondsPerDay/Pasture.StepsPerYear);
+                    T.IntervalS=Run.Year*TrailLaw.SecondsPerDay/Pasture.StepsPerYear;
+                    T.Pass(L,C.Key,T.IntervalS);
                     Lens.Route=C.Key;
                     for(const auto& A:T.Small)if(A.Alive()&&A.Hunter){
                         Lens.Select(A);
@@ -102,15 +103,19 @@ bool FFoxCohortCheck::RunTest(const FString& Params)
                 F.Short+=H.Short;F.Orphans+=H.Orphans;F.Distant+=H.Distant;F.Unfunded+=H.Unfunded;
                 F.ByPack+=H.ByPack;F.ByParent+=H.ByParent;F.YoungKills+=H.YoungKills;F.YoungByPack+=H.YoungByPack;
                 F.Starved+=H.Starved;F.YoungStarved+=H.YoungStarved;
+                F.ByRival+=H.ByRival;F.EnergyLimited+=H.EnergyLimited;F.NutrientLimited+=H.NutrientLimited;
+                F.LaterHunts+=H.LaterHunts;F.LaterKills+=H.LaterKills;F.LaterMeals+=H.LaterMeals;
             }
             const int Year=Step/Pasture.StepsPerYear;
             UE_LOG(LogTemp,Display,TEXT("FoxCohort removed=%d year=%d alive=%d founders=%d births=%d matured=%d fullFollowupBirths=%d immatureAlive=%d immatureDeaths=%d transfers=%d predation=%d byPack=%d byParent=%d youngKilled=%d youngByPack=%d settlement=%d starved=%d youngStarved=%d adultSteps=%d meanReserve=%.5f eligible=%d targets=%d kills=%d trips=%d scavenges=%d meat=%.4f browse=%.4f short=%d orphan=%d distant=%d unfunded=%d gifts=%d giftFood=%.4f"),
                 Removed,Year,Living.Num(),Initial,Births,Matured,Followed,Young,YoungDeaths,Transfers,Predation,F.ByPack,F.ByParent,F.YoungKills,F.YoungByPack,Settlement,F.Starved,F.YoungStarved,
                 F.Adults,F.Reserve/FMath::Max(1,F.Adults),F.Eligible,F.Targets,F.Kills,F.Trips,F.Scavenges,F.Meat,F.Browse,
                 F.Short,F.Orphans,F.Distant,F.Unfunded,F.Gifts,F.GiftFood);
+            UE_LOG(LogTemp,Display,TEXT("Recovery removed=%d year=%d energyLimited=%d nutrientLimited=%d laterHunts=%d laterKills=%d laterMeals=%d"),
+                Removed,Year,F.EnergyLimited,F.NutrientLimited,F.LaterHunts,F.LaterKills,F.LaterMeals);
             if(!TestTrue(TEXT("Cumulative fox census, maturity and settlement reconcile"),
                 Initial+Births==Living.Num()+Settlement+Predation&&Births==Matured+Young+YoungDeaths&&
-                Matured<=Followed&&F.YoungKills==YoungPredation&&F.ByPack+F.ByParent<=Predation&&(!Removed||!F.ByPack)&&
+                Matured<=Followed&&F.YoungKills==YoungPredation&&F.ByPack+F.ByParent+F.ByRival==Predation&&F.Adults==F.Eligible+F.EnergyLimited+F.NutrientLimited&&(!Removed||!F.ByPack)&&
                 F.Starved<=Settlement&&F.YoungStarved<=YoungSettlement&&Births<=F.Eligible&&F.Eligible<=F.Adults))return false;
         }
         for(int Age=0;Age<=Mature+1;Age++){

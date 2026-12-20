@@ -47,15 +47,31 @@ bool FHerdGaitCheck::RunTest(const FString& Params)
                 Drop=FMath::Max(Drop,Standing[I].Point.Z-Sleeping.Z);
                 Spread=FMath::Max(Spread,(Mesh->Frames[Run.Nearest()][I].Point-Mesh->Frames[Walk.Nearest()][I].Point).Size());
             }
+            UE_LOG(LogTemp,Display,TEXT("Gait shape=%d height=%.3f spread=%.3f drop=%.3f floor=%.3f"),Shape,Mesh->Height,Spread/Mesh->Height,Drop/Mesh->Height,Floor/Mesh->Height);
             TestTrue(TEXT("Sprint geometry differs and resting trunk lowers over planted feet"),
                 Spread>.1f*Mesh->Height&&Drop>.4f*Mesh->Height&&FMath::Abs(Floor)<.05f*Mesh->Height);
         }
     }
+    for(auto Act:{EActivity::Hunt,EActivity::Flee}){
+        const double D=UE_DOUBLE_PI/(2*Motion.BoundRadPerM);
+        const auto Bound=FSmallPose::Sample(Act,D,false);
+        TestTrue(TEXT("Paired reach, push and landing come from distance"),Bound.Bound&&Bound.Front>.99&&
+            Bound.Rear<-.99&&Bound.Rise>.99&&FSmallPose::Sample(Act,3*D,false).Rise==0&&
+            FMath::IsNearlyEqual(Bound.Rise,FSmallPose::Sample(Act,D+2*UE_DOUBLE_PI,false).Rise));
+    }
+    TestTrue(TEXT("Small bodies stop and plant"),FSmallPose::Sample(EActivity::Rest,1.,false).Front==0&&
+        FSmallPose::Sample(EActivity::Hunt,1.,true).Rise==0&&!FSmallPose::Sample(EActivity::Home,1.,false).Bound);
     FTrailMove Path{};
     Path.Velocity=FVector2D(SightLaw.PursuitMps,0);Path.Until=2;
-    Path.TravelMps=TrailLaw.StalkMps;Path.DepartS=10;Path.Destination=FVector2D(50,0);
+    Path.TravelMps=TrailLaw.StalkMps;Path.DepartS=TrailEndS+10;Path.Destination=FVector2D(50,0);
     auto Trail=[&](double S,bool Eating=false){return FHerdPose::Sample(A,nullptr,&Path,S,1.,Eating,false);};
     TestTrue(TEXT("Burst, quiet recovery, departure"),Trail(1).First==FHerdPose::Samples&&
-        Trail(5).Nearest()==FHerdPose::Bed&&!Trail(5,true).Resting&&Trail(11).First==0);
+        Trail(5).Nearest()==FHerdPose::Stand&&Trail(TrailEndS+.1).Settle<.1&&
+        Trail(TrailEndS+5).Nearest()==FHerdPose::Bed&&!Trail(TrailEndS+5,true).Resting&&Trail(TrailEndS+11).First==0);
+    const double Start=FPlatformTime::Seconds();
+    int Sum=0;
+    for(int I=0;I<100000;I++)Sum+=Trail(I*.0003).Nearest();
+    UE_LOG(LogTemp,Display,TEXT("Gait 100k samples %.3f ms checksum=%d"),(FPlatformTime::Seconds()-Start)*1000,Sum);
     return !HasAnyErrors();
 }
+#endif

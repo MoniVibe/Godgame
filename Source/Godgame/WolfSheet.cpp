@@ -187,8 +187,14 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
         }
         UI.Text(FString::Printf(TEXT("RANGE TOTALS   /   Sun %+.2f"),Trail.Season),X,Y+25,Theme.Caption,Aqua,0,TextW);
         UI.Text(FString::Printf(TEXT("%d arrivals    /    %d departures"),Trail.Arrivals,Trail.Departures),X,Y+147,Theme.Small,Aqua,0,TextW);
-        UI.Text(FString::Printf(TEXT("%d gifts    /    %d returns"),Trail.Gifts,Trail.Returns),X,Y+56,Theme.Body,Ivory,0,TextW);
-        UI.Text(FString::Printf(TEXT("%d scavenges    /    %.2f food"),Trail.Scavenges,Trail.Scavenged),X,Y+87,Theme.Body,Ivory,0,TextW);
+        if(Scope.Hunter){
+            const auto& F=Trail.HunterFood;
+            UI.Text(FString::Printf(TEXT("Foxes    %d kills   /   %d scavenges"),F.Kills,F.Scavenges),X,Y+56,Theme.Body,Ivory,0,TextW);
+            UI.Text(FString::Printf(TEXT("%d gifts   /   %d kit shortfalls"),F.Gifts,F.Short),X,Y+87,Theme.Body,Ivory,0,TextW);
+        }else{
+            UI.Text(FString::Printf(TEXT("%d gifts    /    %d returns"),Trail.Gifts,Trail.Returns),X,Y+56,Theme.Body,Ivory,0,TextW);
+            UI.Text(FString::Printf(TEXT("%d scavenges    /    %.2f food"),Trail.Scavenges,Trail.Scavenged),X,Y+87,Theme.Body,Ivory,0,TextW);
+        }
         UI.Text(FString::Printf(TEXT("Kills    /    pack %d    others %d"),Trail.PackKills,Trail.OtherKills),X,Y+118,Theme.Small,Slate,0,TextW);
         UI.Text(FString::Printf(TEXT("Recycled   /   %.2f grass units"),Trail.Recycled),X,Y+175,Theme.Small,Aqua,0,TextW);
         UI.Dock({{TEXT("Left"),TEXT("Prev")},{TEXT("Right"),TEXT("Next")},{TEXT("Tab"),Scope.Hunter?TEXT("Hares"):TEXT("Foxes")},
@@ -235,12 +241,12 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
             const auto& Move=Moves[Index];
             if(Animal->Contact.Active(Trail.Seconds)&&!Move.Meal)
                 HuntStatus=FString::Printf(TEXT("Last contact  %.1fs"),Animal->Contact.ExpiresS-Trail.Seconds);
-            else if(Move.TravelMps>0&&Trail.Seconds<Move.DepartS)HuntStatus=TEXT("Resting");
+            else if(Move.TravelMps>0&&Trail.Seconds<Move.DepartS)HuntStatus=Move.Until>0?TEXT("Resting"):TEXT("With herd");
             else if(Move.TravelMps>0&&!Move.Pace(Trail.Seconds).IsNearlyZero())HuntStatus=TEXT("Repositioning");
             else if(Move.Meal>0&&!Move.TravelMps)HuntStatus=FString::Printf(TEXT("Ate prey #%d"),Move.Meal);
             if(Trail.Small.IsValidIndex(Move.Target)){
                 const auto& Prey=Trail.Small[Move.Target];
-                const bool Feeding=Move.Meal&&Moves[Move.Target].Id==Move.Meal&&Prey.Food>0;
+                const bool Feeding=!Move.Fed&&Move.Meal&&Moves[Move.Target].Id==Move.Meal&&Prey.Food>0;
                 const bool Pursuit=Trail.Seconds<Move.Until&&Prey.Alive()&&Moves[Move.Target].Id==Prey.Id;
                 FAnimal A{};
                 if((Feeding||Pursuit)&&Route.TrailMember(*this,Hike,Move.Target,A)){

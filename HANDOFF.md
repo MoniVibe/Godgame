@@ -1,5 +1,19 @@
 # Handoff to Codex: Godgame (Genesis)
 
+## Haven feeding and gait, 2026-12-20
+
+From 1087d33. Use a fresh Haven at seed 48217. After four years, **G 32.240 Enter** finds a migrant in range 04. The watched and unwatched histories agree through the death at step 195 and following #1055. For an opening chase and rest, use `--world 3 --watch wolfkin --wolf 278638876 228 --seconds 22`. For a later crossing, use `--wolf 94546791 244 --wolf-seconds 61.6 --seconds 9`. **E** shows the local fox and hare records.
+
+`Trail.cpp` extends the same saved positions after the site alarm. A hungry hunter can follow recent grazing marks. Families can return home, and moving prey can trigger a stationary hunter. A new leg can be interrupted once. Site cover slows broader pursuers, and the pack leaves meat it cannot process in the handling window. Travel and reserves carry across interruptions. Production saves write GRAE. The map clock, direct jumps, day steps and reloading must agree. The patch-scale search remains coarse between events. Detailed encounters still use the local simulation and settle back to the range.
+
+`FoxCohort` tracks birth identities across annual migration. See the paired table in README. The earlier century had 687 births and 27 survivors. The new century had 717 births and 17 survivors. The additional food did not remove predation. Of 716 births with adequate follow-up, 579 reached maturity. Only two kits starved. Among 44 settlement deaths in the first independent interval, 43 had no meat that interval. Two of five draws retain foxes at year 1,000 with wolves and five of five do without them. No repopulation, reserved refuge or minimum density. Do not assume survival on a new geography. A trial increasing reproduction from adult surplus led to 874 births but 395 starvation deaths and one occupied range. It was rejected.
+
+`Gait` checks the procedural rigs, signed distance cycles, planted feet, ground contact and recovery. Wolf and elk meshes use cached walking, running, standing and folded poses. Hares and foxes have simpler paired and alternating motion. No downloaded assets. The pose timing check and headless cost exclude rendering.
+
+Local evidence under `Saved/Automation` includes `codex-continuity-before.log` and trials a through k. The selected run corresponds to i. `codex-continuity-verified.log` ran the 26 Genesis tests. FaunaSouls failed because its manually seeded comparison roster lacked the orbital interval for GRA4. The fixture now uses the production settlement path. All six in `codex-continuity-compat.log` and the separate Hearthmere FirstLight test passed. After the final small gait and zero-distance return changes, all ten affected tests passed in `codex-continuity-release.log`, including the original paired centuries. The ten millennium runs precede those last presentation and counter changes. They include 100 century samples and 50 century control arms. Other CPU activity overlapped the run. The decade cost rose to 213.62 ms from 144.18 ms. The detailed 960 steps took 299.99 ms versus 299.25 ms.
+
+Next, profile the repeated approach and sign scans under a quiet load. Investigate the first independent meal and the concentration of surviving lines in very few ranges. Track age-specific exposure and food access before changing fertility again.
+
 ## Haven passing encounters, 2026-12-20
 
 From 9284894 with the pursuit and ground scent contributions d261c37 and 7143a18. On a fresh Haven at seed 48217, advance four years, then **G 11.260 Enter** to find a migrant and its family. In herd view press **R** for detailed movement. Continue after 48 seconds with **N** or **Space**. Merely observing a wolf preserves the unwatched outcome. The detailed encounter changes history.

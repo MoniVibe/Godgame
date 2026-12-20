@@ -116,8 +116,11 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
     const auto Hold=P.Migration;
     auto Fresh=*Hold;
     Fresh.File.Reset();
-    for(auto& C:Fresh.Tracks){C.Life=FRangeLife{};C.Life.Start(C.Members,C.Key);}
-    Fresh.Through=Fresh.Epoch;
+    // Use the production founder path so both the fresh roster and a
+    // pre-clock archive derive the grazing interval from the same orbit.
+    for(auto& C:Fresh.Tracks)C.Life=FRangeLife{};
+    Fresh.Year=0;
+    Fresh.Settle(Hold->Epoch,Hold->Year);
 
     // a. Stored. The day reads the range records; a second viewing reads the same.
     {

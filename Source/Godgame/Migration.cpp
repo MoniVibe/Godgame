@@ -276,7 +276,6 @@ FTraveller FCrossing::Member(const AGenesis& P,const FPassage& H,int Id) const
     return H.Travellers[Id];
 }
 
-static constexpr double WolfStrideM=2.3;
 // During the bout the feeding ground stays behind as the herd moves on.
 // On resuming travel the animals close that distance at walking pace.
 static double FeedingLag(const AGenesis& P,const FPassage& H,const FRangeLife& L)
@@ -287,12 +286,6 @@ static double FeedingLag(const AGenesis& P,const FPassage& H,const FRangeLife& L
     const double Bout=FMath::Min(L.Trail.Seconds,TrailEndS);
     const double Return=FMath::Max(0.,Elapsed-Bout)*NurseryLaw.Walk;
     return FMath::Max(0.,H.Speed*Bout/TrailLaw.SecondsPerDay-Return);
-}
-static double TrailDistance(const FTrailMove& Path,double Seconds)
-{
-    const double Burst=Path.Velocity.Size()*Path.MovingS(Seconds);
-    if(!Path.TravelMps||Seconds<=Path.DepartS)return Burst;
-    return Burst+FVector2D::Distance(Path.At(Path.DepartS),Path.At(Seconds));
 }
 // Reconstruct this instant from the live roster. Positions are shared with
 // village reach, encounters and the observer, regardless of camera or frame rate.
@@ -340,7 +333,7 @@ void FCrossing::SpaceHerd(const AGenesis& P,const FPassage& H) const
         W=March(P,H,Members+J);
         const auto& Path=Paths[Life.Trail.Small.Num()+J];
         const auto At=Path.At(Life.Trail.Seconds);
-        const bool Eating=Path.Meal&&Life.Trail.Small.IsValidIndex(Path.Target)&&Life.Trail.Small[Path.Target].Food>0;
+        const bool Eating=!Path.Fed&&Path.Meal&&Life.Trail.Small.IsValidIndex(Path.Target)&&Life.Trail.Small[Path.Target].Food>0;
         auto Move=Path.Pace(Life.Trail.Seconds);
         const auto& Memory=Life.Wolves[J].Contact;
         if(Move.IsNearlyZero()&&Memory.Active(Life.Trail.Seconds))Move=FVector2D(Memory.Point)-At;
@@ -479,6 +472,7 @@ bool FCrossing::TrailMember(const AGenesis& P,const FPassage& H,int Slot,FAnimal
     Out.Soul=A.Soul;Out.Trait=A.Trait;Out.Marks=A.Marks;
     Out.Activity=!A.Alive()?EActivity::Rest:Move.IsNearlyZero()?(Lag>0?EActivity::Watch:EActivity::Explore):
         Path.Fleeing&&(T.Seconds<Path.Until||Path.Until==0)?EActivity::Flee:
+        Path.StartS==RecoveryS?EActivity::Scavenge:
         Path.Target>=0&&Path.StartS>=TrailEndS&&T.Seconds<Path.Until?EActivity::Hunt:
         T.Seconds>TrailEndS?EActivity::Forage:Path.StartS==HuntEndS?EActivity::Scavenge:
         Path.Returning?EActivity::Home:Path.Target<0?EActivity::Forage:EActivity::Hunt;
@@ -507,7 +501,7 @@ FTraveller FCrossing::March(const AGenesis& P,const FPassage& H,int Id) const
     double Size=Regional&&Life.Active()&&Life.Elk.IsValidIndex(Id)?FMath::Lerp(FamilyRules.CalfScale,double(Elk.Scale()),FMath::Clamp(double(Life.Step-Life.Elk[Id].Born)/Pasture.AdultSteps,0.,1.)):Young?FMath::Lerp(FamilyRules.CalfScale,double(Elk.Scale()),Growth):(Wolf?.82+.16*Rand.FRand():Id%7==3?.64:.88+.22*Rand.FRand())*
         (Regional?Elk.Scale():1.);
     if(Native)Size*=FMath::Lerp(double(FamilyRules.CalfScale),1.,FMath::Clamp(double(Life.Step-Life.Wolves[Slot].Born)/Pasture.AdultSteps,0.,1.));
-    const double Pace=Wolf?WolfStrideM:3.1;
+    const double Pace=Wolf?WolfStrideM:GrazerStrideM;
     // Integrate a repeating slow-down and catch-up over a gait cycle.
     // Reconstruct from travelled metres so no per-frame hydration log is needed.
     double LagM=0;

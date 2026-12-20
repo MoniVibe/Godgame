@@ -7,6 +7,7 @@
 #include "AnimalFamilies.h"
 #include "Migration.h"
 #include "SightLine.h"
+#include "SmallGame.h"
 #include "Async/ParallelFor.h"
 
 namespace AnimalSkin
@@ -117,6 +118,22 @@ inline FHide Express(const Biosphere::FTraveller& A,const Biosphere::FCrossing& 
     if(Insulation>=0)Colour=FMath::Lerp(Colour,FLinearColor(.83f,.86f,.90f),.62f*FMath::SmoothStep(.42f,.90f,Insulation));
     return {Colour.ToFColorSRGB(),(Scutes?-1.f:1.f)*(1.f+Phase*(1.f-.82f*Young)),Insulation};
 }
+// Small residents carry distance modulo 2 pi. Integral frequencies keep
+// the cycle continuous over a wrap. A walk alternates sides, a bound pairs
+// the front feet and loads the haunches before the airborne phase.
+struct FSmallPose
+{
+    double Front=0,Rear=0,Rise=0;
+    bool Bound=false;
+    static FSmallPose Sample(Biosphere::EActivity Act,double Metres,bool Down){
+        using Biosphere::EActivity;
+        if(Down||Act==EActivity::Rest||Act==EActivity::Watch||Act==EActivity::Feed)return {};
+        const bool Fast=Act==EActivity::Hunt||Act==EActivity::Flee||Act==EActivity::Burst;
+        const double Phase=Metres*(Fast?Motion.BoundRadPerM:Motion.StepRadPerM);
+        const double Swing=FMath::Sin(Phase);
+        return {Swing,-Swing,Fast?FMath::Square(FMath::Max(0.,Swing)):FMath::Abs(Swing)*Motion.WalkRise,Fast};
+    }
+};
 // Signed distance drives the two travel cycles. A stationary subject has
 // four planted feet even when it stopped in the middle of a swing.
 struct FHerdPose
@@ -140,10 +157,12 @@ struct FHerdPose
         }else if(Path){
             const auto Pace=Path->Pace(Seconds);
             if(!Pace.IsNearlyZero())Speed=Pace.Size();
-            else if(Eating||Path->TravelMps>0||Seconds<Path->Until)Speed=0;
-            P.Resting=!Eating&&Path->TravelMps>0&&Seconds<Path->DepartS&&Pace.IsNearlyZero();
+            else if(Eating||Seconds<Path->Until||Seconds<=TrailEndS)Speed=0;
+            const double RestStart=FMath::Max(Path->Until,TrailEndS);
+            P.Resting=!Eating&&Path->Until>0&&Seconds>=RestStart&&Path->TravelMps>0&&
+                Seconds<Path->DepartS&&Pace.IsNearlyZero();
             if(P.Resting)P.Settle=float(FMath::SmoothStep(0.,NurseryLaw.FirstSteps,
-                FMath::Min(Seconds-Path->Until,Path->DepartS-Seconds)));
+                FMath::Min(Seconds-RestStart,Path->DepartS-Seconds)));
         }
         if(P.Resting){
             P.Next=Bed;P.Mix=P.Settle;

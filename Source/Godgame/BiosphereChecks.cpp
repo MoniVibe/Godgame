@@ -118,8 +118,12 @@ bool FTrailCheck::RunTest(const FString& Params)
                 U.Pass(Copy,C.Key,Hit);
                 const bool Down=!U.Small[M.Target].Alive()&&U.Small[M.Target].Food>0&&U.Moves[J].Meal==M.Meal;
                 const double PaidBefore=U.PackMeals;
+                const float Available=U.Small[M.Target].Food;
                 U.Pass(Copy,C.Key,Hit+Web.FeedDelayS);
-                Handled=Down&&U.Small[M.Target].Food==0&&U.PackMeals>PaidBefore&&Copy.Valid();
+                const float Left=U.Small[M.Target].Food;
+                const float Portion=FMath::Min(Available,float(NurseryLaw.FeedRate*NurseryLaw.Jaw*Web.FeedDelayS));
+                Handled=Down&&Left>=0&&FMath::IsNearlyEqual(Available-Left,Portion,1.e-6f)&&
+                    U.Moves[J].Fed&&U.PackMeals>PaidBefore&&Copy.Valid();
                 if(Handled)PendingS=Hit+Web.FeedDelayS*.5;
             }
             if((H.D|P.Poses[P.ActiveWorld].LocalSun)>NurseryLaw.Dark&&Hit>.65&&Hit<9&&Films++<8)
@@ -231,6 +235,7 @@ bool FTrailCheck::RunTest(const FString& Params)
                 }
             }
             auto Next=C;
+            C.Life.Trail.Pass(C.Life,C.Key,Fine.Year*TrailLaw.SecondsPerDay/Pasture.StepsPerYear);
             Next.Life.Advance(1,Next,Fine.Epoch,Fine.Year,Pasture);
             Next.Life.Trail.Begin(Next.Life,Next.Key);
             for(int I=0;I<T.Small.Num();I++)if(T.Small[I].Alive()&&T.Small[I].Id==Next.Life.Trail.Small[I].Id){
@@ -242,6 +247,26 @@ bool FTrailCheck::RunTest(const FString& Params)
         UE_LOG(LogTemp,Display,TEXT("Savanna hour moved=%d continuous=%d retreats=%d"),Moving,Matched,Retreats);
         TestTrue(TEXT("Some neighbours notice danger after changing feeding sites"),Retreats>0);
         TestTrue(TEXT("Residents move beyond the chase and keep their exit positions"),Moving&&Matched);
+        // Resume holds the archive taken just after the site alarm.
+        const double Period=Fine.Year/Pasture.StepsPerYear;
+        int Later=0,Recovered=0,AfterDay=0;
+        for(const auto& C:Fine.Tracks){
+            const auto& T=C.Life.Trail;
+            Later+=T.HunterFood.LaterKills;
+            for(const auto& M:T.Moves){
+                Recovered+=M.Alarmed&&(M.StartS>=RecoveryS||M.TravelMps>0);
+                AfterDay+=M.StartS>TrailLaw.SecondsPerDay&&M.Target>=0;
+            }
+        }
+        UE_LOG(LogTemp,Display,TEXT("Foraging recovered=%d laterKills=%d pursuitsAfterDay=%d"),Recovered,Later,AfterDay);
+        TestTrue(TEXT("Interrupted paths resume and real contacts extend beyond a day"),Recovered&&Later&&AfterDay);
+        for(int DayIndex=1;DayIndex<Period;DayIndex++){
+            Resume.Graze(Fine.Epoch+DayIndex);
+            if(DayIndex==1&&!TestTrue(TEXT("Save during continued foraging"),Resume.Save()&&Resume.Restore()))return false;
+        }
+        for(auto* Run:{&Fine,&Jump,&Resume})Run->Graze(Fine.Epoch+Period);
+        if(!TestTrue(TEXT("Daily steps, a month jump and restored paths settle identically"),
+            Bytes(Fine)==Bytes(Jump)&&Bytes(Jump)==Bytes(Resume)))return false;
     }
     Map.File=Revisit.File=File;
     if(PendingS>0){
@@ -330,6 +355,7 @@ bool FTrailCheck::RunTest(const FString& Params)
             auto& Trail=L.Trail;
             Trail.Pass(L,C.Key,HuntEndS);
             const auto BeforeTrip=Trail.Small;
+            const auto Outbound=Trail.Moves;
             const double FoodBefore=Trail.Scavenged;
             Trail.Pass(L,C.Key,HuntEndS+Web.FeedDelayS*.5);
             Conserved&=Trail.Scavenged==FoodBefore&&L.Valid();
@@ -353,7 +379,10 @@ bool FTrailCheck::RunTest(const FString& Params)
             for(int I=0;I<Trail.Small.Num();I++){
                 const auto& A=Trail.Small[I];
                 if(!A.Alive()){Lost+=BeforeTrip[I].Food-A.Food;continue;}
-                const double Gain=A.Food-BeforeTrip[I].Food;
+                const auto& Path=Outbound[I];
+                const double Effort=Trail.Moves[I].StartS==HuntEndS?
+                    Path.MovingS(HuntEndS)*Path.Velocity.Size()*TrailLaw.EffortPerM:0.;
+                const double Gain=A.Food-FMath::Max(0.f,BeforeTrip[I].Food-float(Effort));
                 if(Gain<=0)continue;
                 ++Trips;Gained+=Gain;
                 const auto& Previous=BeforeTrip[I].Gut;
@@ -368,14 +397,7 @@ bool FTrailCheck::RunTest(const FString& Params)
             Conserved&=FMath::IsNearlyEqual(Lost,Trail.Scavenged-FoodBefore,1.e-5)&&
                 FMath::IsNearlyEqual(Consumed,Lost,1.e-5)&&FMath::IsNearlyEqual(Gained,ExpectedGain,1.e-5);
             CheckCare(C);
-            // A pack hunter keeps the strike record until settlement.
-            Trail.Pass(L,C.Key,SearchEndS);
-            for(int I=Trail.Small.Num();I<Trail.Moves.Num();I++){
-                const auto& Path=Trail.Moves[I];
-                if(!Path.Meal||Path.Target<0)continue;
-                ++AnnualPrey;
-                AnnualRivals+=Trail.Small[Path.Target].Hunter;
-            }
+            Trail.Pass(L,C.Key,Trail.IntervalS);
         }
         const auto Before=Families;
         Families.Graze(Families.Epoch+Families.Year*Month/Pasture.StepsPerYear);
@@ -427,6 +449,10 @@ bool FTrailCheck::RunTest(const FString& Params)
     UE_LOG(LogTemp,Display,TEXT("Habitat firstYear crossings=%d peakResidents=%d seasonalRange=%.4f/%.4f"),
         Crossed,Peak,Winter,Summer);
     TestTrue(TEXT("Actual crossings preserve the individual and spend reserves"),Crossed>0&&Intact);
+    for(const auto& C:Families.Tracks){
+        AnnualPrey+=C.Life.Trail.PackKills;
+        AnnualRivals+=C.Life.Trail.HunterFood.ByPack;
+    }
     UE_LOG(LogTemp,Display,TEXT("Savanna year pack prey=%d predators=%d"),AnnualPrey,AnnualRivals);
     TestTrue(TEXT("Both small grazers and smaller predators are taken in a year"),AnnualRivals>0&&AnnualRivals<AnnualPrey);
     auto LaterFamilies=Families;
@@ -587,6 +613,7 @@ bool FTrailCheck::RunTest(const FString& Params)
         for(const auto& A:C.Life.Trail.Small)Descendants+=A.Alive()&&A.Hunter&&A.Parent>0;
         Places+=Before!=Descendants;
     }
+    UE_LOG(LogTemp,Display,TEXT("Habitat century sites returns=%d scavenges=%d"),Returns,Scavenges);
     TestTrue(TEXT("Haven sustains multiple small hunter lineages over a century"),Places>1);
     TestTrue(TEXT("Wild encounters produce actual scavenged food and returns to known sites"),
         Scavenges>0&&Scavenged>0&&Returns>0);

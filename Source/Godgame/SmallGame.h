@@ -1,7 +1,6 @@
 #pragma once
 #include "FirstDay.h"
 #include "Migration.h"
-
 namespace Biosphere
 {
 struct FOpenGait
@@ -16,6 +15,14 @@ inline constexpr FOpenGait OpenGait{};
 inline const double HuntEndS=NurseryLaw.WindS+Web.FeedDelayS;
 inline const double TrailEndS=HuntEndS+TrailLaw.RoamM/Web.HareSpeedMps+Web.FeedDelayS;
 inline const double SearchEndS=TrailEndS+TrailLaw.PassHours*TrailLaw.SecondsPerDay/24.;
+// A last alarm at the feeding site gets its full escape before a new decision.
+inline const double RecoveryS=SearchEndS+NurseryLaw.WindS;
+inline double TrailDistance(const FTrailMove& Path,double Seconds)
+{
+    const double Burst=Path.TravelledM+Path.Velocity.Size()*Path.MovingS(Seconds);
+    if(!Path.TravelMps||Seconds<=Path.DepartS)return Burst;
+    return Burst+FVector2D::Distance(Path.At(Path.DepartS),Path.At(Seconds));
+}
 // Both encounter resolutions use the same land gait and striking distance.
 // The authored bite reach spans two reference bodies, measured centre to
 // centre. With small quarry each body contributes its own scaled half.

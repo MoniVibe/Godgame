@@ -21,6 +21,8 @@ struct FMovementRules
     FGait Run={2.5f,.32f,1.48f,.23f,.072f,.046f};
     FGait Stand={0,1,0,0,0,0};
     FGait Bed={0,1,0,0,0,0,.53f};
+    int StepRadPerM=6,BoundRadPerM=4; // small land stride phase per metre
+    double WalkRise=.32,BoundReach=.21,StepReach=.12; // fractions of stride lift and mesh length
     float BedReach=.24f,BedSpread=.12f; // limb heights
     float BreathHz=.33f,BreathRise=.018f,HeadRest=.4f; // cycles/s, limb heights, browse fraction
     float RunLead=.085f,WalkLead=.25f,SocketArea=.43f,MinimumArea=.2f;

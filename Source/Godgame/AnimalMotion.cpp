@@ -168,6 +168,13 @@ float FRig::Pose(const FGait& G,float Cycle,TArray<FVertex>& Skin,TArray<FContac
                     Contacts->Add({Influence.Limb,I,Travel*M.Plant});
             }
         }
+        // Broad tails and low chests reach the floor before the shoulders
+        // finish folding. Ease that tissue into contact without moving the paws.
+        if(G.Lower>0&&Move.Z<0&&P.Z+Move.Z<Height*Motion.Pin){
+            const float Band=Height*Motion.Pin;
+            const float Gap=P.Z+Move.Z;
+            Move.Z=FMath::Min(P.Z,Band*Band/(2*Band-Gap))-P.Z;
+        }
         Skin[I]={P+Move,V::ZeroVector};
     }
     // Project compressed joint triangles back onto their rest tangent planes
