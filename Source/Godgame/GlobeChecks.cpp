@@ -1671,6 +1671,11 @@ bool FGenesisCheck::RunTest(const FString& Params)
             UE_LOG(LogTemp,Display,TEXT("CalfDay survived=%d repels=%d interrupts=%d milk=%.3f meadow=%.3f slept=%.2f shield=%.2f"),
                 CalfResult.Alive(),CalfResult.Repels,CalfResult.Interrupts,CalfResult.Nursed,CalfResult.Grazed,CalfResult.Slept,CalfResult.Guarded);
             auto ReportHunt=[](const Biosphere::FFirstDay& Day,int Variant){
+                for(int I=2;I<4;I++){
+                    const auto& W=Day.Life[I];
+                    UE_LOG(LogTemp,Display,TEXT("Hunt path day=%d wolf=%d x=%.2f y=%.2f travel=%.2f toLast=%.2f age=%.2f speed=%.2f"),
+                        Variant,I,W.At.X,W.At.Y,W.Travel,FVector2D::Distance(W.LastKnown,W.At),W.Elapsed,W.Speed);
+                }
                 UE_LOG(LogTemp,Display,TEXT("WebHunt set=%d count=%d packBites=%d smallDeaths=%d byPack=%d meals=%.2f stealth=%.2f cover=%.2f"),
                     Variant,Day.Count,Day.SmallBites,Day.SmallKills,Day.PackSmallKills,Day.SmallMeals,Day.Sneaking,Day.DeepestCover);
                 UE_LOG(LogTemp,Display,TEXT("Carry set=%d grabs=%d m=%.2f rescueAttempts=%d stagger=%d alive=%d"),
@@ -1860,16 +1865,20 @@ bool FGenesisCheck::RunTest(const FString& Params)
             TestTrue(TEXT("Ingested minerals reflect real meals"),(CalfResult.Grazed==0)==CalfResult.Minerals.IsNearlyZero());
             TestTrue(TEXT("Incapacitated parent cannot shield"),Exposed.Guarded==0);
             bool CheckedGrip=false,CheckedHunt=false;
-            for(int Variant=1;Variant<=20;Variant++){
-                P.DayWatch->ChangeSouls();
-                P.SeekFirstDay(DayRule.Duration);
-                ReportHunt(P.DayWatch->Now,Variant+1);
+            // ChangeSouls resets this same founder cohort. Repeating its first
+            // day cannot sample a missed opportunity. Follow the actual animals
+            // across successive days and replay the elapsed time from birth.
+            P.DayWatch->ChangeSouls();
+            for(int WatchDay=1;WatchDay<=20;WatchDay++){
+                P.DayWatch->Days=WatchDay;
+                P.SeekFirstDay(WatchDay*DayRule.Duration);
+                ReportHunt(P.DayWatch->Now,WatchDay);
                 const bool NewGrip=!CheckedGrip&&P.DayWatch->Now.CarriedM>0;
                 const bool NewHunt=!CheckedHunt&&P.DayWatch->Now.SmallMeals>0;
                 if(NewGrip||NewHunt){
                     const auto Original=P.DayWatch->Now;
                     P.SeekFirstDay(0);
-                    P.SeekFirstDay(DayRule.Duration);
+                    P.SeekFirstDay(WatchDay*DayRule.Duration);
                     const auto& Replay=P.DayWatch->Now;
                     TestTrue(TEXT("Rewind reproduces carries, prey, stealth and meals"),
                         Replay.Grabs==Original.Grabs&&Replay.CarriedM==Original.CarriedM&&
@@ -1879,7 +1888,10 @@ bool FGenesisCheck::RunTest(const FString& Params)
                     CheckedGrip|=NewGrip;
                     CheckedHunt|=NewHunt;
                 }
+                if(CheckedHunt&&CheckedGrip)break;
             }
+            P.DayWatch->Days=1;
+            P.SeekFirstDay(DayRule.Duration);
             TestTrue(TEXT("Haven promotes real plot animals and wolves stalk the same food web"),
                 P.DayWatch->AnimalIndex.ContainsByPredicate([](int Id){return Id>=0;})&&CalfResult.Sneaking>0&&CheckedHunt);
             {

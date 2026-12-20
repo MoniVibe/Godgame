@@ -1034,7 +1034,12 @@ public:
                     FParse::Value(FCommandLine::Get(),TEXT("WolfHome="),Home);
                     FParse::Value(FCommandLine::Get(),TEXT("WolfNative="),Native);
                     const auto& Map=*World->Migration;
-                    World->SetDay(Map.Epoch+Map.Year*FMath::Clamp(Years,0,50),true);
+                    double AdvanceS=0;
+                    FParse::Value(FCommandLine::Get(),TEXT("WolfSeconds="),AdvanceS);
+                    if(!FMath::IsFinite(AdvanceS)||AdvanceS<0||AdvanceS>Biosphere::TrailLaw.SecondsPerDay){
+                        Test->AddError(TEXT("Invalid observation time"));return true;
+                    }
+                    World->SetDay(Map.Epoch+Map.Year*FMath::Clamp(Years,0,50)+AdvanceS/Biosphere::TrailLaw.SecondsPerDay,true);
                     if(!World->WatchWolf((uint64(Home)<<32)|Native)){Test->AddError(TEXT("No matching wolf record"));return true;}
                     int Kin=0;
                     if(FParse::Value(FCommandLine::Get(),TEXT("WolfKin="),Kin)){

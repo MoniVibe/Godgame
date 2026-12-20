@@ -152,7 +152,48 @@ bool FTrailCheck::RunTest(const FString& Params)
         }
         Jump.Graze(Fine.Through);Resume.Graze(Fine.Through);
         TestTrue(TEXT("A single hour, sixty minutes and resumed travel agree"),Bytes(Fine)==Bytes(Jump)&&Bytes(Fine)==Bytes(Resume));
-        const double Search=TrailEndS+TrailLaw.PassHours*Hour;
+        // Follow an unscripted mid-leg contact from before detection through
+        // the handling delay, then rebuild its queue from a mid-chase save.
+        int Pursuits=0,LateMeals=0,Flights=0;
+        bool ReloadedChase=false;
+        for(int K=0;K<Fine.Tracks.Num();K++){
+            const auto& T=Fine.Tracks[K].Life.Trail;
+            for(int I=0;I<T.Moves.Num();I++){
+                const auto& M=T.Moves[I];
+                if(M.StartS<TrailEndS)continue;
+                Flights+=M.Fleeing;
+                if(M.Target<0)continue;
+                ++Pursuits;LateMeals+=M.Meal>0;
+                if(I>=T.Small.Num()&&M.Meal){
+                    const auto H=Map.Locate(P,K);
+                    UE_LOG(LogTemp,Display,TEXT("Late catch birth=%u/%d start=%.3f hit=%.3f prey=%d sun=%.2f"),
+                        Fine.Tracks[K].Key,M.Id,M.StartS,M.Until,M.Meal,H.D|P.Poses[P.ActiveWorld].LocalSun);
+                }
+                if(ReloadedChase||M.Until<=M.StartS)continue;
+                auto C=Fresh.Tracks[K];
+                auto& L=C.Life;
+                L.Trail.Pass(L,C.Key,(M.StartS+M.Until)*.5);
+                const auto& Mid=L.Trail.Moves[I];
+                const auto& Cue=I<T.Small.Num()?L.Trail.Small[I].Contact:L.Wolves[I-T.Small.Num()].Contact;
+                if(!TestTrue(TEXT("The close pass actually starts a pursuit and remembers its contact"),
+                    Mid.Target==M.Target&&!Mid.Meal&&Cue.ExpiresS>Mid.StartS&&L.Valid()))return false;
+                FBufferArchive MidBytes;
+                MidBytes<<L;
+                FMemoryReader Reader(MidBytes);
+                FRangeLife Reload;
+                Reader<<Reload;
+                if(!TestTrue(TEXT("Contact and cue survive the archive"),
+                    !Reader.IsError()&&Reload.Valid()&&Reload.Trail.Approaches.IsEmpty()))return false;
+                Reload.Trail.Pass(Reload,C.Key,Hour);
+                L.Trail.Pass(L,C.Key,Hour);
+                FBufferArchive A,B;A<<L;B<<Reload;
+                ReloadedChase=static_cast<const TArray<uint8>&>(A)==static_cast<const TArray<uint8>&>(B);
+                if(!TestTrue(TEXT("Reload derives the same remaining events and meal payments"),ReloadedChase))return false;
+            }
+        }
+        UE_LOG(LogTemp,Display,TEXT("Local crossings pursuits=%d meals=%d flights=%d"),Pursuits,LateMeals,Flights);
+        TestTrue(TEXT("Approaches after the opening sprint cause real choices"),Pursuits&&Flights&&ReloadedChase);
+        const double Search=SearchEndS;
         const double Recheck=Fresh.Epoch+Search/TrailLaw.SecondsPerDay;
         int Avoided=0;
         for(const auto& C:Fine.Tracks){
@@ -288,12 +329,6 @@ bool FTrailCheck::RunTest(const FString& Params)
             auto& L=C.Life;
             auto& Trail=L.Trail;
             Trail.Pass(L,C.Key,HuntEndS);
-            for(int I=Trail.Small.Num();I<Trail.Moves.Num();I++){
-                const auto& Path=Trail.Moves[I];
-                if(!Path.Meal||Path.Target<0)continue;
-                ++AnnualPrey;
-                AnnualRivals+=Trail.Small[Path.Target].Hunter;
-            }
             const auto BeforeTrip=Trail.Small;
             const double FoodBefore=Trail.Scavenged;
             Trail.Pass(L,C.Key,HuntEndS+Web.FeedDelayS*.5);
@@ -333,6 +368,14 @@ bool FTrailCheck::RunTest(const FString& Params)
             Conserved&=FMath::IsNearlyEqual(Lost,Trail.Scavenged-FoodBefore,1.e-5)&&
                 FMath::IsNearlyEqual(Consumed,Lost,1.e-5)&&FMath::IsNearlyEqual(Gained,ExpectedGain,1.e-5);
             CheckCare(C);
+            // A pack hunter keeps the strike record until settlement.
+            Trail.Pass(L,C.Key,SearchEndS);
+            for(int I=Trail.Small.Num();I<Trail.Moves.Num();I++){
+                const auto& Path=Trail.Moves[I];
+                if(!Path.Meal||Path.Target<0)continue;
+                ++AnnualPrey;
+                AnnualRivals+=Trail.Small[Path.Target].Hunter;
+            }
         }
         const auto Before=Families;
         Families.Graze(Families.Epoch+Families.Year*Month/Pasture.StepsPerYear);
@@ -582,6 +625,8 @@ bool FTrailCheck::RunTest(const FString& Params)
     P.RecordEncounter();
     for(const auto& Body:D.Life)if(Body.Local()){
         const auto& Resident=Route.Life.Trail.Small[Body.PlotSlot];
+        const auto& Move=Route.Life.Trail.Moves[Body.PlotSlot];
+        if(Resident.Alive()&&!Move.At(Route.Life.Trail.Seconds).Equals(Move.Start,.001))return false;
         if(Resident.Alive()&&(Resident.Gut.Browse!=Body.Gut.Browse||Resident.Gut.Eaten!=Body.Gut.Eaten))return false;
     }
     const auto Settled=Bytes(Map);
@@ -593,6 +638,21 @@ bool FTrailCheck::RunTest(const FString& Params)
         Route.Life.Valid()&&Settled==Bytes(Map));
     Map.File=File;
     if(!TestTrue(TEXT("Detailed range settlements survive a return"),Map.Save()&&Revisit.Restore()&&Settled==Bytes(Revisit)))return false;
+    if(!TestTrue(TEXT("Re-enter the same crossing"),P.BeginFirstDay()))return false;
+    int Recalled=0;
+    const auto& Again=P.DayWatch->Now;
+    for(int I=0;I<Again.Count;I++){
+        const auto& Body=Again.Life[I];
+        if(Body.ScentS<=0)continue;
+        const auto& Memory=Body.Local()?Trail.Small[Body.PlotSlot].Contact:
+            Again.Hunter(I)?Route.Life.Wolves[Body.Slot-Route.Members].Contact:Route.Life.Elk[Body.Slot].Contact;
+        if(Memory.Active(Trail.Seconds)&&Body.Quarry<0&&
+            FMath::IsNearlyEqual(Body.ScentS,Memory.ExpiresS-Trail.Seconds,.001))++Recalled;
+    }
+    UE_LOG(LogTemp,Display,TEXT("Biosphere contacts carried=%d"),Recalled);
+    TestTrue(TEXT("Exit and return retain expiring locations without granting a target"),Recalled>0);
+    P.ParkFirstDay();
+    TestTrue(TEXT("A zero-time visit makes no further payments"),Settled==Bytes(Map));
     Revisit.Graze(Revisit.Epoch+Revisit.Year/Pasture.StepsPerYear);
     for(const auto& A:Revisit.Tracks[P.Follow].Life.Trail.Small)
         if(!A.Alive()&&A.Food>0)return false;

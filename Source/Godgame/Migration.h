@@ -131,9 +131,22 @@ struct FDiet
             <<G.PlantPractice<<G.MeatPractice<<G.Browse<<G.Eaten;
     }
 };
+// The last perceived point in metres relative to the rear of the herd.
+// Never refer to the current position of an animal through a stale slot.
+struct FLocalMemory
+{
+    FVector2f Point{0,0};
+    float ExpiresS=0; // within this grazing interval, zero means no observation
+    bool Danger=false;
+    bool Active(double Seconds)const{return ExpiresS>Seconds;}
+    bool Valid()const{return !Point.ContainsNaN()&&FMath::IsFinite(ExpiresS)&&ExpiresS>=0;}
+    void Remember(FVector2D At,double Until,bool Threat){Point=FVector2f(At);ExpiresS=float(Until);Danger=Threat;}
+    friend FArchive& operator<<(FArchive& Ar,FLocalMemory& M){return Ar<<M.Point<<M.ExpiresS<<M.Danger;}
+};
 struct FRangeAnimal:FResident
 {
     FDiet Gut;
+    FLocalMemory Contact;
     FVector2f Foot{0,0}; // settled position in the crossing frame for animals on the trail
     bool Placed=false;
     int Sire=0;
@@ -322,8 +335,16 @@ struct FTrailLaw
     int DangerQ=340; // dispersal worth after a flight, thousandths
 };
 inline constexpr FTrailLaw TrailLaw{};
+// Derived from the current legs. Rebuilt from those legs on restore.
+struct FApproach
+{
+    double At;
+    int Hunter,Prey;
+};
 struct FTrail
 {
+    TArray<FApproach> Approaches;
+    bool Scanned=false;
     TArray<FTrailAnimal> Small;
     TArray<FTrailMove> Moves; // small slots then wolf slots, stable for this interval only
     int Next=1,PackKills=0,OtherKills=0,Losses=0;
@@ -334,6 +355,9 @@ struct FTrail
     double Recycled=0,Litter=0; // cumulative and pending pasture rations
     void Experience(FArchive& Ar);
     void Settle(uint32 Key,int Step);
+    void SeekSites(struct FRangeLife& L,uint32 Key);
+    void Crossings(struct FRangeLife& L,double To);
+    void Resolve(struct FRangeLife& L,double At,int I,bool Feed);
     void Begin(const struct FRangeLife& L,uint32 Key);
     void Pass(struct FRangeLife& L,uint32 Key,double To);
     void Forage(struct FRangeLife& L,uint32 Key,double LocalSeason=0.);

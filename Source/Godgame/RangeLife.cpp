@@ -543,7 +543,7 @@ bool FRangeLife::Valid()const
         Visitors.Add(A.Local);
     }
     for(auto* Group:{&Elk,&Wolves})for(const auto& A:*Group){
-        if(A.Foot.ContainsNaN()||!DietLaw.Valid(A.Gut)||A.Id<0||A.Id>=Next||A.Parent<0||A.Sire<0||A.Born>Step||A.Born<-Pasture.AdultSteps||A.Lean<0||A.Lean>Pasture.LeanSteps||
+        if(!A.Contact.Valid()||A.Foot.ContainsNaN()||!DietLaw.Valid(A.Gut)||A.Id<0||A.Id>=Next||A.Parent<0||A.Sire<0||A.Born>Step||A.Born<-Pasture.AdultSteps||A.Lean<0||A.Lean>Pasture.LeanSteps||
            ((A.Parent>=Next||A.Sire>=Next)&&!Visitors.Contains(A.Id))||
            !FMath::IsFinite(A.Damage)||A.Damage<0||A.Damage>1)return false;
         for(int Q:A.Soul.Q)if(Q<-1000||Q>1000)return false;
@@ -563,7 +563,7 @@ bool FRangeLife::Valid()const
     return int64(Founders)+Calves-Hunted-Starved-Lost-Taken==Living()&&
         int64(RangeRules.PackCount*RangeRules.PackSize)+Pups+Arrived-Departed-PackLost-PackTaken==Living(true);
 }
-static FArchive& RangeRecord(FArchive& Ar,FRangeLife& L,bool Origins,bool Line,bool Mixed,bool Families,bool Experience,bool Habitat,bool Diet,bool TravelSites)
+static FArchive& RangeRecord(FArchive& Ar,FRangeLife& L,bool Origins,bool Line,bool Mixed,bool Families,bool Experience,bool Habitat,bool Diet,bool TravelSites,bool Awareness)
 {
     Ar<<L.Founders<<L.Step<<L.Next<<L.Calves<<L.Pups<<L.Hunted<<L.Starved<<L.Lost<<L.PackLost<<L.Taken<<L.PackTaken
       <<L.Grass<<L.Rations<<L.LocalFood;
@@ -619,9 +619,13 @@ static FArchive& RangeRecord(FArchive& Ar,FRangeLife& L,bool Origins,bool Line,b
         for(auto& W:L.Wolves)Ar<<W.Placed<<W.Foot;
         for(auto& M:L.Trail.Moves)Ar<<M.Destination<<M.DepartS<<M.TravelMps;
     }
+    if(Awareness&&!Ar.IsError()){
+        for(auto& A:L.Trail.Small)Ar<<A.Contact;
+        for(auto* Group:{&L.Elk,&L.Wolves})for(auto& A:*Group)Ar<<A.Contact;
+    }
     return Ar;
 }
-FArchive& operator<<(FArchive& Ar,FRangeLife& L){return RangeRecord(Ar,L,true,true,true,true,true,true,true,true);}
+FArchive& operator<<(FArchive& Ar,FRangeLife& L){return RangeRecord(Ar,L,true,true,true,true,true,true,true,true,true);}
 void FRangeMap::Settle(double Day,double YearDays)
 {
     if(Year>0||Tracks.IsEmpty()||YearDays<=0)return;
@@ -693,7 +697,7 @@ static void Disperse(FRangeMap& Map,const FPastureLaw& R)
             auto& New=There.Wolves[Empty];
             New=W;
             if(To!=I){
-                New.Id=There.Next++;
+                New.Id=There.Next++;New.Contact={};New.Placed=false;New.Foot={0,0};
                 There.Abroad.Add({New.Id,W.Id,Map.Tracks[I].Key,Home.Step});
                 ++There.Arrived;++Home.Departed;
             }
@@ -754,6 +758,7 @@ static void SpreadResidents(FRangeMap& Map,const FPastureLaw& R)
             if(Souls.Choose(A.Soul,Options)!=EFaunaAct::Disperse)continue;
             auto& Dest=Map.Tracks[To].Life.Trail;
             FTrailAnimal Arrival=A;
+            Arrival.Contact={};Arrival.Placed=false;Arrival.Foot={0,0};
             Arrival.BirthRoute=Home.Key;Arrival.BirthId=A.Id;Arrival.BirthParent=A.Parent;
             Arrival.Id=Dest.Next++;Arrival.Food-=Cost;
             // A local parent ID and patch memory cannot refer to a stranger in the new range.
@@ -825,6 +830,7 @@ static constexpr uint32 FamilyFormat=0x47524138,ExperienceFormat=0x47524139;
 static constexpr uint32 HabitatFormat=0x47524141; // GRAA
 static constexpr uint32 DietFormat=0x47524142; // GRAB
 static constexpr uint32 SavannaFormat=0x47524143; // GRAC
+static constexpr uint32 AwarenessFormat=0x47524144; // GRAD
 static constexpr int MaxRangeBytes=16*1024*1024;
 static bool TravelValid(const TArray<FCrossing>& Routes)
 {
@@ -918,7 +924,7 @@ bool FRangeMap::Save()
     TArray<uint8> Bytes;
     FMemoryWriter Out(Bytes);
     if(!TravelValid(Tracks))return false;
-    uint32 Tag=SavannaFormat;
+    uint32 Tag=AwarenessFormat;
     int Count=Tracks.Num();
     Out<<Tag<<Seed<<Age<<Star<<Epoch<<Through<<Year<<Count;
     for(auto& C:Tracks){
@@ -943,13 +949,13 @@ bool FRangeMap::Restore()
     uint32 Tag=0,Sum=0;int WorldSeed=0,N=0;
     double Myr=0,Light=0,Start=0,Day=0,Period=0;
     In<<Tag<<WorldSeed<<Myr<<Light<<Start<<Day<<Period<<N;
-    if(((Tag<LocalFormat||Tag>ExperienceFormat)&&Tag!=HabitatFormat&&Tag!=DietFormat&&Tag!=SavannaFormat)||WorldSeed!=Seed||Myr!=Age||Light!=Star||N!=Tracks.Num()||Period!=Year||
+    if(((Tag<LocalFormat||Tag>ExperienceFormat)&&Tag!=HabitatFormat&&Tag!=DietFormat&&Tag!=SavannaFormat&&Tag!=AwarenessFormat)||WorldSeed!=Seed||Myr!=Age||Light!=Star||N!=Tracks.Num()||Period!=Year||
         !FMath::IsFinite(Start)||!FMath::IsFinite(Day)||Day<Start)return false;
     TArray<FCrossing> Loaded;
     for(const auto& C:Tracks){
         uint32 Key=0;auto& NewRoute=Loaded.AddDefaulted_GetRef();auto& L=NewRoute.Life;In<<Key;
         NewRoute.Key=Key;
-        RangeRecord(In,L,Tag!=LocalFormat,Tag>=LineFormat,Tag>=TrailFormat,Tag>=FamilyFormat,Tag>=ExperienceFormat,Tag>=HabitatFormat,Tag>=DietFormat,Tag>=SavannaFormat);
+        RangeRecord(In,L,Tag!=LocalFormat,Tag>=LineFormat,Tag>=TrailFormat,Tag>=FamilyFormat,Tag>=ExperienceFormat,Tag>=HabitatFormat,Tag>=DietFormat,Tag>=SavannaFormat,Tag>=AwarenessFormat);
         if(!In.IsError()&&Tag<DietFormat){
             for(auto& A:L.Elk)A.Gut=DietLaw.Founder(Key^A.Id,false);
             for(auto& A:L.Wolves)A.Gut=DietLaw.Founder(Key^A.Id,true);
@@ -1070,7 +1076,18 @@ void AGenesis::RecordEncounter()
     if(Trail.Moves.IsEmpty())Trail.Begin(L,C.Key);
     const auto H=Migration->Locate(*this,Follow);
     for(int I=0;I<C.Members+L.Wolves.Num();I++)if(C.Present(I)){C.Member(*this,H,I);break;}
+    Trail.Approaches.Reset();Trail.Scanned=false;
     // Return each participant to its exit point in the moving frame.
+    auto Remember=[&](FRangeAnimal& Resident,const FSubject& A,bool Hunter){
+        auto& Cue=Resident.Contact;
+        Cue={};
+        if(A.Act==EAct::Dead)return;
+        const bool Danger=!Hunter||A.Panic>0;
+        const double Left=Danger?(Hunter?A.Panic:A.Alarm):FMath::Max(A.Trace,A.ScentS);
+        if(Left<=0)return;
+        const auto Point=Hunter&&Danger?A.Escape:A.LastKnown;
+        Cue.Remember(Point-FVector2D(H.RearM,0.),Trail.Seconds+DayWatch->Seconds+Left,Danger);
+    };
     auto Finish=[&](int Index,const FSubject& A){
         auto& M=Trail.Moves[Index];
         M.Start=A.At-FVector2D(H.RearM,0.);
@@ -1103,6 +1120,7 @@ void AGenesis::RecordEncounter()
             }
             if(!B.Alive()||B.Id!=A.Slot)continue;
             Finish(A.PlotSlot,A);
+            Remember(B,A,B.Hunter);
             // Carry a witnessed escape through to the same learning step as a trail flight.
             for(int K=0;K<A.History.Used;K++)if(A.History.Recent(K).Kind==EIncident::Fled){
                 Trail.Moves[A.PlotSlot].Fleeing=true;
@@ -1126,6 +1144,7 @@ void AGenesis::RecordEncounter()
         auto& Resident=Group[Slot];
         if(!Pack)Resident.Gut=A.Gut; // pack food enters the shared stock below
         if(Pack)Finish(Trail.Small.Num()+Slot,A);
+        Remember(Resident,A,Pack);
         if(Pack&&A.MeatEaten>0){
             const double Food=A.MeatEaten*Web.FoxEfficiency*TrailLaw.MeatShare;
             L.Trail.PackMeals+=Food;L.LocalFood+=Food;
@@ -1135,6 +1154,11 @@ void AGenesis::RecordEncounter()
         const int By=Killer(A);
         Bury(L,C,Pack,Slot,Pack?ELoss::Wounds:By?ELoss::Predation:ELoss::Wounds,By,SystemDays);
     }
+    // Detailed motion already paid for this interval. Resume the feeding
+    // leg at the exit points without advancing them through those seconds twice.
+    const double Start=Migration->Epoch+L.Step*Migration->Year/Pasture.StepsPerYear;
+    Trail.Seconds=FMath::Max(Trail.Seconds,(SystemDays-Start)*TrailLaw.SecondsPerDay);
+    if(Trail.Seconds>TrailEndS)Trail.SeekSites(L,C.Key);
     Migration->Dirty=true;
     AdvanceRanges(SystemDays);
     SaveRanges();

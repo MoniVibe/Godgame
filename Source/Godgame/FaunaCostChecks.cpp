@@ -1,5 +1,6 @@
 #include "Genesis.h"
 #if WITH_DEV_AUTOMATION_TESTS
+#include "SmallGame.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "Kismet/GameplayStatics.h"
@@ -135,22 +136,36 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
                 int Track=0;
                 for(auto& C:Long.Tracks){
                     auto& L=C.Life;
-                    L.Trail.Pass(L,C.Key,NurseryLaw.WindS+Web.FeedDelayS);
-                    for(int I=0;I<L.Trail.Moves.Num();I++){
-                        const auto& Move=L.Trail.Moves[I];
-                        if(!Move.Meal||Move.Target<0||!L.Trail.Small[Move.Target].Hunter)continue;
-                        ++Killed;
-                        if(I>=L.Trail.Small.Num())++ByPack;
-                        else if(Move.Id==L.Trail.Small[Move.Target].Parent){
-                            ++ByParent;
-                            Dependents+=L.Step-L.Trail.Small[Move.Target].Born<TrailLaw.MatureSteps;
+                    // Read each strike before the next decision can replace
+                    // its path. All strikes leave room for handling by SearchEndS.
+                    TBitArray<> Fed(false,L.Trail.Small.Num());
+                    const int Before=L.Trail.PackKills+L.Trail.OtherKills;
+                    int Strikes=0;
+                    for(double At:{HuntEndS,SearchEndS-Web.FeedDelayS}){
+                        L.Trail.Pass(L,C.Key,At);
+                        for(int I=0;I<L.Trail.Moves.Num();I++){
+                            const auto& Move=L.Trail.Moves[I];
+                            if(!Move.Meal||Move.Target<0||(At>HuntEndS&&Move.StartS<TrailEndS))continue;
+                            ++Strikes;
+                            if(I<L.Trail.Small.Num())Fed[I]=true;
+                            const auto& Victim=L.Trail.Small[Move.Target];
+                            if(!Victim.Hunter)continue;
+                            ++Killed;
+                            if(I>=L.Trail.Small.Num())++ByPack;
+                            else if(Move.Id==Victim.Parent){
+                                ++ByParent;
+                                Dependents+=L.Step-Victim.Born<TrailLaw.MatureSteps;
+                            }
                         }
+                    }
+                    if(Strikes+Before!=L.Trail.PackKills+L.Trail.OtherKills){
+                        AddError(TEXT("Opening and passing strikes must account for every kill"));return false;
                     }
                     for(int I=0;I<L.Trail.Small.Num();I++){
                         const auto& A=L.Trail.Small[I];
                         if(!A.Alive()||!A.Hunter)continue;
                         const int Age=L.Step-A.Born;
-                        Survivors.Add({Track,I,A.Id,Age,A.Parent&&Age==TrailLaw.MatureSteps&&!L.Trail.Moves[I].Meal});
+                        Survivors.Add({Track,I,A.Id,Age,A.Parent&&Age==TrailLaw.MatureSteps&&!Fed[I]});
                     }
                     ++Track;
                 }

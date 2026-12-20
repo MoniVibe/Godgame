@@ -61,10 +61,10 @@ void FBloodField::Age(double Dt,bool Rain)
 static FIntPoint CellKey(FVector2D Point){
     return {FMath::FloorToInt32(Point.X/Fluid.CellM),FMath::FloorToInt32(Point.Y/Fluid.CellM)};
 }
-FScentGrid::FScentGrid(const FBloodField& Field)
+FScentGrid::FScentGrid(const FBloodField& Field,bool ReadGround):Wind(Field.Breeze.GetSafeNormal())
 {
     // Keep the freshest print per animal in each cell, including at crossings.
-    for(int I=Field.Tracks.Num()-1;I>=0;--I){
+    if(ReadGround)for(int I=Field.Tracks.Num()-1;I>=0;--I){
         const auto& Mark=Field.Tracks[I];
         auto& Bucket=Ground.FindOrAdd(CellKey(Mark.At));
         if(Bucket.Num()<FFluidLaw::SourcesPerCell&&
@@ -72,7 +72,7 @@ FScentGrid::FScentGrid(const FBloodField& Field)
             Bucket.Add(Mark);
     }
     for(const auto& D:Field.Drops){
-        const auto At=D.Wet?D.At:D.At+Fluid.Breeze*D.Age;
+        const auto At=D.Wet?D.At:D.At+Field.Breeze*D.Age;
         const double Strength=D.Volume/(1.+D.Age*D.Age);
         auto& C=Cells.FindOrAdd(CellKey(At));
         if(C.Strength<Strength)C={At,Strength,D.Source};
@@ -83,7 +83,6 @@ FScentGrid::FReading FScentGrid::ReadTracks(FVector2D At,uint32 Ignore,double Sc
     FReading Reading;
     if(Ground.IsEmpty())return Reading;
     const auto Key=CellKey(At);
-    const auto Wind=Fluid.Breeze.GetSafeNormal();
     const int Radius=FMath::CeilToInt(Fluid.TrackReachM/Fluid.CellM);
     for(int X=-Radius;X<=Radius;X++)for(int Y=-Radius;Y<=Radius;Y++){
         const auto* Bucket=Ground.Find(Key+FIntPoint(X,Y));

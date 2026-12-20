@@ -78,7 +78,7 @@ struct FFluidLaw
     double FlinchS=.32,ScabS=6,ScarS=18,WaterLifeS=6,GroundLifeS=23;
     double CellM=2.5,SmellM=9.,WashRate=5,Fade=.004;
     static constexpr int SourcesPerCell=6;
-    int MaxTracks=768;
+    int MaxTracks=768,SniffSteps=8; // sample ground every 0.4 s at the standard encounter step
     double TrackStrideM=1.,TrackLifeS=12.,TrackReachM=6.,UpwindFraction=.5;
     double SwimHide=.08,SwimBone=.25,BiteForce=.45,SlipForce=.28,SlipDelayS=2.1;
     double KnockMps=2.2,WakeFraction=.13,MinLoss=.00001;
@@ -111,6 +111,7 @@ struct FGroundMark
 };
 struct FBloodField
 {
+    FVector2D Breeze=Fluid.Breeze; // local m/s in the plane of the encounter
     TArray<FStain> Drops;
     TArray<FGroundMark> Tracks; // oldest first, independent of shed volume
     void Track(uint32 Source,FVector2D From,FVector2D To,double Scale,double Jaw);
@@ -126,7 +127,8 @@ struct FScentGrid
     using FMarks=TArray<FGroundMark,TInlineAllocator<FFluidLaw::SourcesPerCell>>;
     TMap<FIntPoint,FMarks> Ground;
     FReading ReadTracks(FVector2D At,uint32 Ignore,double Scale,double Jaw)const;
-    explicit FScentGrid(const FBloodField& Field);
+    FVector2D Wind;
+    explicit FScentGrid(const FBloodField& Field,bool ReadGround=true);
     FCell Sense(FVector2D At,uint32 Ignore)const;
 };
 struct FTrauma

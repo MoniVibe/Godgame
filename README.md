@@ -81,29 +81,31 @@ On Haven in the Development Editor game press **Y** for the herd, then **L** for
 | Dam or sire | 1 or 2 |
 | A child or later descendant | Tab switches between all direct offspring and living descendants, nearest generation first. Click a row or use Up / Down and Enter. B goes back. |
 
-On a fresh Haven survey at seed 48217, advance five years and enter **G 14.370 Enter**. Look for a migrant with a living child. After a death the survey holds the last range and the family stays open. You decide which surviving animal to follow. Other histories can end without a living descendant.
+On a fresh Haven survey at seed 48217, advance four years and enter **G 11.260 Enter**. Look for a migrant with a living child. After a death the survey holds the last range and the family stays open. You decide which surviving animal to follow. Other histories can end without a living descendant.
 
-The file retains every living wolf and the latest 1,024 completed lives per range. Earlier omissions, including gaps from previous save formats, show as incomplete. Selection and camera history are session state. The archive test found 1,046 completed lives at year 20, 36 bytes per record in memory, and a 1,708,203-byte range file including elk. The retention test reached the cap at step 2,160 and reloaded with the gap recorded.
+The file retains every living wolf and the latest 1,024 completed lives per range. Earlier omissions, including gaps from previous save formats, show as incomplete. Selection and camera history are session state. The archive test found 988 completed lives at year 20, 36 bytes per record in memory, and a 1,919,313-byte range file including elk. The retention test reached the cap at step 2,880 and reloaded with the gap recorded.
 
-The response panel covers the local pack. Distance is from the selected wolf to the nearest elk. The herd narrows in woodland. Calves favour their mothers and adults seek company while keeping space. Elk check daylight, facing, terrain, trunks and footfalls. A sighting alone need not cause flight. Closing speed, temperament and distance affect flight and a frightened elk can alert neighbours. Travel reconstructs spacing and reactions from the current passage. It does not retain an elk's panic history between passages.
+The response panel covers the local pack. Distance is from the selected wolf to the nearest elk. The herd narrows in woodland. Calves favour their mothers and adults seek company while keeping space. Elk check daylight, facing, terrain, trunks and footfalls. A sighting alone need not cause flight. Closing speed, temperament and distance affect flight and a frightened elk can alert neighbours. Travel reconstructs spacing from the current passage. On leaving a detailed encounter, an elk also retains a perceived threat point until the alarm expires.
 
 Use **− / =** to run one second, one minute or one hour per second in the wolf and resident views. **P** pauses. **Space** advances a year, **F** the next grazing interval and **T** to daylight. These controls advance the same clock. Skipping time can skip over a whole chase.
 
-Run `Godgame.Genesis.WolfLens` for the camera, live tracking, alarm, succession and unwatched control. For an isolated capture use `python Tools/capture.py --world 3 --watch wolfkin --years 5 --wolf 156092424 370 --seconds 0 --size 1280x720` with the editor path as described below. The capture accepts a stable route key instead of a survey index. Add `--wolf-kin 1` for the first child or `--wolf-kin -1` for the first living descendant. Add `--wolf-daylight` to take the same daylight action as **T**.
+Run `Godgame.Genesis.WolfLens` for the camera, live tracking, alarm, succession and unwatched control. For an isolated capture use `python Tools/capture.py --world 3 --watch wolfkin --years 4 --wolf 113559662 260 --seconds 0 --size 1280x720` with the editor path as described below. The capture accepts a stable route key instead of a survey index. Add `--wolf-kin 1` for the first child or `--wolf-kin -1` for the first living descendant. Add `--wolf-daylight` to take the same daylight action as **T**. For a specific passage, use `--wolf-seconds` instead of `--wolf-daylight`. It advances the same simulation clock by up to 86,400 seconds before attaching the camera.
 
-On the fresh survey #370 moved from range 14 to 22 in year four and had one living child at year five. In a separate succession, #231 of range 01 died in year six. The camera followed #501. Watched and unwatched histories matched. Older saves have their own families.
+On the fresh survey #260 moved from range 11 to 09 in year three and had one living child at year four. At death in year eight, #260 had five children and six living descendants. The camera followed #601. Watched and unwatched histories matched. Existing saves have their own families.
 
 ### Wildlife on a live crossing
 
 **E** opens the evolutionary observatory while following a wolf. The camera follows one living resident by its birth route and original ID across ranges. Use **Tab** to switch between hares and foxes, **Left / Right** to browse, **1** for a local living parent and **2** for a local living child. Advance one interval with **F** or one year with **Space**. After a move, the charts reset to the new range. They compare living bodies now with those present when you opened the panel. A shift includes births, deaths and chance. It cannot establish adaptation by itself. If the selected animal dies, its replacement gets a different ID. **E** or **Esc** returns to your wolf, even if it moved. Add `--observe grazers` or `--observe hunters` to the wolf capture below.
 
-Gold marks your wolf. A turquoise number identifies its quarry within the range. The right card shows the prey’s current response, parent ID if known and inherited adult build relative to the reference size of its body plan. A growing animal may still be much smaller. **F** visits the next pasture regardless of whether a wolf is hungry or successful. To reproduce a hunt on a fresh Haven use `python Tools/capture.py --world 3 --watch wolfkin --wolf 278638876 228 --seconds 9 --size 1280x720` with the editor path described below.
+Gold marks your wolf. A turquoise number identifies its quarry within the range. The right card shows the prey’s current response, parent ID if known and inherited adult build relative to the reference size of its body plan. A growing animal may still be much smaller. **F** visits the next pasture regardless of whether a wolf is hungry or successful. To observe a hunt after the first minute on a fresh Haven use `python Tools/capture.py --world 3 --watch wolfkin --wolf 330452950 222 --wolf-seconds 117.3 --seconds 9 --size 1280x720` with the editor path described below.
 
 A crossing starts with 28 hares, four foxes, and the local elk and wolves. These founders and their descendants have saved identities, parents, souls, injuries, reserves, bodies and feeding sites. A single parent passes on its coat pattern, build and soul, with bounded variation. The same inheritance code runs in the ecology plot. A larger build increases sprint speed, eye height, bite reach, meal yield and upkeep. Land meshes now use encounter size, including growth. The art still uses two small land body plans.
 
 A young animal starts at its parent’s feeding site. The parent keeps food in reserve before breeding and can spend surplus on a nearby dependent. SoulSketcher weighs guarding the young against leaving, using need and hunger. The transfer costs the parent exactly what the young gains. Young can walk toward a remembered caregiver while nearby. Each fed adult can invest in offspring. Nearby competitors reduce the chance and hunters depend on grazing signs per hunting household. Empty slots are reused before growing the roster. A vacant slot alone cannot cause a birth.
 
-One short encounter opens each monthly grazing interval. Wolves and small residents retain their last positions relative to the moving herd. After the burst, exertion and food reserves affect rest. Hunting wolves weigh feeding marks, shelter and travel cost when approaching another patch. In `TrailHabitat.h`, open track and sheltered margins respond differently to the planet's seasonal sunlight, sampled from the existing orbit with the route's latitude and green-up delay. Body build and stride influence which patches are profitable. Grazers share each patch, disturb browse by trampling and debit the same grass as elk. A sheltered animal is harder to see and its own movement produces footstep noise. Recent meals, hunger and escape influence future feeding grounds. These sites move with the herd. Between encounters, movement to the next site is evaluated from elapsed time. At the end of the hour-long search, residents reassess nearby threats using position, size, facing, cover and footfalls. Flight costs energy and changes the next starting position. A settled animal stays with the travelling range. The gap between these decisions is still a coarse approximation. There are no defended borders or repeated hunts every few seconds.
+One short encounter opens each monthly grazing interval. Wolves and small residents retain their last positions relative to the moving herd. After the burst, exertion and food reserves affect rest. Hunting wolves weigh feeding marks, shelter and travel cost when approaching another patch. In `TrailHabitat.h`, open track and sheltered margins respond differently to the planet's seasonal sunlight, sampled from the existing orbit with the route's latitude and green-up delay. Body build and stride influence which patches are profitable. Grazers share each patch, disturb browse by trampling and debit the same grass as elk. A sheltered animal is harder to see and its own movement produces footstep noise. Recent meals, hunger and escape influence future feeding grounds. These sites move with the herd. During the next hour, the simulation solves when travelling bodies enter alarm range along their rest and travel paths. At that instant both sides can perceive, miss or ignore each other. Facing, patch cover and footfalls matter. A passing threat can trigger flight even if it declines the hunt. A hunter can abandon a losing race. Each body can commit to one reactive burst on this leg. The final site check can still cause a retreat. The rest of the month is coarse. Settled animals move with the herd.
+
+The wolf sheet and observatory report time remaining on recent contacts. Each saved contact holds a perceived point, a danger flag and an expiry. Reopening the encounter requires fresh evidence to identify the animal. Crossing to another range clears local coordinates. The region save now writes GRAD and still reads GRA4 through GRAC.
 
 At the annual crossing, newly mature animals and hungry older residents with no dependents can weigh a move against staying. They compare food per competitor on connected ranges, with a penalty for distance. A successful move costs reserves for travel and settlement. Small residents can make one inter-range move in their lives. A migrant retains its body, birth identity, natal parent number, learned alarm and soul. Its old local feeding memory and caregiver number expire. The observatory shows the home patch's habitat fit, seasonal change in browse, range arrivals and departures. Migrants show their birth range and number.
 
@@ -119,20 +121,24 @@ Run `Godgame.Genesis.FaunaCost` and filter for `Introduction`. On copies of Have
 
 | Starting range | Ordinary line | Rigid line | Flexible line | Ranges occupied by flexible line | Small grazers with flexible line |
 |---|---:|---:|---:|---:|---:|
-| 01 | 44 | 47 | 39 | 4 | 2,739 |
-| 09 | 58 | 52 | 63 | 6 | 2,638 |
-| 17 | 0 | 0 | 13 | 1 | 2,838 |
-| 25 | 0 | 6 | 12 | 1 | 2,837 |
+| 01 | 0 | 46 | 26 | 4 | 2,670 |
+| 09 | 50 | 39 | 15 | 4 | 2,389 |
+| 17 | 13 | 10 | 5 | 1 | 2,874 |
+| 25 | 0 | 0 | 8 | 1 | 2,869 |
 
 Counts are living hunters at year 100. Each trial starts with the first hunter on that range. Geography and founder both vary across rows. The experiment uses the existing single-parent small animal reproduction rule. This makes establishment from a lone founder possible. At year zero, the control and all introductions have the same 896 hares. These four cases cannot establish a general advantage or predict compatibility on another planet.
 
 A hunter weighs hunger, injury, body size, danger, meal value and distance. A resting quarry can start running when an approaching hunter enters its alarm radius. The strike must still be in reach after windup, with reach scaled by both bodies. The winner must survive handling to bank the meal. Wolf meals enter the pack’s shared reserve before the monthly elk hunt. Wolves under six grazing intervals old cannot hunt or assist.
 
-**R** from herd view opens a 48-second local encounter. It simulates cover, injury and feeding in finer steps and commits outcomes once on departure. It can change history. Merely following a wolf leaves the range simulation untouched. The travelling small-prey intercept uses a mean burst speed and patch cover. It omits individual obstacles. Monthly elk hunting still uses exposure on the range.
+**R** from herd view opens a detailed encounter at 20 steps per second. Press **N** or **Space** after 48 seconds to continue. Leaving commits the elapsed time, food, injuries, deaths and remaining cues once. This can change history. Following a wolf alone leaves it untouched. The travelling intercept uses a mean burst speed and patch cover. Individual obstacles are resolved in the detailed encounter. Monthly elk hunting uses exposure on the range.
 
 In the encounter, adult reference speeds are 9.2 m/s for pursuit and 11.4 m/s for flight. Turning, acceleration, braking, injury, wind and reserves affect actual movement. Food and the weakest nutrient store affect focus and recovery. Ground sight starts at 240 m in daylight and 55 m in darkness. Terrain, rocks, standing plants, eye height and crouching affect the line between two bodies. **F1** shows sampled sight to a calf. Plot-based flyers scan downward through a 142° cone with at most six candidate rays per tick. Terrain, trunks, crowns and boulders can block them. They still hunt within their own ecology plots.
 
-Run `Godgame.Genesis.Biosphere` for hunts, competing claims, family transfers, seasonal controls, nutrient uptake and the detailed encounter. In the opening sample packs caught 93 hares, 217 targets escaped and 52 flights began after pursuit started. At the end of the search 277 small residents retreated. Moving predators away removed the additional grazer flights. In year one, 3 of 387 pack kills on the small-animal trail were predators. Seven surviving hunters had browsed. A grazer ate carrion in month 10. No grazer with such a meal survived to the year-end census. Opposite seasonal inputs changed 147 homes and 620 food reserves. The first year recorded 57 crossings and a peak of 53 small residents on one range. The detailed encounter recorded seven deaths and 6.9473 units of meat eaten by wolves. The century saw three returns to ranges that had lost their foxes and peaks of 24 wolves and 15 foxes on a range.
+In the live encounter, a hunter that loses sight can follow its last observation and search into the wind. Each moving animal leaves ground scent, sampled about once per metre. Up to 768 marks fade over 12 seconds on dry ground or 2.4 seconds in rain. The nose checks every 0.4 seconds, reaching up to 6 m downwind and 3 m upwind. The mark stays where the animal stepped. Marks last only in the encounter. A remembered location can survive exit. While pursuing, searching or fleeing, animals compare short routes when the direct path is blocked or costly. The next three cells can reveal water, steep ground, shelter or an obstacle. A long barrier can still trap an animal.
+
+Run `Godgame.Genesis.Biosphere` for hunts, competing claims, family transfers, seasonal controls, nutrients and detailed settlement. Across the 32 ranges the opening sample had 93 pack catches and 217 escapes, including 52 delayed flights. At one hour the following leg showed 58 pursuits, 21 catches and 177 flights. Jumping an hour, advancing by minutes and reloading after a minute produced identical archives. The test also restores a pursuit in progress. The first year recorded 643 pack kills of small animals including 14 small predators. A grazer ate carrion in month seven. None of the grazers in the year-end census had eaten carrion. Opposite seasonal inputs changed 147 homes and 620 food reserves. The first year recorded 43 crossings and a peak of 43 small residents on one range. A separate 48-second encounter recorded one death and 1.1178 units of meat eaten by wolves. Returning immediately retained 79 unexpired locations without identifying the target. Over a century, foxes returned to previously empty ranges 30 times. Single-range peaks were 18 wolves and 13 foxes.
+
+Run `Godgame.Genesis.Scent` for matched trials with and without a trail, self-exclusion, weather, wind and a crowded scent field. `Godgame.Genesis.Pursuit` checks open ground, steering around a rock, water, grade, cover and the expiry of information about hidden prey.
 
 ### Wolves across the ranges (2026-12-20)
 
@@ -149,37 +155,37 @@ Haven, seed 48217, 32 ranges. Each cell shows wolves / ranges with at least one 
 | Rules | Original draw | 3 | 4 | 5 | 6 |
 |---|---:|---:|---:|---:|---:|
 | Original pasture and food, with or without either change | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
-| Revised pasture and food | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 1 / 1 |
-| Also allow movement | 14 / 5 | 7 / 2 | 36 / 7 | 59 / 9 | 1 / 1 |
-| Instead allow pair litters | 12 / 3 | 6 / 1 | 8 / 2 | 15 / 3 | 7 / 2 |
-| Both movement and pair litters | 227 / 22 | 211 / 21 | 232 / 23 | 229 / 23 | 206 / 21 |
+| Revised pasture and food | 0 / 0 | 0 / 0 | 2 / 2 | 0 / 0 | 0 / 0 |
+| Also allow movement | 0 / 0 | 1 / 1 | 0 / 0 | 37 / 10 | 32 / 3 |
+| Instead allow pair litters | 19 / 4 | 0 / 0 | 21 / 4 | 10 / 4 | 3 / 2 |
+| Both movement and pair litters | 248 / 23 | 238 / 22 | 231 / 22 | 228 / 23 | 248 / 22 |
 | All wolves removed, either food setting | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
 
-The original draw recorded 1,012 wolf crossings and three returns to empty ranges in a century. After 100 years, 1,437 hares and 90 foxes remained. Mean adult build moved from 1.026 to 0.779 in hares and from 1.022 to 0.995 in foxes. Mean stride on the 0–255 scale shifted from 128.14 to 48.98 and from 131.73 to 96.48 respectively. The run counted 6,827 scavenging meals, 265 gifts and 416,780 completed feeding-site returns. Drift and selection can both contribute.
+The original draw recorded 931 wolf crossings and 8 returns to empty ranges in a century. After 100 years, 1,445 hares and 27 foxes remained. Mean adult build moved from 1.026 to 0.820 in hares and from 1.022 to 1.033 in foxes. Mean stride on the 0–255 scale shifted from 128.14 to 124.83 and from 131.73 to 130.78 respectively. The run counted 1,175 scavenging meals, 138 gifts and 334,242 completed feeding-site returns. Drift and selection can both contribute.
 
 | Foxes at year 100 | Original draw | 3 | 4 | 5 | 6 |
 |---|---:|---:|---:|---:|---:|
-| With wolves | 90 | 143 | 160 | 139 | 94 |
-| Ranges still occupied | 17 | 23 | 23 | 24 | 18 |
-| Wolves removed | 348 | 341 | 363 | 344 | 365 |
+| With wolves | 27 | 44 | 0 | 18 | 8 |
+| Ranges still occupied | 6 | 8 | 0 | 6 | 1 |
+| Wolves removed | 307 | 287 | 321 | 304 | 283 |
 
-Starting with 128 foxes, there were 1,727 births, 265 kills by wolves, 154 by other small hunters and 1,346 other losses including upkeep and background mortality. Of 472 young that survived the hunt without a first independent kill, 79 died at settlement. At year 300, 19 foxes, 185 wolves and 5,796 elk remained.
+The original draw began with 128 foxes and added 687 births. Wolves killed 245 and other small hunters killed 50. Another 493 died from causes that include upkeep and background mortality. Of 149 young that survived their first mature hunt interval without making a kill, 59 died at settlement. The census checks recorded strikes against every kill on the trail. Stopping at the opening hunt would have attributed just 43 fox deaths to wolves. The previous build had 1,727 births and 265 kills by wolves. The fall in births stands out, though this count alone cannot distinguish fewer parents from lower fertility.
 
-The paired `FaunaCost` extensions advance the five original draws to year 1,000, with and without wolves. All ten histories crossed 12,000 monthly steps with balanced ledgers. With wolves, the first empty fox census was year 342 in the original draw and year 666 in draw 6. Foxes remained in the other three. The wolf-free controls retained foxes in all five. This comparison includes competition, changes to prey and direct predation. Five draws on one geography do not predict a universal extinction rate.
+The paired `FaunaCost` extensions advance the same five draws to year 1,000, with and without wolves. All ten histories reached 12,000 monthly steps with balanced ledgers at each century check. Foxes remained in one of five draws with wolves and all five without. The previous build retained foxes in three and five draws respectively. Draw 4 was empty at the first census in year 100. Draws 5, 3 and 6 lost foxes in years 268, 701 and 789 respectively. This comparison includes competition, changes to prey and direct predation. Five draws on one geography do not predict a universal extinction rate.
 
 | At year 1,000 | Original draw | 3 | 4 | 5 | 6 |
 |---|---:|---:|---:|---:|---:|
-| Wolves | 186 | 158 | 95 | 141 | 176 |
-| Foxes with wolves | 0 | 23 | 52 | 11 | 0 |
-| Foxes without wolves | 259 | 202 | 265 | 293 | 270 |
-| Hares with wolves | 901 | 537 | 845 | 618 | 552 |
-| Hares without wolves | 1,228 | 996 | 1,172 | 1,384 | 1,093 |
+| Wolves | 148 | 197 | 113 | 201 | 150 |
+| Foxes with wolves | 10 | 0 | 0 | 0 | 0 |
+| Foxes without wolves | 17 | 46 | 36 | 39 | 74 |
+| Hares with wolves | 1,821 | 1,727 | 2,306 | 1,909 | 2,080 |
+| Hares without wolves | 204 | 251 | 171 | 236 | 330 |
 
-With movement and pair litters, 5,135 elk lived at year 100. They averaged 5,358.4 in years 76–100, against 5,943.9 without wolves. Elk starvation deaths fell from 80,550 without wolves to 36,633 with them. Removing wolves led to a boom and crash from 6,958 elk to 12,893 at year four and 5,954 at year six. Paired counts with wolves were 6,958, 9,041 and 10,547.
+With movement and pair litters, 5,244 elk lived at year 100. They averaged 5,499.2 in years 76–100, against 5,943.7 without wolves. Elk starvation deaths fell from 80,219 without wolves to 36,891 with them. Removing wolves led to a boom and crash from 6,958 elk to 12,897 at year four and 5,895 at year six. Paired counts with wolves were 6,958, 9,003 and 10,503.
 
-In `Saved/Automation/codex-sav-sites.log`, `FaunaCost` measured 109.12 ms for ten years across 32 ranges, 0.3410 ms per range-year and 0.998 µs per animal-year including small residents. The detailed encounter with 101 subjects took 261.72 ms for 960 steps, or 2.699 µs per subject-step. The previous nutrition run `codex-diet-release.log` took 81.54 ms (0.760 µs per animal-year) and 154.07 ms for 93 subjects (1.726 µs per subject-step). These best-of-five headless Development measurements on the i7-13700KF exclude rendering and survey. The rosters and host load differ. Treat this as a performance regression to investigate. The next profiling targets are close-range sight queries and travel spacing.
+In `Saved/Automation/codex-eco-verified.log`, `FaunaCost` measured 144.18 ms for ten years across 32 ranges, 0.4506 ms per range-year and 1.379 µs per animal-year including small residents. The detailed encounter with 101 subjects took 299.25 ms for 960 steps, or 3.086 µs per subject-step. The previous `codex-sav-sites.log` took 109.12 ms (0.998 µs per animal-year) and 261.72 ms for 101 subjects (2.699 µs per subject-step). These best-of-five headless Development measurements on the i7-13700KF exclude rendering and survey. Other CPU activity overlapped the detailed timing. A quieter run before the final pursuit adjustment recorded 143.22 and 301.32 ms respectively. Passing encounters increase the cost of simulating a decade. Profile the path scan before increasing encounter frequency.
 
-The century check balances 384 founding wolves plus 4,384 births minus 3,528 natural deaths and 1,013 starvation deaths, leaving 227 wolves. Transfers cancel across ranges.
+The century check balances 384 founding wolves plus 4,301 births minus 3,484 natural deaths and 953 starvation deaths, leaving 248 wolves. Transfers cancel across ranges.
 
 ## Folk up close
 

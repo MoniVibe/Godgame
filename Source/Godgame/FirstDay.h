@@ -223,6 +223,7 @@ struct FSubject
     bool Busy() const{return Grip>=0||Trauma.State()>=EAwareness::Staggered||Opponent>=0;}
     const FContactRule& Attack() const{return Act==EAct::Charge?ChargeRule:Act==EAct::Seize?GripRule:Jaw>0?BiteRule:KickRule;}
     bool Seen=false,Heard=false;
+    double ScentS=0; // seconds remaining on an indirect ground cue
 };
 // Who enters the day, read from its record: kind, age, bonds, body and soul.
 struct FDayEntrant

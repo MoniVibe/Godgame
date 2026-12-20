@@ -50,6 +50,26 @@ bool FGroundScentTest::RunTest(const FString& Parameters)
     Field.Age(Fluid.TrackLifeS,false);
     TestTrue(TEXT("Dry scent also expires"),Field.Tracks.IsEmpty()&&FScentGrid(Field).Ground.IsEmpty());
 
+    // The source has already passed. No live body can supply the answer.
+    FFirstDay Day;
+    Day.Start();
+    Day.LiveRange=true;
+    Day.Grid.SetNum(FMath::Square(2*Day.GridExtent+1));
+    Day.Count=1;
+    Day.Life[0]=Day.Life[FFirstDay::FirstHunter];
+    auto& Nose=Day.Life[0];
+    Nose.Food=0;Nose.At={0,0};Nose.Home=Nose.At;Nose.Facing={1,0};
+    Day.StepIndex=Fluid.SniffSteps-1;
+    auto Blank=Day;
+    Day.BloodField.Track(9,{1.,1.},{2.,1.},.25,0.);
+    Day.Step(1.);Blank.Step(1.);
+    TestTrue(TEXT("A hungry animal follows a historical print without a live quarry"),
+        Day.ScentSteps>0&&Nose.LastKnown==FVector2D(2.,1.)&&Nose.ScentS>0&&Nose.Quarry<0&&
+        !Nose.Heard&&!Nose.Seen&&Blank.ScentSteps==0);
+    for(int I=0;I<FMath::CeilToInt(Fluid.TrackLifeS/NurseryLaw.Step)+Fluid.SniffSteps;I++)Day.Step(1.);
+    TestTrue(TEXT("Real distance travelled leaves fresh prints after the old ones fade"),
+        Nose.Travel>Fluid.TrackStrideM&&Day.BloodField.Tracks.ContainsByPredicate([](auto& M){return M.Source==0;})&&
+        !Day.BloodField.Tracks.ContainsByPredicate([](auto& M){return M.Source==9;}));
     constexpr int Animals=64,Steps=400;
     int Reads=0,PeakMarks=0;
     SIZE_T PeakBytes=0;

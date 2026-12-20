@@ -89,7 +89,8 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
             const double Limb=TrailLaw.Limb(A.Stride);
             UI.Text(FString::Printf(TEXT("Stride   /   speed %+.1f%%   upkeep %+.1f%%"),100.*Limb*TrailLaw.PaceSpread,
                 100.*Limb*TrailLaw.CostSpread),Left,Pad+144,Theme.Small,Aqua,0,TextW);
-            UI.Text(A.FedStep<0?FString(TEXT("No feeding site remembered")):
+            UI.Text(A.Contact.Active(Life.Trail.Seconds)?FString::Printf(TEXT("%s remembered    %.1f s"),A.Contact.Danger?TEXT("Danger"):TEXT("Quarry"),A.Contact.ExpiresS-Life.Trail.Seconds):
+                A.FedStep<0?FString(TEXT("No feeding site remembered")):
                 A.FedStep==Life.Step?FString(TEXT("Fed here this interval")):
                 A.FedStep==Life.Step-1?FString(TEXT("Fed last interval")):
                 FString::Printf(TEXT("Last fed %d intervals ago"),Life.Step-A.FedStep),Left,Pad+174,Theme.Small,Slate,0,TextW);
@@ -232,7 +233,9 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
         const int Index=Trail.Small.Num()+S.Slot;
         if(Moves.IsValidIndex(Index)&&Moves[Index].Id==Animal->Id){
             const auto& Move=Moves[Index];
-            if(Move.TravelMps>0&&Trail.Seconds<Move.DepartS)HuntStatus=TEXT("Resting");
+            if(Animal->Contact.Active(Trail.Seconds)&&!Move.Meal)
+                HuntStatus=FString::Printf(TEXT("Last contact  %.1fs"),Animal->Contact.ExpiresS-Trail.Seconds);
+            else if(Move.TravelMps>0&&Trail.Seconds<Move.DepartS)HuntStatus=TEXT("Resting");
             else if(Move.TravelMps>0&&!Move.Pace(Trail.Seconds).IsNearlyZero())HuntStatus=TEXT("Repositioning");
             else if(Move.Meal>0&&!Move.TravelMps)HuntStatus=FString::Printf(TEXT("Ate prey #%d"),Move.Meal);
             if(Trail.Small.IsValidIndex(Move.Target)){

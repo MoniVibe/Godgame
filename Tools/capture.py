@@ -50,6 +50,7 @@ def main():
     parser.add_argument("--years", type=int, choices=range(1,51), help="Years to advance in year or before observing wolfkin")
     parser.add_argument("--wolf", type=int, nargs=2, metavar=("BIRTH_ROUTE_KEY","BIRTH_ID"), help="Select a recorded birth for wolfkin")
     parser.add_argument("--wolf-kin", type=int, help="Follow child N, or living descendant N for a negative index")
+    parser.add_argument("--wolf-seconds", type=float, help="Advance real simulation seconds before following a wolf")
     parser.add_argument("--observe", choices=("grazers","hunters"), help="Open the wolf view's local observatory")
     parser.add_argument("--wolf-daylight", action="store_true", help="Advance the planet to the brightest local hour for this wolf")
     parser.add_argument("--remove-wolves", action="store_true", help="Apply the live wolf removal at the start of the year view")
@@ -101,6 +102,8 @@ def main():
         parser.error("garden aid requires a forest, grove or transplant take")
     if len(set(args.aid))!=len(args.aid) or {"warm","cool"}.issubset(args.aid):
         parser.error("Choose each aid once and a single temperature direction")
+    if args.wolf_seconds is not None and (args.watch!="wolfkin" or not 0 <= args.wolf_seconds <= 86400 or args.wolf_daylight):
+        parser.error("--wolf-seconds requires wolfkin and 0 to 86400 seconds without --wolf-daylight")
     if args.watch=="crater":
         args.epochs=True
         args.phase=1
@@ -158,6 +161,8 @@ def main():
                     cmd.extend([f"-WolfHome={args.wolf[0]}", f"-WolfNative={args.wolf[1]}"])
                 if args.wolf_kin is not None:
                     cmd.append(f"-WolfKin={args.wolf_kin}")
+                if args.wolf_seconds is not None:
+                    cmd.append(f"-WolfSeconds={args.wolf_seconds}")
                 if args.wolf_daylight:
                     cmd.append("-WolfDaylight")
                 if args.observe:

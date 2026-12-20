@@ -342,6 +342,8 @@ void FCrossing::SpaceHerd(const AGenesis& P,const FPassage& H) const
         const auto At=Path.At(Life.Trail.Seconds);
         const bool Eating=Path.Meal&&Life.Trail.Small.IsValidIndex(Path.Target)&&Life.Trail.Small[Path.Target].Food>0;
         auto Move=Path.Pace(Life.Trail.Seconds);
+        const auto& Memory=Life.Wolves[J].Contact;
+        if(Move.IsNearlyZero()&&Memory.Active(Life.Trail.Seconds))Move=FVector2D(Memory.Point)-At;
         if(Eating)Move=Paths[Path.Target].At(Life.Trail.Seconds)-At;
         const auto Facing=Move.IsNearlyZero()?H.Forward:H.Forward*Move.X+Side*Move.Y;
         Place(W,H.D*P.Radius()+H.Forward*(H.RearM+At.X)+Side*At.Y,Facing);
@@ -435,6 +437,11 @@ void FCrossing::SpaceHerd(const AGenesis& P,const FPassage& H) const
     for(int I=0;I<Members;I++)if(Present(I)){
         auto& A=Group[I];
         if(A.Warning==EWarning::Relay)Avoid(A,Group[A.Source].Position,N.WarningM);
+        const auto& Memory=Life.Elk[I].Contact;
+        if(A.Warning==EWarning::None&&Memory.Danger&&Memory.Active(Life.Trail.Seconds)){
+            const auto Past=H.D*P.Radius()+H.Forward*(H.RearM+Memory.Point.X)+Side*Memory.Point.Y;
+            Avoid(A,Past,N.AlertM+R.BufferM);
+        }
     }
     for(int I=0;I<Members;I++)if(Present(I)){
         auto& A=Group[I];
@@ -471,7 +478,8 @@ bool FCrossing::TrailMember(const AGenesis& P,const FPassage& H,int Slot,FAnimal
         float(FMath::Fmod(H.Distance*H.Sign-Lag+TrailDistance(Path,T.Seconds),2.*UE_DOUBLE_PI)),uint32(Path.Id)};
     Out.Soul=A.Soul;Out.Trait=A.Trait;Out.Marks=A.Marks;
     Out.Activity=!A.Alive()?EActivity::Rest:Move.IsNearlyZero()?(Lag>0?EActivity::Watch:EActivity::Explore):
-        Path.Fleeing&&(T.Seconds<=TrailEndS||Path.Until==0)?EActivity::Flee:
+        Path.Fleeing&&(T.Seconds<Path.Until||Path.Until==0)?EActivity::Flee:
+        Path.Target>=0&&Path.StartS>=TrailEndS&&T.Seconds<Path.Until?EActivity::Hunt:
         T.Seconds>TrailEndS?EActivity::Forage:Path.StartS==HuntEndS?EActivity::Scavenge:
         Path.Returning?EActivity::Home:Path.Target<0?EActivity::Forage:EActivity::Hunt;
     if(A.Alive())Planet::FTreeSites(P).Pass(Out.Position,Out.Heading,EncounterScale(Out));

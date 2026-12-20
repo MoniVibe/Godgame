@@ -190,7 +190,7 @@ void FFirstDay::Move(FSubject& A,V Goal,double Speed)
     V Dir=Delta/D;
     const auto Here=Cell(A.At);
     const bool Sprint=A.Act==EAct::Charge||A.Act==EAct::Run||A.Act==EAct::Rescue||A.Act==EAct::Flank||A.Act==EAct::Stalk;
-    if(Sprint||A.Act==EAct::Creep||(A.Act==EAct::Search&&Speed>R.Walk))
+    if(Sprint||A.Act==EAct::Creep||A.Act==EAct::Search)
         Dir=RouteHeading(*this,A,Here,Dir,D);
     if(Sprint&&Speed>R.Walk&&A.Wind>=FocusLaw.LowWind)
         Speed*=1.+FocusLaw.SpeedGain*A.Focus.Spend(EEffort::Stride,R.Step*FocusLaw.TravelPerS,StrideFuel(A.Food,A.Gut));
@@ -576,6 +576,12 @@ void FFirstDay::Step(double Sun)
     const bool Night=Sun<R.Dark;
     const double Range=LiveRange?(Night?SightLaw.NightM:SightLaw.OpenM):(Night?R.NightM:R.WatchM);
     auto Distance=[](const FSubject& A,const FSubject& B){return V::Distance(A.At,B.At);};
+    // Small game uses open-ground speeds even in the nursery. Match the
+    // pack's pursuit speed and the wind debit to that scale in both views.
+    auto ChasePace=[&](const FSubject& W){
+        const bool Open=LiveRange||(W.Quarry>=0&&Life[W.Quarry].Local());
+        return Open?SightLaw.PursuitMps:R.Stalk;
+    };
     ++StepIndex;
     BloodField.Age(Dt,Raining);
     // Bonds from the records: a mother keeps the nearest of her living young.
@@ -593,6 +599,12 @@ void FFirstDay::Step(double Sun)
         auto& A=Life[I];
         Before[I]=A.Facing;
         A.LastSpeed=A.Speed;
+        A.ScentS=FMath::Max(0.,A.ScentS-Dt);
+        // Only a stride actually taken leaves a mark. Sample each footfall
+        // once even when the nose and movement clocks differ.
+        if(LiveRange&&A.Speed>0&&FMath::FloorToInt(A.Travel/Fluid.TrackStrideM)>
+            FMath::FloorToInt((A.Travel-A.Speed*Dt)/Fluid.TrackStrideM))
+            BloodField.Track(I,A.At-A.Facing*(A.Speed*Dt),A.At,A.Scale,A.Jaw);
         if(A.Act!=EAct::Creep)A.Conceal=0;
         A.Speed=0;
         if(A.Act==EAct::Dead)continue;
@@ -628,7 +640,8 @@ void FFirstDay::Step(double Sun)
         const double Saving=Sprint&&A.Wind<FocusLaw.LowWind&&!A.Busy()?
             FocusLaw.WindSaving*A.Focus.Spend(EEffort::Endurance,Dt*FocusLaw.TravelPerS,Fuel):0.;
         const double Rated=A.Local()?(Hunter(I)?OpenGait.HunterMps:OpenGait.EscapeMps):
-            LiveRange?(Hunter(I)?SightLaw.PursuitMps:SightLaw.FlightMps):R.Stalk;
+            Hunter(I)?ChasePace(A):
+            LiveRange?SightLaw.FlightMps:R.Stalk;
         const double Effort=FMath::Max(0.,(A.LastSpeed-R.Walk)/(Rated-R.Walk));
         const double WindRate=Sprint?-(1.-Saving)*Effort/R.WindS:A.Act==EAct::Carry?0.:Recovery/R.RestS;
         A.Wind=FMath::Clamp(A.Wind+Dt*WindRate,0.,1.);
@@ -649,7 +662,8 @@ void FFirstDay::Step(double Sun)
     for(int I=0;I<Count;I++)
         if(Hunter(I)&&Life[I].Reason==EBreak::Ward)Release(I,EIncident::Dropped);
     ResolveContacts();
-    const FScentGrid Smell(BloodField);
+    const bool Sniff=LiveRange&&StepIndex%Fluid.SniffSteps==0;
+    const FScentGrid Smell(BloodField,Sniff);
     auto Do=[&](FSubject& A,EAct Next,int Target=-1){
         if(A.Act!=Next||A.Target!=Target){
             if(A.Act==EAct::Nurse||A.Act==EAct::Graze||A.Act==EAct::Rest)
@@ -692,7 +706,7 @@ void FFirstDay::Step(double Sun)
         if(Choice>=0){
             const auto& B=Life[Choice];
             W.Seen=Visible(W,B,Range);W.Heard=Audible(W,B);
-            W.Quarry=Choice;W.LastKnown=B.At;W.Trace=R.TraceS;
+            W.Quarry=Choice;W.LastKnown=B.At;W.Trace=R.TraceS;W.ScentS=0;
             W.Course=W.Seen?B.Facing*B.LastSpeed:V::ZeroVector;
         }else{
             W.Trace=FMath::Max(0.,W.Trace-Dt);
@@ -747,6 +761,13 @@ void FFirstDay::Step(double Sun)
                 Nearest=Gap;Danger=J;
             }
         }
+        if(Danger<0&&Sniff&&!Smell.Ground.IsEmpty()&&W.Panic<=0&&W.Local()){
+            const auto Mark=Smell.ReadTracks(W.At,I,W.Scale,W.Jaw).Danger;
+            if(Mark.Strength>1.-Caution(W.Soul)){
+                W.Panic=R.FlightHoldS*Mark.Strength;
+                W.Escape=Mark.At;
+            }
+        }
         if(Danger>=0){
             W.Panic=R.FlightHoldS;W.Escape=Life[Danger].At;
             if(W.Act!=EAct::Run)Note(I,EIncident::Alarm,Danger);
@@ -763,7 +784,7 @@ void FFirstDay::Step(double Sun)
         if(NearbyMate&&Mate.Grip<0&&Mate.Quarry>=0&&
            ((Dinner&&W.Quarry!=Mate.Quarry)||((Mate.Seen||Mate.Heard)&&W.Trace<=0))){
             W.Seen=W.Heard=false;
-            W.Trace=R.TraceS;W.LastKnown=Mate.LastKnown;W.Course=Mate.Course;W.Quarry=Mate.Quarry;++Calls;
+            W.ScentS=0;W.Trace=R.TraceS;W.LastKnown=Mate.LastKnown;W.Course=Mate.Course;W.Quarry=Mate.Quarry;++Calls;
         }
         const bool Support=NearbyMate&&Mate.Alarm<=0&&WantsToHunt(Mate,false);
         if(!WantsToHunt(W,Support)&&W.Act!=EAct::Feed){
@@ -788,9 +809,29 @@ void FFirstDay::Step(double Sun)
             }
         }
         if(W.Quarry<0){
+            if(Sniff&&!Smell.Ground.IsEmpty()){
+                const auto Print=Smell.ReadTracks(W.At,I,W.Scale,W.Jaw).Quarry;
+                if(Print.Strength>0&&V::DistSquared(Print.At,W.At)>FMath::Square(R.ClearanceM)){
+                    W.LastKnown=Print.At;
+                    W.ScentS=R.TraceS*Print.Strength;
+                }
+            }
+            if(W.ScentS>0){
+                Do(W,EAct::Search);
+                if(V::DistSquared(W.LastKnown,W.At)>FMath::Square(R.ClearanceM))
+                    Move(W,W.LastKnown,RunSpeed(W,R.Stalk));
+                else W.ScentS=0;
+                ++ScentSteps;continue;
+            }
             if(Sleep(W)){Do(W,EAct::Rest);continue;}
             Do(W,EAct::Search);
-            Move(W,W.Home+V(R.PatrolM,0).GetRotated(R.FlankAngle*FMath::Sin(W.Elapsed*R.ScanRate+I)),R.Walk);
+            // Quarter into the wind while within familiar ground. A lost
+            // visual track has a direction, but no fresh target coordinates.
+            const auto FromHome=W.At-W.Home;
+            const auto Wind=BloodField.Breeze.GetSafeNormal();
+            const auto Forward=(W.Facing+W.Course.GetSafeNormal()-Wind*Caution(W.Soul)-
+                FromHome.GetClampedToMaxSize(R.PatrolM)/R.PatrolM).GetSafeNormal();
+            Move(W,W.At+(Forward.IsNearlyZero()?W.Facing:Forward)*R.PatrolM,R.Walk);
             continue;
         }
         auto& Prey=Life[W.Quarry];
@@ -811,7 +852,12 @@ void FFirstDay::Step(double Sun)
             Move(W,W.LastKnown,R.Walk);
             continue;
         }
-        if(W.Wind<R.Tired){BreakAway(W,EBreak::Wind,W.LastKnown);continue;}
+        // A chase can settle into a weary walk that never dips below the
+        // exhaustion threshold. Recover when a full burst has failed to
+        // bring the same quarry within striking distance.
+        const bool Spent=W.Target==W.Quarry&&W.Elapsed>=R.WindS&&W.LastSpeed<=Foraging.CreepMps&&
+            V::DistSquared(W.At,W.LastKnown)>FMath::Square(Foraging.SpringM);
+        if(W.Wind<R.Tired||Spent){BreakAway(W,EBreak::Wind,W.LastKnown);continue;}
         if(PackMember(I))Chasing=true;
         V Aim=W.LastKnown;
         const double Gap=V::Distance(W.At,Aim);
@@ -858,7 +904,7 @@ void FFirstDay::Step(double Sun)
         }else{
             W.Conceal=0;
             Do(W,Cut?EAct::Flank:EAct::Stalk,W.Quarry);
-            Move(W,Aim,RunSpeed(W,(W.Local()?SmallSprint(W.Scale,true,W.LimbLength):LiveRange?SightLaw.PursuitMps:R.Stalk)*(1.+W.Practice*R.TrackGain)));
+            Move(W,Aim,RunSpeed(W,(W.Local()?SmallSprint(W.Scale,true,W.LimbLength):ChasePace(W))*(1.+W.Practice*R.TrackGain)));
         }
     }
     if(Chasing)Pursuit+=Dt;
@@ -890,11 +936,19 @@ void FFirstDay::Step(double Sun)
         if(Threat[J]>=0){
             if(A.Alarm<=0)Note(J,EIncident::Alarm,Threat[J]);
             if(Pressed[J])A.Panic=R.FlightHoldS;
-            A.LastKnown=Life[Threat[J]].At;
+            A.LastKnown=Life[Threat[J]].At;A.ScentS=0;
             A.Alarm=R.SafeS;
         }else if(A.Alarm<=0&&!Smell.Cells.IsEmpty()){
             const auto Trail=Smell.Sense(A.At,J);
             if(Trail.Strength>0){A.LastKnown=Trail.At;A.Alarm=R.SafeS;}
+        }
+        if(Sniff&&A.Alarm<=0&&!Smell.Ground.IsEmpty()){
+            const auto Print=Smell.ReadTracks(A.At,J,A.Scale,A.Jaw).Danger;
+            if(Print.Strength>0){
+                A.LastKnown=Print.At;
+                A.ScentS=A.Alarm=R.SafeS*Print.Strength;
+                if(Print.Strength>1.-Caution(A.Soul))A.Panic=R.FlightHoldS*Print.Strength;
+            }
         }
     }
     // A neighbour can pass an alarm, never a fresh position of an unseen wolf.
@@ -982,7 +1036,10 @@ void FFirstDay::Step(double Sun)
         else if(Sleep(A))Do(A,EAct::Rest);
         else{
             Do(A,EAct::March);
-            if(A.Local())Move(A,A.Home+V(Foraging.SmallTurnM,0).GetRotated(A.Elapsed*R.ScanRate+A.Slot),Web.HareSpeedMps);
+            if(A.Local()){
+                const auto Offset=A.Home-A.At;
+                Move(A,A.At+A.Facing*Foraging.SmallTurnM+Offset,Web.HareSpeedMps);
+            }
             else Move(A,A.At+V(R.TurnBackM,0)+Group,R.March);
         }
     };
@@ -1190,6 +1247,9 @@ bool AGenesis::BeginFirstDay()
     D.Key=Route.Key;
     const double YearDays=Poses[ActiveWorld].YearDays;
     const FVector Across=D.Up^D.Along;
+    const auto LocalEast=(FVector::UpVector^D.Up).GetSafeNormal(UE_SMALL_NUMBER,FVector::RightVector);
+    const auto Wind=LocalEast.RotateAngleAxis(PrevailingWindDeg+(Planet.SpinHours<0?180.:0.),D.Up);
+    D.Now.BloodField.Breeze=FVector2D(Wind|D.Along,Wind|Across)*Fluid.Breeze.Size();
     // Each entrant comes from its range record: age, bonds, body and soul.
     auto Entrant=[&](int Slot,bool Wolf){
         const auto& Animal=Wolf?Residents.Wolves[Slot]:Residents.Elk[Slot];
@@ -1268,6 +1328,19 @@ bool AGenesis::BeginFirstDay()
                 auto& Remains=D.Now.Life[D.Now.Count-1];
                 Remains.Act=EAct::Dead;Remains.Trauma.Blood=0;
                 Remains.Meat=Remains.FoodAtDeath=Remains.Food;Remains.Food=0;
+            }
+        }
+        // Restore the perceived point only. Fresh senses must establish identity.
+        for(int J=0;J<D.Now.Count;J++){
+            auto& A=D.Now.Life[J];
+            const auto& Cue=A.Local()?Residents.Trail.Small[A.PlotSlot].Contact:
+                D.Now.Hunter(J)?Residents.Wolves[A.Slot-Route.Members].Contact:Residents.Elk[A.Slot].Contact;
+            if(!Cue.Active(Residents.Trail.Seconds)||A.Act==EAct::Dead)continue;
+            A.LastKnown=FVector2D(Cue.Point)+FVector2D(H.RearM,0.);
+            A.ScentS=Cue.ExpiresS-Residents.Trail.Seconds;
+            if(Cue.Danger){
+                if(D.Now.Hunter(J)){A.Escape=A.LastKnown;A.Panic=FMath::Min(R.FlightHoldS,A.ScentS);A.ScentS=0;}
+                else A.Alarm=A.ScentS;
             }
         }
         // A young hunter recognises the same provisioner as on the trail.
@@ -1452,6 +1525,7 @@ static void DrawJournal(const Illumination::FSheet& UI,const FDayWatch& D)
     else if(A.Grip>=0)Memory=FString::Printf(TEXT("%s %s    /    %.1f s"),Predator?TEXT("Carrying"):TEXT("Held by"),*Identity(Day,A.Grip),A.Elapsed);
     else if(Status==EAwareness::Staggered)Memory=FString::Printf(TEXT("Finding footing    /    %.1f s"),Injury.Stagger);
     else if(A.Act==EAct::Creep)Memory=FString::Printf(TEXT("Stealth %.0f%%    /    Cover %.0f%%    /    Skill %.0f%%"),A.Conceal*100.,A.Brush*100.,A.Focus.Skill(EEffort::Stealth)*100.);
+    else if(A.ScentS>0)Memory=FString::Printf(TEXT("Trace   /   %.1f s left"),A.ScentS);
     else if(Predator&&A.Trace>0)Memory=FString::Printf(TEXT("%s   /   %s"),A.Seen?TEXT("Sight"):A.Heard?TEXT("Sound"):TEXT("Last contact"),*Identity(Day,A.Quarry));
     else if(!Predator&&A.Alarm>0)Memory=FString::Printf(TEXT("Danger remembered for %.1f s"),A.Alarm);
     UI.Text(Memory,L,Y+220,16,Slate);
@@ -1566,7 +1640,7 @@ void AGenesis::DrawFirstDay(AHearthHUD& Hud,int W,int H)
             UI.Arc(Dot.X,Dot.Y,3,0,360,Hue,4);
         }
         const auto& Lead=Day.Life[FFirstDay::Pack];
-        const TCHAR* Cue=Lead.Seen?TEXT("Sight"):Lead.Heard?TEXT("Sound"):Lead.Trace>0?TEXT("Last contact"):TEXT("Searching");
+        const TCHAR* Cue=Lead.Seen?TEXT("Sight"):Lead.Heard?TEXT("Sound"):Lead.Trace>0?TEXT("Last contact"):Lead.ScentS>0?TEXT("Tracking"):TEXT("Searching");
         UI.Text(FString::Printf(TEXT("Lead wolf    /    %s"),Cue),X+135,Y0+263,17,Rose,.5,241);
         UI.Text(FString::Printf(TEXT("%d bites    /    %.1f m travelled by calf"),Day.Bites,Day.Life[0].Travel),X+135,Y0+288,15,Slate,.5,243);
     }
@@ -1685,6 +1759,6 @@ void AGenesis::DrawFirstDay(AHearthHUD& Hud,int W,int H)
         else State=Wolf.Reason==EBreak::Full?TEXT("Waiting   /   fed"):TEXT("Watching");
         UI.Text(FString::Printf(TEXT("%d    %s"),1+I-FFirstDay::Pack,*State),Margin+17,Margin+132+29*(I-FFirstDay::Pack),18,Ivory,0,281);
     }
-    if(!CleanView)UI.Dock({{TEXT("Space"),Turns>=D.Days?TEXT("Replay"):D.Paused?TEXT("Resume"):TEXT("Pause")},
+    if(!CleanView)UI.Dock({{TEXT("Space"),Turns>=D.Days?(D.Now.LiveRange?TEXT("Continue"):TEXT("Replay")):D.Paused?TEXT("Resume"):TEXT("Pause")},
         {TEXT("L"),TEXT("Lineage")},{TEXT("W"),TEXT("Ward")},{TEXT("V"),TEXT("Souls")},{TEXT("P"),D.TrackHunt?TEXT("Family"):TEXT("Hunt")},{TEXT("J"),TEXT("Journal")},{TEXT("Tab"),TEXT("Next")},{TEXT("F1"),TEXT("Senses")},{TEXT("Left"),TEXT("Earlier")},{Turns>=D.Days?TEXT("N"):TEXT("Right"),Turns>=D.Days?(D.Now.LiveRange?TEXT("Continue"):TEXT("Next day")):TEXT("Later")},{TEXT("Home"),TEXT("Birth")},{TEXT("Esc"),TEXT("Herd")}});
 }
