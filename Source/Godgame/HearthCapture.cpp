@@ -1046,6 +1046,15 @@ public:
                     if(FParse::Param(FCommandLine::Get(),TEXT("WolfDaylight"))&&!World->WolfAction(EKeys::T)){
                         Test->AddError(TEXT("No daylight for this wolf"));return true;
                     }
+                    FString Group;
+                    if(FParse::Value(FCommandLine::Get(),TEXT("TrailScope="),Group)){
+                        if(!World->WolfAction(EKeys::E)){Test->AddError(TEXT("No local observatory"));return true;}
+                        const auto& Scope=World->WolfLens->Scope;
+                        if(Scope.Hunter!=(Group==TEXT("hunters")))World->WolfAction(EKeys::Tab);
+                        if(Scope.Track==INDEX_NONE||Scope.Hunter!=(Group==TEXT("hunters"))){
+                            Test->AddError(TEXT("Could not select local population"));return true;
+                        }
+                    }
                     World->ClockPaused=Frames==1;
                 }
                 if(Frame>0){World->TickDay(1.f/FramesPerSecond);World->TickEcology(1./FramesPerSecond);}
