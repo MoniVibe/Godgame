@@ -1,5 +1,17 @@
 # Handoff to Codex: Godgame (Genesis)
 
+## Overnight Haven work, 2026-12-20
+
+Integrated from `c6ccb00` through `a8f50d2` with GPT-6.3 Astra low workers. In Haven, follow a wolf and press **E** for the local observatory. Try seed 48217, year six, **G 21.512 Enter**. The wolf moved from range 21 to 07. The check continued to descendant #639 after his death. The observatory follows an individual in the original range while the wolf travels. Tab changes species and 1 / 2 visit living kin.
+
+GRA9 adds inherited stride with a speed and upkeep tradeoff, learned alarm, caregiver and feeding memory. Small residents walk toward remembered sites and young can approach a caregiver. Rejected an instant scavenging payout. A hungry survivor must reach leftovers and finish feeding. One year produced 43 paid trips, 1,239 learned alarm increases and 1,056 changed strides at birth. Save checks cover the chase, strike, feeding and scavenging journey. The same history survives observation, stepping and jumping.
+
+Development build passed. Local logs in Saved/Automation are codex-night-release.log (19 Genesis successes) and codex-night-light.log (FirstLight passed). All 50 matched century summaries agreed with codex-night-b.log after skipping empty scavenging windows. No measured speedup. Ten years across 32 ranges took 48.56 ms versus 42.02 previously. The detailed day rose to 108.76 ms from 90.94. No concurrent editor, compiler or linker observed, though other workloads were active. Offscreen stills checked at 960×540, 1280×720 and 1720×720. Moved the badge below the animal and checked the final small and standard views. No packaged build or human playtest.
+
+Next investigate small-animal dispersal through existing range connections. Fixed local places prevent recolonisation. Foxes fell to 88 at year 100 and 63 at year 300 in the original draw. Keep the removal controls and avoid rescue spawns. The monthly crossing models short encounters and feeding sites in a moving corridor. Continuous terrain travel between intervals, seasonal territories and new body plans are open work. Profile the detailed day under quieter conditions.
+
+## Earlier handoff
+
 Written 2026-12-20 by the Claude session that directed this work from 2026-12-19. It hands custody of the project to Codex. This is the final revision: both builders that were still writing have stopped at a checkpoint, their work was checked and is on `main`, and all three lanes are released (section 11).
 
 The code state described and checked here is merge commit `4bbe3c9`; the commit that carries this revision adds only this file and `AGENTS.md`. Where a number comes from a builder's report and was not rerun by the director, it says "reported". Treat anything dated as evidence to confirm, not as an instruction.
