@@ -566,8 +566,8 @@ void AGenesis::TrackMigration(double Fraction)
     using namespace Biosphere;
     if(WolfLens)ResolveWolf();
     if(Follow<0||!Migration||!Migration->Tracks.IsValidIndex(Follow))return;
-    const bool Inspect=WolfLens&&WolfLens->Scope.Track==Follow;
-    if(WolfLens&&!AnnualView&&!Inspect&&FollowedWolfSlot()<0)return;
+    const bool Observing=WolfLens&&WolfLens->Scope.Track==Follow;
+    if(WolfLens&&!AnnualView&&!Observing&&FollowedWolfSlot()<0)return;
     const auto& R=RangeRules;
     if(Fraction>=0){
         const double T=FMath::Clamp((Fraction-.075)/.68,0.,1.);
@@ -597,7 +597,7 @@ void AGenesis::TrackMigration(double Fraction)
     FVector Target=H.D;
     if(WolfLens){
         const auto& Route=Migration->Tracks[Follow];
-        if(Inspect){
+        if(Observing){
             const auto& Scope=WolfLens->Scope;
             const int Slot=Scope.Slot(Route.Life.Trail);
             FAnimal Subject{};

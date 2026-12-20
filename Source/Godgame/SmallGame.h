@@ -4,8 +4,8 @@
 
 namespace Biosphere
 {
-inline constexpr double HuntEndS=NurseryLaw.WindS+Web.FeedDelayS;
-inline constexpr double TrailEndS=HuntEndS+TrailLaw.RoamM/Web.HareSpeedMps+Web.FeedDelayS;
+inline const double HuntEndS=NurseryLaw.WindS+Web.FeedDelayS;
+inline const double TrailEndS=HuntEndS+TrailLaw.RoamM/Web.HareSpeedMps+Web.FeedDelayS;
 // Both encounter resolutions use the same land gait and striking distance.
 // The authored bite reach spans two reference bodies, measured centre to
 // centre. With small quarry each body contributes its own scaled half.
