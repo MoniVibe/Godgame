@@ -107,7 +107,7 @@ float FRig::Pose(const FGait& G,float Cycle,TArray<FVertex>& Skin,TArray<FContac
     const bool Sprint=G.Duty<.5f;
     const float Bob=Height*G.Heave*(Sprint?-FMath::Sin(Angle*2):FMath::Cos(Angle*2));
     const float Sway=G.Sway*Height*FMath::Sin(Angle);
-    const V Body(0,Sway,Bob);
+    const V Body(0,Sway,Bob-Height*G.Lower);
     const float Travel=Height*G.Stride;
     struct FLegPose {V Knee,Foot;float Plant;};
     TArray<FLegPose,TInlineAllocator<12>> Pose;
@@ -122,7 +122,11 @@ float FRig::Pose(const FGait& G,float Cycle,TArray<FVertex>& Skin,TArray<FContac
             X-=Travel*FMath::SmoothStep(0.f,1.f,U);
             Lift=G.Lift*Height*FMath::Square(FMath::Sin(UE_PI*U));
         }
-        const V Foot(X,Lift*(L.Side>0?-1.f:1.f)*Motion.SwingWidth*(1-L.Front),Lift-L.Floor);
+        V Foot(X,Lift*(L.Side>0?-1.f:1.f)*Motion.SwingWidth*(1-L.Front),Lift-L.Floor);
+        if(G.Lower>0){
+            Foot.X+=Height*Motion.BedReach*(1-2*L.Front);
+            Foot.Y+=Height*Motion.BedSpread*(1-2*L.Side);
+        }
         // Bend the two segments in their rest plane. Keep a firm floor target
         // when the shoulder rises past full extension, softening the reach.
         const V Root=Surface.Bones[L.First].At;
