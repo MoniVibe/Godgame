@@ -478,7 +478,8 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year,con
         const int Width=RangeRules.PackSize;
         const int Existing=Wolves.Num();
         const double Provision=Width*R.PackRation;
-        for(int Start=0;Start<Existing&&R.LitterSize&&LocalFood>=Provision;Start+=Width){
+        const bool Expansion=Living()>Founders*TrailHabitat.DenHerdShare;
+        for(int Start=0;Start<Existing&&Expansion&&R.LitterSize&&LocalFood>=Provision;Start+=Width){
             int Adults[2]{},Leave[2]={INDEX_NONE,INDEX_NONE};
             bool Full=true;
             for(int J=Start;J<Start+Width;++J){
@@ -711,7 +712,7 @@ static void SpreadResidents(FRangeMap& Map,const FPastureLaw& R)
                 const int J=Links[K];
                 const double Away=Supply(J);
                 if(Away<=Here)continue;
-                const double Travel=Home.GapKm[K]/RangeRules.DispersalKm;
+                const double Travel=TrailHabitat.SettleShare+Home.GapKm[K]/RangeRules.DispersalKm;
                 const float Price=TrailLaw.CrossingFood*Travel*(1.+A.Damage);
                 if(Price>=A.Food)continue;
                 const int Value=FMath::RoundToInt(R.SpaceQ*(Away-Here)/Away-TrailLaw.CrossingQ*Travel+

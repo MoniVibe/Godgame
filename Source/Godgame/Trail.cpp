@@ -88,6 +88,12 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
         B.Velocity=Ray.GetSafeNormal()*SmallSprint(Size[J],Prey.Hunter,Prey.Stride)*(1.-Prey.Damage);
         B.StartS=When;B.Fleeing=true;B.Target=INDEX_NONE;
     };
+    TArray<double,TInlineAllocator<64>> Visibility;
+    Visibility.SetNumUninitialized(Count);
+    for(int J=0;J<Count;++J){
+        const double Edge=FMath::Max(0.,-TrailHabitat.Exposure(TrailHabitat.Patch(Moves[J].Start)));
+        Visibility[J]=FMath::Square(N.WatchM*(1.-TrailHabitat.EdgeScreen*Edge));
+    }
     auto Search=[&](int I,double Body,double Food,double Pace){
         auto& M=Moves[I];
         double Best=-DBL_MAX;
@@ -105,7 +111,7 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
                 (!B.Fleeing||D<B.Until)){
                 Flight(J,Ray,0.);B.Until=D;
             }
-            if(!InSightArc(D,Ray.X,N.WolfArc)&&D>HearingDistance(R.WalkMps))continue;
+            if((Ray.SizeSquared()>Visibility[J]||!InSightArc(D,Ray.X,N.WolfArc))&&D>HearingDistance(R.WalkMps))continue;
             const double Score=MealScore(Food,N.Meat*Size[J]+Small[J].Food,D,Size[J],Jaw,1.-Small[J].Damage);
             if(Score>Best){Best=Score;M.Target=J;}
         }
@@ -298,13 +304,15 @@ void FTrail::Forage(FRangeLife& L,uint32 Key,double LocalSeason)
     // feeding so siblings cannot each eat the whole patch.
     const auto& H=TrailHabitat;
     int Mouths[FTrailHabitat::Patches]{},Neighbours[FTrailHabitat::Patches]{};
+    int Signs=0,Dens=0;
     TArray<int,TInlineAllocator<TrailLaw.Places>> Patch;Patch.SetNumZeroed(Small.Num());
     for(int I=0;I<Small.Num();I++){
         const auto& A=Small[I];
         if(!A.Alive())continue;
         Patch[I]=H.Patch(Ground(Position(I)));
         ++Neighbours[Patch[I]];
-        if(A.Hunter)continue;
+        if(A.Hunter){++Dens;continue;}
+        ++Signs;
         ++Mouths[Patch[I]];
     }
     for(int I=0;I<Small.Num();I++){
@@ -390,7 +398,11 @@ void FTrail::Forage(FRangeLife& L,uint32 Key,double LocalSeason)
         auto& Parent=Small[I];
         const int Site=H.Patch(Parent.Home);
         const double Pressure=1.+H.Crowding*FMath::Max(0,Neighbours[Site]-int(Site==Patch[I]));
-        if(Dice.FRand()>=H.BirthChance*Parent.Food/(Web.Reproduce*Pressure))continue;
+        // A full stomach can follow a single catch in an otherwise depleted
+        // range. Local grazing signs also have to support the next generation.
+        const double Outlook=Parent.Hunter?FMath::Min(1.,FMath::Square(Signs/(H.DenPrey*Dens))):1.;
+        if(Dice.FRand()>=H.BirthChance*Outlook*Parent.Food/(Web.Reproduce*Pressure))continue;
+        Dens+=Parent.Hunter;
         ++Neighbours[Site];
         Parent.Food-=TrailLaw.BirthCost+Web.YoungEnergy;
         FTrailAnimal A{};
