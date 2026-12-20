@@ -193,9 +193,35 @@ static float EatRemains(FTrailAnimal& Eater,FTrailAnimal& Body,FVector2D At,int 
 
 void FTrail::Pass(FRangeLife& L,uint32 Key,double To)
 {
-    const double End=FMath::Min(To,NurseryLaw.WindS+Web.FeedDelayS);
+    const double End=FMath::Min(To,TrailEndS);
     if(End<=Seconds)return;
+    if(End>HuntEndS&&Seconds<HuntEndS)Pass(L,Key,HuntEndS);
     if(Moves.IsEmpty())Begin(L,Key);
+    // Once all bites and handling have resolved, a hungry neighbour can
+    // walk to a leftover carcass. Competing trips start from the same snapshot.
+    if(Seconds==HuntEndS){
+        for(int I=0;I<Small.Num();I++){
+            const auto& A=Small[I];
+            auto& M=Moves[I];
+            if(!A.Alive()||!A.Hunter||A.Food>=Web.Sated||M.Fleeing||M.Meal)continue;
+            const auto Here=M.At(Seconds);
+            int Best=INDEX_NONE;
+            double Distance=FMath::Square(TrailLaw.RoamM);
+            for(int J=0;J<Small.Num();J++){
+                if(Small[J].Alive()||Small[J].Food<=0)continue;
+                const double D=FVector2D::DistSquared(Here,Moves[J].At(Seconds));
+                if(D<Distance){Best=J;Distance=D;}
+            }
+            if(Best<0)continue;
+            const double Pace=Web.HareSpeedMps*(1.-A.Damage);
+            if(Pace<=0)continue;
+            const double Arrival=HuntEndS+FMath::Sqrt(Distance)/Pace;
+            if(Arrival+Web.FeedDelayS>TrailEndS)continue;
+            M.Start=Here;M.StartS=HuntEndS;M.Until=Arrival;M.Target=Best;
+            M.Velocity=(Moves[Best].At(Seconds)-Here).GetSafeNormal()*Pace;
+            M.Returning=false;
+        }
+    }
     // Order the strike and the handling of the carcass separately. A
     // hunter removed while feeding never banks the unfinished meal.
     struct FEvent{double At;int Index;bool Feed;};
@@ -203,7 +229,7 @@ void FTrail::Pass(FRangeLife& L,uint32 Key,double To)
     for(int I=0;I<Moves.Num();I++){
         const auto& M=Moves[I];
         if(M.Target<0)continue;
-        if(M.Until>Seconds&&M.Until<=End)Events.Add({M.Until,I,false});
+        if(M.StartS<HuntEndS&&M.Until>Seconds&&M.Until<=End)Events.Add({M.Until,I,false});
         const double Fed=M.Until+Web.FeedDelayS;
         if(Fed>Seconds&&Fed<=End)Events.Add({Fed,I,true});
     }
@@ -216,6 +242,12 @@ void FTrail::Pass(FRangeLife& L,uint32 Key,double To)
         const bool Pack=I>=Small.Num();
         if(!M.Id||M.Id!=(Pack?L.Wolves[I-Small.Num()].Id:Small[I].Id))continue;
         if(Event.Feed){
+            if(!Pack&&M.StartS==HuntEndS){
+                if(A.Alive()||A.Food<=0||FVector2D::Distance(M.At(Event.At),B.At(Event.At))>UE_KINDA_SMALL_NUMBER)continue;
+                const float Taken=EatRemains(Small[I],A,B.At(Event.At),L.Step);
+                if(Taken>0){Scavenged+=Taken;++Scavenges;}
+                continue;
+            }
             if(!M.Meal||M.Meal!=B.Id||A.Alive()||A.Food<=0)continue;
             const double Yield=A.Food*Web.FoxEfficiency;
             if(Pack){
@@ -254,26 +286,6 @@ void FTrail::Forage(FRangeLife& L,uint32 Key)
     // Count arrivals before another meal can overwrite the destination.
     for(int I=0;I<Small.Num();I++)if(Small[I].Alive()&&Moves.IsValidIndex(I)&&Moves[I].Returning&&
         FVector2D::DistSquared(Position(I),Small[I].Feeding)<=FMath::Square(Habit.PersonalSpaceM))++Returns;
-    // After handling, hungry neighbours can reach one abandoned body
-    // within a local foraging trip. Slot order resolves competing claims.
-    for(int I=0;I<Small.Num();I++){
-        auto& A=Small[I];
-        if(!A.Alive()||!A.Hunter||A.Food>=Web.Sated||!Moves.IsValidIndex(I)||Moves[I].Fleeing)continue;
-        int Best=INDEX_NONE;
-        double Distance=FMath::Square(TrailLaw.RoamM);
-        for(int J=0;J<Small.Num();J++){
-            if(Small[J].Alive()||Small[J].Food<=0||Moves[I].Meal==Moves[J].Id)continue;
-            const double D=FVector2D::DistSquared(Position(I),Position(J));
-            if(D<Distance){Best=J;Distance=D;}
-        }
-        if(Best<0)continue;
-        const float Taken=EatRemains(A,Small[Best],Position(Best),L.Step);
-        if(Taken>0){
-            Scavenged+=Taken;++Scavenges;
-            auto& M=Moves[I];
-            M.Start=Position(Best);M.Velocity=FVector2D::ZeroVector;
-        }
-    }
     // Grazers sharing a patch divide its browse. Count once before
     // feeding so siblings cannot each eat the whole patch.
     constexpr double Length=TrailLaw.FrontM+TrailLaw.RearM,Width=RangeRules.TrailWidthM;
@@ -332,7 +344,7 @@ void FTrail::Forage(FRangeLife& L,uint32 Key)
                 const auto& Path=Moves[I];
                 if(Path.Fleeing)A.Alarm=uint8(FMath::Min(TrailLaw.AlarmLimit,A.Alarm+1));
                 else if(A.Alarm)--A.Alarm;
-                if(A.Hunter&&A.FedStep>=L.Step-1&&A.FedStep>=0&&(Path.Meal||A.FedStep==L.Step))A.Home=A.Feeding;
+                if(A.Hunter&&A.FedStep==L.Step-1&&(Path.Meal||Path.StartS==HuntEndS))A.Home=A.Feeding;
                 else if(Path.Fleeing||A.Food<Web.Sated){
                     const int Need=FMath::RoundToInt((Web.Sated-A.Food)*FaunaLaw.HungerQ);
                     const FFaunaOffer Move[]={
@@ -387,7 +399,7 @@ bool FTrail::Valid(const FRangeLife& L)const
     if(Small.Num()!=TrailLaw.Places||(!Moves.IsEmpty()&&Moves.Num()!=Small.Num()+L.Wolves.Num())||
         Scavenges<0||Returns<0||Gifts<0||!FMath::IsFinite(Scavenged)||Scavenged<0||
         Next<=0||Losses<0||PackKills<0||OtherKills<0||!FMath::IsFinite(PackMeals)||PackMeals<0||
-        !FMath::IsFinite(Seconds)||Seconds<0||Seconds>NurseryLaw.WindS+Web.FeedDelayS)return false;
+        !FMath::IsFinite(Seconds)||Seconds<0||Seconds>TrailEndS)return false;
     TSet<int> Alive;
     for(const auto& A:Small){
         if(A.Id<0||A.Id>=Next||Alive.Contains(A.Id)||A.Born>L.Step||A.Born< -TrailLaw.MatureSteps||
@@ -404,9 +416,11 @@ bool FTrail::Valid(const FRangeLife& L)const
     for(int I=0;I<Moves.Num();I++){
         const auto& M=Moves[I];
         const int Owner=I<Small.Num()?Small[I].Id:L.Wolves[I-Small.Num()].Id;
+        const bool Trip=M.StartS==HuntEndS;
+        if(Trip&&(I>=Small.Num()||M.Target<0||M.Fleeing||M.Meal||Seconds<HuntEndS))return false;
         if(M.Start.ContainsNaN()||M.Velocity.ContainsNaN()||M.Target<INDEX_NONE||
-           M.Target>=Small.Num()||M.Target==I||!FMath::IsFinite(M.Until)||M.Until<0||M.Until>NurseryLaw.WindS||
-           !FMath::IsFinite(M.StartS)||M.StartS<0||M.StartS>M.Until||(M.StartS>0&&!M.Fleeing)||
+           M.Target>=Small.Num()||M.Target==I||!FMath::IsFinite(M.Until)||M.Until<0||M.Until>(Trip?TrailEndS:NurseryLaw.WindS)||
+           !FMath::IsFinite(M.StartS)||M.StartS<0||M.StartS>M.Until||(M.StartS>0&&!M.Fleeing&&!Trip)||
            M.Id<0||(Owner>0&&M.Id!=Owner)||(M.Target>=0&&!M.Id)||M.Meal<0||M.Meal>=Next)return false;
     }
     return int64(Alive.Num())+Losses+PackKills+OtherKills==Next-1;
