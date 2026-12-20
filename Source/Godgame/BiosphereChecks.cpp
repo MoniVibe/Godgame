@@ -1,5 +1,6 @@
 #include "Genesis.h"
 #include "SmallGame.h"
+#include "TrailHabitat.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
@@ -151,6 +152,12 @@ bool FTrailCheck::RunTest(const FString& Params)
     // Walk the real population one interval at a time. For each eligible
     // juvenile try the same forage with just that relationship removed.
     auto Families=Fresh;
+    auto Isolated=Fresh;
+    for(auto& C:Isolated.Tracks)C.GapKm.Reset();
+    Isolated.Graze(Isolated.Epoch+Isolated.Year);
+    int Crossed=0,Peak=0;
+    bool Intact=true;
+    double Winter=1.,Summer=-1.;
     int Gifts=0,Shifts=0,Kept=0,Inherited=0,Changed=0,Limbs=0,Alarms=0;
     bool Conserved=true,Related=true;
     int Trips=0;
@@ -226,13 +233,24 @@ bool FTrailCheck::RunTest(const FString& Params)
             for(int I=0;I<Now.Small.Num();I++){
                 const auto& A=Now.Small[I];
                 if(!A.Alive())continue;
-                if(A.Id==Past.Small[I].Id){
+                if(Past.Small.IsValidIndex(I)&&A.Id==Past.Small[I].Id){
                     ++(A.Home==Past.Small[I].Home?Kept:Shifts);
                     Related&=A.Trait==Past.Small[I].Trait&&A.Marks==Past.Small[I].Marks&&A.Stride==Past.Small[I].Stride;
                     if(A.Alarm>Past.Small[I].Alarm){
                         ++Alarms;
                         Related&=SmallAlert(A.Soul,A.Alarm)>SmallAlert(A.Soul,Past.Small[I].Alarm);
                     }
+                    continue;
+                }
+                if(A.BirthId){
+                    const int Source=Isolated.Tracks.IndexOfByPredicate([&](const auto& C){return C.Key==A.BirthRoute;});
+                    if(Source<0||Source==T||!Families.Junctions[Source].Contains(T))return false;
+                    const auto* Original=Isolated.Tracks[Source].Life.Trail.Small.FindByPredicate(
+                        [&](const auto& B){return B.Id==A.BirthId;});
+                    Intact&=Original&&Original->Parent==A.BirthParent&&Original->Stride==A.Stride&&
+                        Original->Born==A.Born&&Original->Food>A.Food&&Original->Hunter==A.Hunter&&
+                        !FMemory::Memcmp(&Original->Soul,&A.Soul,sizeof(FSoul));
+                    ++Crossed;
                     continue;
                 }
                 const auto* Parent=Now.Small.FindByPredicate([&](const auto& B){return B.Id==A.Parent;});
@@ -244,8 +262,23 @@ bool FTrailCheck::RunTest(const FString& Params)
                 Related&=Parent->Home==A.Home&&(Parent->Marks>>2)==(A.Marks>>2)&&
                     FMath::Abs(int(A.Trait)-Parent->Trait)<=FlightLaw.MutationSteps;
             }
+            if(T==0){Winter=FMath::Min(Winter,Now.Season);Summer=FMath::Max(Summer,Now.Season);}
+            int Alive=0;
+            for(const auto& Resident:Now.Small)Alive+=Resident.Alive();
+            Peak=FMath::Max(Peak,Alive);
         }
     }
+    UE_LOG(LogTemp,Display,TEXT("Habitat firstYear crossings=%d peakResidents=%d seasonalRange=%.4f/%.4f"),
+        Crossed,Peak,Winter,Summer);
+    TestTrue(TEXT("Actual crossings preserve the individual and spend reserves"),Crossed>0&&Intact);
+    TestTrue(TEXT("Birth and immigration can exceed the founder count"),Peak>TrailLaw.Places);
+    const auto& H=TrailHabitat;
+    const int Mid=H.Across/2;
+    FTrailAnimal Light{},Heavy{};
+    Heavy.Trait=Heavy.Stride=255;Light.Stride=0;
+    TestTrue(TEXT("Local seasons reverse patch yield and body advantages depend on habitat"),
+        Winter<0&&Summer>0&&H.Yield(0,Winter)>H.Yield(Mid,Winter)&&H.Yield(0,Summer)<H.Yield(Mid,Summer)&&
+        H.Fit(Light,0)>H.Fit(Heavy,0)&&H.Fit(Light,Mid)<H.Fit(Heavy,Mid));
     UE_LOG(LogTemp,Display,TEXT("Biosphere late=%d births=%d changed=%d gifts=%d shifted=%d kept=%d"),
         Late,Inherited,Changed,Gifts,Shifts,Kept);
     UE_LOG(LogTemp,Display,TEXT("Biosphere scavenging trips=%d limbChanges=%d learnedAlarms=%d"),Trips,Limbs,Alarms);
@@ -256,7 +289,24 @@ bool FTrailCheck::RunTest(const FString& Params)
     TestTrue(TEXT("Survivors remember danger"),Alarms>0);
     TestTrue(TEXT("Bodies persist, young inherit their site and build with variation"),Related&&
         Inherited&&Changed&&Kept&&Shifts&&Bytes(Families)==Bytes(Map));
-    for(int Y=2;Y<=100;Y++)Families.Graze(Families.Epoch+Families.Year*Y);
+    int Reoccupied=0,MaxWolves=0,MaxHunters=0;
+    for(int Y=2;Y<=100;Y++){
+        auto HunterCount=[](const auto& C){
+            int Count=0;
+            for(const auto& Animal:C.Life.Trail.Small)Count+=Animal.Alive()&&Animal.Hunter;
+            return Count;
+        };
+        TArray<int> Prior;
+        for(const auto& C:Families.Tracks)Prior.Add(HunterCount(C));
+        Families.Graze(Families.Epoch+Families.Year*Y);
+        for(int I=0;I<Families.Tracks.Num();++I){
+            const auto& C=Families.Tracks[I];
+            Reoccupied+=!Prior[I]&&HunterCount(C)>0;
+            MaxWolves=FMath::Max(MaxWolves,C.WolvesAlive());
+            MaxHunters=FMath::Max(MaxHunters,HunterCount(C));
+        }
+    }
+    UE_LOG(LogTemp,Display,TEXT("Habitat century reoccupied=%d peakWolves=%d peakFoxes=%d"),Reoccupied,MaxWolves,MaxHunters);
     int Places=0,Descendants=0,Scavenges=0,Returns=0;
     double Scavenged=0;
     for(const auto& C:Families.Tracks){

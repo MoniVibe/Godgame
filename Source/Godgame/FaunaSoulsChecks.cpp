@@ -25,10 +25,10 @@ TArray<uint8> Archive(FRangeMap& M)
     return TArray<uint8>(Out);
 }
 // Compatibility fixtures for unmarked ranges, before persistent trail wildlife.
-TArray<uint8> EarlierRange(FRangeMap& M,bool Travel,bool Line=false,bool Mixed=false,bool Families=false)
+TArray<uint8> EarlierRange(FRangeMap& M,bool Travel,bool Line=false,bool Mixed=false,bool Families=false,bool Experience=false)
 {
     FBufferArchive Out;
-    uint32 Tag=Families?0x47524138:Mixed?0x47524137:Line?0x47524136:Travel?0x47524135:0x47524134;
+    uint32 Tag=Experience?0x47524139:Families?0x47524138:Mixed?0x47524137:Line?0x47524136:Travel?0x47524135:0x47524134;
     int N=M.Tracks.Num(),None=0;
     Out<<Tag<<M.Seed<<M.Age<<M.Star<<M.Epoch<<M.Through<<M.Year<<N;
     for(auto& C:M.Tracks){
@@ -47,6 +47,7 @@ TArray<uint8> EarlierRange(FRangeMap& M,bool Travel,bool Line=false,bool Mixed=f
         if(Line)Out<<L.EarlierWolves<<L.WolfFates;
         if(Mixed)Out<<L.Trail;
         if(Families)L.Trail.Families(Out,false);
+        if(Experience)L.Trail.Experience(Out);
         Out<<None<<None;
     }
     uint32 Sum=FCrc::MemCrc32(Out.GetData(),Out.Num());Out<<Sum;
@@ -229,14 +230,21 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
             // neither closed lives nor arrival dates. Missing facts stay missing.
             auto Imported=Fresh;
             Imported.File=FPaths::GetPath(File)/TEXT("Previous.bin");
-            const auto Bodies=EarlierRange(Monthly,true,true,true,true);
+            // Older records cannot describe crossings by small residents.
+            auto Local=Fresh;
+            Local.Graze(Local.Epoch+Local.Year/Rules.StepsPerYear);
+            const auto Experience=EarlierRange(Local,true,true,true,true,true);
+            if(!TestTrue(TEXT("GRA9 restores original bodies, memories and local numbers"),
+                FFileHelper::SaveArrayToFile(Experience,*Imported.File)&&Imported.Restore()&&
+                EarlierRange(Imported,true,true,true,true,true)==Experience))return false;
+            const auto Bodies=EarlierRange(Local,true,true,true,true);
             if(!TestTrue(TEXT("GRA8 retains every body, site and relationship across upgrade"),
                 FFileHelper::SaveArrayToFile(Bodies,*Imported.File)&&Imported.Restore()&&
                 EarlierRange(Imported,true,true,true,true)==Bodies))return false;
             const auto UpgradedBodies=Archive(Imported);
             if(!TestTrue(TEXT("Reopening a GRA8 upgrade preserves the initial experience state"),
                 Imported.Save()&&Imported.Restore()&&Archive(Imported)==UpgradedBodies))return false;
-            const auto MixedBytes=EarlierRange(Monthly,true,true,true);
+            const auto MixedBytes=EarlierRange(Local,true,true,true);
             if(!TestTrue(TEXT("GRA7 imports original residents without replacing any families"),
                 FFileHelper::SaveArrayToFile(MixedBytes,*Imported.File)&&Imported.Restore()&&
                 EarlierRange(Imported,true,true,true)==MixedBytes))return false;

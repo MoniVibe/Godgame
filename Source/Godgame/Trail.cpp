@@ -468,7 +468,7 @@ FArchive& operator<<(FArchive& Ar,FTrail& T)
         for(auto& M:Items)Ar<<M;
     };
     Rows(T.Small,TrailHabitat.SaveRows);
-    if(!Ar.IsError())Rows(T.Moves,T.Small.Num()+RangeRules.PackSize*RangeRules.PackCount);
+    if(!Ar.IsError())Rows(T.Moves,T.Small.Num()+Pasture.MaxSlots);
     return Ar;
 }
 }
