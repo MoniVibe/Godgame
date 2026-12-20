@@ -340,6 +340,12 @@ void AGenesis::Tick(float Dt)
     if(InSystem){TickSystem(Dt);return;}
     if(Mines.Active()){TickMine(*PC,Dt);return;}
     if(FolkVisit>=0&&!Help&&ActiveWorld>=0){TickVillage(Dt);return;}
+    if(WolfLens){TickWolf(*PC,Dt);return;}
+    if(Follow>=0&&PatientSlot<0&&LiveRanges&&!Help&&!Gardening&&!Divine&&ActiveWorld>=0&&
+        (Key(EKeys::L)||Key(EKeys::Gamepad_FaceButton_Top))){
+        if(!WatchWolf())CelestialNotice=TEXT("No wolves recorded here");
+        return;
+    }
     if(ActiveWorld>=0&&!Help&&!Gardening&&!Twilight&&!Divine&&Inspect<0&&Follow<0&&
         Atlas==Biosphere::EAtlas::Off&&Observatory.View==Aurum::EView::Free&&Key(EKeys::C)){
         if(!BeginTide())CelestialNotice=TEXT("First Tide needs a living sea");

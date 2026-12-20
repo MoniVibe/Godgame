@@ -47,7 +47,10 @@ def main():
     parser.add_argument("--output", type=Path, help="New directory for this take")
     parser.add_argument("--editor", type=Path, help="Use UnrealEditor-Cmd.exe -game with the compiled project instead")
     parser.add_argument("--planet", action="store_true", help="Capture Genesis flight instead of the village")
-    parser.add_argument("--years", type=int, choices=range(1,51), help="Years to advance in the migration year view")
+    parser.add_argument("--years", type=int, choices=range(1,51), help="Years to advance in year or before observing wolfkin")
+    parser.add_argument("--wolf", type=int, nargs=2, metavar=("BIRTH_ROUTE_KEY","BIRTH_ID"), help="Select a recorded birth for wolfkin")
+    parser.add_argument("--wolf-kin", type=int, help="Follow child N, or living descendant N for a negative index")
+    parser.add_argument("--wolf-daylight", action="store_true", help="Advance the planet to the brightest local hour for this wolf")
     parser.add_argument("--remove-wolves", action="store_true", help="Apply the live wolf removal at the start of the year view")
     parser.add_argument("--profile", action="store_true", help="Render without screenshot readback and write per-frame timings")
     parser.add_argument("--keep-frames", action="store_true", help="Retain the source PNG sequence after export")
@@ -64,7 +67,7 @@ def main():
     parser.add_argument("--day", type=float, help="Orbital date in Earth days")
     parser.add_argument("--evolve", action="store_true", help="Time-lapse the survey from formation to --age")
     parser.add_argument("--survey", action="store_true", help="Show the comparison strip")
-    parser.add_argument("--watch", choices=("memory","iceage","homecoming","firstday","portrait","stalk","bloodline","depths","genome","inheritance","shorewalk","pond","cambrian","breath","birth","sculpt","mooncast","witness","moonfall","moonring","twilight","oasis","exodus","lineage","stay","diverge","rivals","tide","landfall","blessing","ripple","lunar","solar","rise","tides","chart","impact","storm","aurora","wildlife","rookery","fangs","nursery","bloodwater","bloodwaterclose","bloodland","bloodlandclose","bloodscar","wakeocean","wakereef","wakeriver","spineocean","spinereef","spineriver","schoolhunt","schoolhuntclose","refuge","refugeclose","rivalhunt","rivalhuntclose","shallows","prospect","flight","rock","moonwalk","tunnel","dig3d","mine","quarry","belt","moonmine","corona","disc","materials","ecology","anatomy","migration","year","wolves","forest","grove","transplant","biomes","minerals","population","volcano","crater","folk","folkatlas","folkcircles","folkcircleshouse","folkcirclesfar","folkfollow","folkhover","folkweb","folkhouse","folkmind","folktour","folkcircles2","folkself","folksoul","folkdrift","folkhistory"), help="Visit a weather or habitat site")
+    parser.add_argument("--watch", choices=("memory","iceage","homecoming","firstday","portrait","stalk","bloodline","depths","genome","inheritance","shorewalk","pond","cambrian","breath","birth","sculpt","mooncast","witness","moonfall","moonring","twilight","oasis","exodus","lineage","stay","diverge","rivals","tide","landfall","blessing","ripple","lunar","solar","rise","tides","chart","impact","storm","aurora","wildlife","rookery","fangs","nursery","bloodwater","bloodwaterclose","bloodland","bloodlandclose","bloodscar","wakeocean","wakereef","wakeriver","spineocean","spinereef","spineriver","schoolhunt","schoolhuntclose","refuge","refugeclose","rivalhunt","rivalhuntclose","shallows","prospect","flight","rock","moonwalk","tunnel","dig3d","mine","quarry","belt","moonmine","corona","disc","materials","ecology","anatomy","migration","year","wolves","wolfkin","forest","grove","transplant","biomes","minerals","population","volcano","crater","folk","folkatlas","folkcircles","folkcircleshouse","folkcirclesfar","folkfollow","folkhover","folkweb","folkhouse","folkmind","folktour","folkcircles2","folkself","folksoul","folkdrift","folkhistory"), help="Visit a weather or habitat site")
     parser.add_argument("--source-world", type=int, choices=range(1,10), help="Harvest a ripe seed here before transplanting")
     parser.add_argument("--aid", choices=("rain","compost","warm","cool"), action="append", default=[])
     parser.add_argument("--watershed", action="store_true", help="Watch a fixed region in Twin Worlds")
@@ -73,8 +76,16 @@ def main():
         args.epochs=True
     if args.evolve and (not args.survey or args.world or args.seconds==0 or args.phase):
         parser.error("--evolve needs --survey, a positive --seconds duration and no world or phase")
-    if (args.years or args.remove_wolves) and args.watch!="year":
-        parser.error("Range interventions and years require --watch year")
+    if args.years and args.watch not in ("year","wolfkin"):
+        parser.error("--years requires --watch year or wolfkin")
+    if args.remove_wolves and args.watch!="year":
+        parser.error("--remove-wolves requires --watch year")
+    if (args.wolf or args.wolf_kin is not None or args.wolf_daylight) and args.watch!="wolfkin":
+        parser.error("Wolf options require --watch wolfkin")
+    if args.wolf and not (0 <= args.wolf[0] < 2**32 and 0 < args.wolf[1] < 2**31):
+        parser.error("Expected a route key and positive birth ID")
+    if args.wolf_kin is not None and not 0 < abs(args.wolf_kin) < 2**31:
+        parser.error("Expected a nonzero relative index")
     if args.lighting and args.watch!="homecoming":
         parser.error("--lighting requires --watch homecoming")
     if args.lighting=="study" and (not args.seconds or args.seconds%2 or args.phase):
@@ -142,6 +153,12 @@ def main():
                 cmd.append(f"-WatchSky={args.watch}")
                 if args.years:
                     cmd.append(f"-RangeYears={args.years}")
+                if args.wolf:
+                    cmd.extend([f"-WolfHome={args.wolf[0]}", f"-WolfNative={args.wolf[1]}"])
+                if args.wolf_kin is not None:
+                    cmd.append(f"-WolfKin={args.wolf_kin}")
+                if args.wolf_daylight:
+                    cmd.append("-WolfDaylight")
                 if args.remove_wolves:
                     cmd.append("-RemoveWolves")
                 if args.watch in ("firstday","portrait","stalk","bloodline","homecoming"):

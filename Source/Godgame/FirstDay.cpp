@@ -98,7 +98,7 @@ bool FFirstDay::Visible(const FSubject& A,const FSubject& B,double Range) const
     if(B.Conceal>0)Range=FMath::Max(Range*(1.-B.Conceal),FMath::Min(Range,R.ContactM));
     if(A.Trauma.State()==EAwareness::Dazed)Range*=TraumaLaw.DazeSight;
     if(A.Trauma.Disabled()||D>Range||A.Act==EAct::Rest||A.EyeHeight<=0)return false;
-    if(D>R.ContactM&&(Ray|A.Facing)<D*FMath::Cos(FMath::DegreesToRadians(A.Arc*.5)))return false;
+    if(!InSightArc(D,Ray|A.Facing,A.Arc))return false;
     const double Start=Cell(A.At).Z+A.EyeHeight,End=Cell(B.At).Z+B.EyeHeight*(1.-B.Down*.5);
     for(double M=R.CellM;M<D;M+=R.CellM)
         if(Cell(A.At+Ray*(M/D)).Z>FMath::Lerp(Start,End,M/D))return false;
@@ -117,8 +117,7 @@ bool FFirstDay::Visible(const FSubject& A,const FSubject& B,double Range) const
 }
 bool FFirstDay::Audible(const FSubject& A,const FSubject& B) const
 {
-    return !A.Trauma.Disabled()&&B.LastSpeed>0&&V::Distance(A.At,B.At)<
-        (NurseryLaw.HearingM+B.LastSpeed*NurseryLaw.NoisePerMps)*(1.-Foraging.NoiseCut*B.Conceal)*(1.+A.Hearing*FocusLaw.RangeGain);
+    return !A.Trauma.Disabled()&&V::Distance(A.At,B.At)<HearingDistance(B.LastSpeed,B.Conceal,A.Hearing);
 }
 int FFirstDay::Browse(const FSubject& A) const
 {
@@ -809,8 +808,7 @@ void FFirstDay::Step(double Sun)
             if((Gap>=Closest&&!HasYoung)||!(Visible(A,W,Range)||Audible(A,W)||Gap<R.ContactM))continue;
             Closest=Gap;Threat[J]=I;
             if(HasYoung){Pressed[J]=true;break;}
-            const double FlightRange=FMath::Lerp(A.Local()?Foraging.SmallDangerM:R.ThreatM,R.AlertM,Caution(A.Soul));
-            Pressed[J]=Gap<FlightRange||(!A.Local()&&(W.Act==EAct::Stalk||W.Act==EAct::Flank)&&Gap<R.AlertM);
+            Pressed[J]=Gap<FlightDistance(A.Soul,A.Local(),W.Act==EAct::Stalk||W.Act==EAct::Flank);
         }
         if(Threat[J]>=0){
             if(A.Alarm<=0)Note(J,EIncident::Alarm,Threat[J]);

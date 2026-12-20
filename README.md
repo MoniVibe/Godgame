@@ -70,6 +70,27 @@ Written for the next builder. The code is in `Source/Godgame`: the range step is
 
 **5. Honest costs: done.** Both timings are best of five, in the gate and in `FaunaCost`; the table above.
 
+### Following a wolf and its family
+
+On Haven in the Development Editor game press **Y** for the herd, then **L** for a wolf. The gold arcs mark the individual. Small turquoise arcs mark direct offspring in the same range. **A / D** orbits, the wheel zooms, **P** pauses, **U** changes between close and survey, and **L** or **Esc** returns to migration. **Space** advances the planet a year and pauses. This advances life on your save, including deaths. **T** advances to the brightest local time within one rotation and pauses. It uses the real sun and calendar. There may be no daylight during polar night.
+
+| To follow | Controls |
+|---|---|
+| Another wolf, range or migrant | Left / Right, X or M |
+| A known birth | G, number, Enter. N cycles other matches. For an exact match type the birth range, a period, then the number. |
+| Dam or sire | 1 or 2 |
+| A child or later descendant | Tab switches between all direct offspring and living descendants, nearest generation first. Click a row or use Up / Down and Enter. B goes back. |
+
+On a fresh Haven survey at seed 48217, advance four years and enter **G 32.233 Enter**. Look for a migrant who has changed ranges. After a death the survey holds the last range and the family stays open. You decide which surviving animal to follow. Other histories can end without a living descendant.
+
+The file retains every living wolf and the latest 1,024 completed lives per range. Earlier omissions, including gaps from previous save formats, show as incomplete. Selection and camera history are session state. The archive test found 944 completed lives at year 20, 36 bytes per record in memory, and a 776,920-byte range file including elk. The retention test reached the cap at step 5,520 and reloaded with the gap recorded.
+
+The herd response panel describes the whole local pack. Distance is from the selected wolf to the nearest elk. Hungry hunters can approach the rear while others trail beyond the usual sight radius. Elk use daylight, sight arc and footfall range. A pressed elk can warn its immediate neighbours. The response changes spacing and posture in the same positions used by village reach queries. Travel reconstructs the formation for that instant. Terrain occlusion, brush concealment, panic memory and continuous pursuit belong to the detailed **R** encounter. Monthly hunts still resolve on the range clock.
+
+Run `Godgame.Genesis.WolfLens` for the camera, live tracking, alarm, succession and unwatched control. For an isolated capture use `python Tools/capture.py --world 3 --watch wolfkin --years 4 --wolf 89064948 233 --seconds 0 --size 1280x720` with the editor path as described below. The capture accepts a stable route key instead of a survey index. Add `--wolf-kin 3` for the third child or `--wolf-kin -1` for the first living descendant. Add `--wolf-daylight` to take the same daylight action as **T**.
+
+In the isolated run #233 moved from 32 to 04 in year 3. He died in year 13 with four recorded children and seven living descendants. His son #587 moved to range 29 and sired #780. The watched and unwatched histories matched byte for byte. Across all 32 starting ranges, with the same animals tested on both empty and full food caches, 32 elk opened distance urgently and 81 neighbours received warnings. The nearest hunter ended 7.69 m from an elk and the nearest non-hunter 19.14 m. These observations describe the fixture, without guaranteed outcomes on other worlds.
+
 ### Wolves across the ranges (2026-12-20)
 
 In the original Haven century the elk fell to roughly 1,300 from 6,958 founders. A wolf searching at that density could find prey at most about one time in five on a typical range, and a successful encounter could still end in escape. The old ration took 0.42 elk per wolf each month. The run recorded 9,409 kills across 24,881 wolf-months, 185 pups and 569 deaths. Once a pack lost all its mates there was no way in from another range.
@@ -78,7 +99,7 @@ The existing pasture law in `Migration.h` now lets more grass grow back after cl
 
 Each pack of up to six can breed once a year if it has a fed adult of each sex and room. One pair takes up to four chances at a pup, 75% each, with both parents recorded. Young adults can follow a clear overland path of up to 1,200 km between the closest surveyed trail points. Older unpaired adults can change packs locally. Hunger, space and a possible mate affect the offer. Boldness and lawfulness weigh staying against leaving through `wolf-trail` in `Content/Seed/Souls/fauna-souls.json`. Losing the last wolf everywhere ends the population, including in an older world where that has already happened.
 
-At the annual boundary all ranges finish grazing and breeding before dispersal. A wolf carries its birth route and birth ID as well as the new local ID. Its parents refer to the birth route. A save with transfers uses GRA5. Worlds without transfers keep GRA4. Use `Godgame.Genesis.FaunaSouls` on Genesis for the monthly, batched, save and resume, identity and removal checks. Add `Godgame.Genesis.FaunaCost` for the matched century runs. The controls use the same range code with different law values. Draws 3 through 6 change the route random streams on the same geography.
+At the annual boundary all ranges finish grazing and breeding before dispersal. A wolf carries its birth route and birth ID as well as the new local ID. Its parents refer to the birth route. GRA6 saves keep that history through death and can read GRA4 and GRA5. Use `Godgame.Genesis.FaunaSouls` on Genesis for the monthly, batched, save and resume, identity and removal checks. Add `Godgame.Genesis.FaunaCost` for the matched century runs. The controls use the same range code with different law values. Draws 3 through 6 change the route random streams on the same geography.
 
 Haven, seed 48217, 32 ranges. Each cell shows wolves / ranges with at least one wolf after 100 years. The survey found 20 clear connections linking 21 ranges. A lone wolf counts as present.
 

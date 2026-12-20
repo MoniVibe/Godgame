@@ -1,4 +1,6 @@
 #include "Migration.h"
+#include "FirstDay.h"
+#include "WolfLens.h"
 #include "Folk.h"
 #include "Winter.h"
 #include "DayZero.h"
@@ -256,11 +258,113 @@ FPassage FRangeMap::Locate(const AGenesis& P,int Index) const
 }
 FTraveller FCrossing::Member(const AGenesis& P,const FPassage& H,int Id) const
 {
+    if(!Life.Active()||H.Shore||(P.Migration&&P.Migration->Winter)||!Present(Id))return March(P,H,Id);
+    if(H.Travellers.IsEmpty())SpaceHerd(P,H);
+    return H.Travellers[Id];
+}
+
+// Reconstruct this instant from the live roster. Positions are shared with
+// village reach, encounters and the observer, regardless of camera or frame rate.
+void FCrossing::SpaceHerd(const AGenesis& P,const FPassage& H) const
+{
+    const auto& R=RangeRules;
+    const auto& N=NurseryLaw;
+    const FVector Side=H.D^H.Forward;
+    auto& Group=H.Travellers;
+    Group.SetNum(Members+Life.Wolves.Num());
+    double Rear=DBL_MAX;
+    for(int I=0;I<Members;I++)if(Present(I)){
+        Group[I]=March(P,H,I);
+        Rear=FMath::Min(Rear,Group[I].Position|H.Forward);
+    }
+    auto Place=[&](FTraveller& A,FVector At,FVector Facing){
+        const auto D=At.GetSafeNormal();
+        A.Position=D*(P.Radius()+P.Sample(D,false).Height);
+        A.Forward=FVector::VectorPlaneProject(Facing,D).GetSafeNormal();
+    };
+    // Wolves that intend to hunt take the near ranks. Others leave the herd
+    // a full sight radius. Empty slots contribute neither tracks nor noise.
+    TArray<int,TInlineAllocator<16>> Pack;
+    TArray<int,TInlineAllocator<16>> Followers;
+    for(int J=0;J<Life.Wolves.Num();J++)if(Life.Wolves[J].Alive())
+        (Life.WillHunt(Life.Wolves[J])?Pack:Followers).Add(J);
+    if(Pack.IsEmpty()&&Followers.IsEmpty())return;
+    const int Hunters=Pack.Num();
+    Pack.Append(Followers);
+    double Behind[2]={0.,0.};
+    for(int K=0;K<Pack.Num();K++){
+        const int J=Pack[K],Flank=(J/R.PackSize)%2;
+        auto& W=Group[Members+J];
+        W=March(P,H,Members+J);
+        const double Lead=K<Hunters&&Rear!=DBL_MAX?
+            FMath::Lerp(N.AlertM,R.ApproachM,Life.Hunger(Life.Wolves[J])):N.WatchM+R.BufferM;
+        Behind[Flank]=FMath::Max(Behind[Flank]+R.RankM,Lead);
+        const double AlongM=(Rear==DBL_MAX?0.:Rear)-Behind[Flank]-H.PackLagM*R.TrailFraction;
+        const double Lateral=(Flank?1.:-1.)*(R.FlankM+R.FanM*(J%R.PackSize)+R.WanderM*FMath::Sin(W.Stride*R.SwayPerStride));
+        Place(W,H.D*P.Radius()+H.Forward*AlongM+Side*Lateral,H.Forward);
+    }
+    if(!Hunters||Rear==DBL_MAX)return;
+    // The watch radius follows actual daylight, never the atlas display light.
+    const double Watch=(P.Poses[P.ActiveWorld].LocalSun|H.D)<N.Dark?N.NightM:N.WatchM;
+    const double Noise=HearingDistance(FMath::Min(R.WalkMps,H.Speed*R.GroundRate(H.Speed)));
+    TArray<int,TInlineAllocator<16>> Callers;
+    for(int I=0;I<Members;I++)if(Present(I)){
+        auto& A=Group[I];
+        if((A.Position|H.Forward)-Rear>Watch)continue;
+        double Best=DBL_MAX;
+        for(int K=0;K<Hunters;K++){
+            const int J=Pack[K];
+            const auto Ray=Group[Members+J].Position-A.Position;
+            const double Gap=Ray.Size();
+            if(Gap>=Best)continue;
+            const bool Seen=Gap<=Watch&&InSightArc(Gap,Ray|A.Forward,N.ElkArc);
+            if(!Seen&&Gap>=Noise)continue;
+            Best=Gap;A.Warning=Seen?EWarning::Seen:EWarning::Heard;A.Source=J;
+        }
+        if(A.Source>=0&&Best<FlightDistance(Life.Elk[I].Soul,false,true)){
+            A.Fleeing=true;Callers.Add(I);
+        }
+    }
+    // A single hop from a directly pressed neighbour. A listener moves away
+    // from the caller, without acquiring a lock on a wolf behind its back.
+    for(int I=0;I<Members;I++)if(Present(I)&&Group[I].Warning==EWarning::None){
+        auto& A=Group[I];
+        if((A.Position|H.Forward)-Rear>N.AlertM+N.WarningM)continue;
+        double Loudest=0.;
+        for(int J:Callers){
+            const double Power=RelayAlarm(1.,FVector::Dist(A.Position,Group[J].Position),N.WarningM);
+            if(Power>Loudest){Loudest=Power;A.Warning=EWarning::Relay;A.Source=J;}
+        }
+    }
+    // Resolve relays before moving any caller. An alarm changes both heading
+    // and the space an animal keeps. Weak legs limit the available clearance.
+    auto Avoid=[&](FTraveller& A,const FVector& Source,double Clearance){
+        const auto Away=FVector::VectorPlaneProject(A.Position-Source,H.D);
+        const auto Turn=Away.GetSafeNormal();
+        const double Strength=FMath::Clamp(1.-Away.Size()/Clearance,0.,1.);
+        const double Travel=(1.-Life.Elk[A.Id].Damage)*Strength*FMath::Min(Clearance,R.SpacingM);
+        const auto Heading=H.Forward+Turn*(R.AlarmTurn*Strength);
+        Place(A,A.Position+Turn*Travel,Heading);
+    };
+    for(int I=0;I<Members;I++)if(Present(I)){
+        auto& A=Group[I];
+        if(A.Warning==EWarning::Relay)Avoid(A,Group[A.Source].Position,N.WarningM);
+    }
+    for(int I=0;I<Members;I++)if(Present(I)){
+        auto& A=Group[I];
+        if(A.Warning==EWarning::Seen||A.Warning==EWarning::Heard)
+            Avoid(A,Group[Members+A.Source].Position,FlightDistance(Life.Elk[I].Soul,false,A.Fleeing)+R.BufferM);
+    }
+}
+
+FTraveller FCrossing::March(const AGenesis& P,const FPassage& H,int Id) const
+{
     const auto& C=*this;
     const auto& R=RangeRules;
     const bool Wolf=Id>=C.Members;
     const int Slot=Wolf?Id-C.Members:Id;
-    FRandomStream Rand(C.Key^uint32(Id)*0x9E3779B9u);
+    const uint64 Native=Wolf&&!H.Shore&&(!P.Migration||!P.Migration->Winter)?WolfKey(Slot):0;
+    FRandomStream Rand(Native?(uint32(Native>>32)^uint32(Native)*0x9E3779B9u):C.Key^uint32(Id)*0x9E3779B9u);
     const double Phase=Rand.FRand()*6.2831853;
     Botany::FPedigree Elk;
     const bool Regional=!Wolf&&!H.Shore&&(!P.Migration||!P.Migration->Winter);
@@ -269,8 +373,9 @@ FTraveller FCrossing::Member(const AGenesis& P,const FPassage& H,int Id) const
     if(Regional)Elk.Thrift=Thrift(Id,H.Census,P.SystemDays,Year);
     else if(!Wolf&&!H.Shore)Elk.Thrift=H.Census.Resolve(int((int64(Id)*RankStride+Key)%Members));
     const double Growth=Young?FMath::SmoothStep(0.,FamilyRules.MatureYears,(P.SystemDays-Young->Born)/Year):1.;
-    const double Size=Regional&&Life.Active()&&Life.Elk.IsValidIndex(Id)?FMath::Lerp(FamilyRules.CalfScale,double(Elk.Scale()),FMath::Clamp(double(Life.Step-Life.Elk[Id].Born)/Pasture.AdultSteps,0.,1.)):Young?FMath::Lerp(FamilyRules.CalfScale,double(Elk.Scale()),Growth):(Wolf?.82+.16*Rand.FRand():Id%7==3?.64:.88+.22*Rand.FRand())*
+    double Size=Regional&&Life.Active()&&Life.Elk.IsValidIndex(Id)?FMath::Lerp(FamilyRules.CalfScale,double(Elk.Scale()),FMath::Clamp(double(Life.Step-Life.Elk[Id].Born)/Pasture.AdultSteps,0.,1.)):Young?FMath::Lerp(FamilyRules.CalfScale,double(Elk.Scale()),Growth):(Wolf?.82+.16*Rand.FRand():Id%7==3?.64:.88+.22*Rand.FRand())*
         (Regional?Elk.Scale():1.);
+    if(Native)Size*=FMath::Lerp(double(FamilyRules.CalfScale),1.,FMath::Clamp(double(Life.Step-Life.Wolves[Slot].Born)/Pasture.AdultSteps,0.,1.));
     const double Pace=Wolf?2.3:3.1;
     // Integrate a repeating slow-down and catch-up over a gait cycle.
     // Reconstruct from travelled metres so no per-frame hydration log is needed.
@@ -313,7 +418,7 @@ FTraveller FCrossing::Member(const AGenesis& P,const FPassage& H,int Id) const
     }
     // Young travel with the parent, then disperse into the normal formation.
     if(Young&&Growth<1.&&!Health(Young->Parent,P.SystemDays,Year).Expired){
-        const auto Parent=Member(P,H,Young->Parent);
+        const auto Parent=March(P,H,Young->Parent);
         const FVector Foot=Parent.Position-H.D*P.Radius();
         const double Gap=FamilyRules.SpacingM;
         const double Independence=Growth*Growth;
@@ -368,6 +473,7 @@ void AGenesis::LeaveMigration()
     if(DayWatch&&Plot)Plot->Dirty=true;
     ParkFirstDay();
     PatientSlot=FamilyRoot=-1;ReturnPhase=-1;
+    WolfLens.Reset();
     Follow=-1;Descending=AnnualView=PackView=false;Atlas=Biosphere::EAtlas::Off;
 }
 bool AGenesis::WatchMigration(bool Next)
@@ -398,7 +504,9 @@ bool AGenesis::WatchMigration(bool Next)
 void AGenesis::TrackMigration(double Fraction)
 {
     using namespace Biosphere;
+    if(WolfLens)ResolveWolf();
     if(Follow<0||!Migration||!Migration->Tracks.IsValidIndex(Follow))return;
+    if(WolfLens&&!AnnualView&&FollowedWolfSlot()<0)return;
     const auto& R=RangeRules;
     if(Fraction>=0){
         const double T=FMath::Clamp((Fraction-.075)/.68,0.,1.);
@@ -421,23 +529,29 @@ void AGenesis::TrackMigration(double Fraction)
     const double High=FMath::SmoothStep(50.,Radius()*.36,Altitude);
     const double Low=1.-FMath::SmoothStep(3.,8.,FMath::Loge(Altitude));
     const double Close=1.-FMath::SmoothStep(4.,48.,Altitude);
-    const double Back=Low*FMath::Lerp(38.,R.ViewDistanceM*(FamilyRoot>=0?.22:.42),Close);
-    const double Offset=PatientSlot>=0?VitalLaw.CameraM:Low*FMath::Lerp(40.,R.ViewDistanceM,Close);
+    const double Back=WolfLens?VitalLaw.CameraM*.35:Low*FMath::Lerp(38.,R.ViewDistanceM*(FamilyRoot>=0?.22:.42),Close);
+    const double Offset=(PatientSlot>=0||WolfLens)?VitalLaw.CameraM:Low*FMath::Lerp(40.,R.ViewDistanceM,Close);
     const FVector Side=H.D^H.Forward;
     const double Sign=Migration->Winter?-1.:(Side|Light)>0?1.:-1.;
     FVector Target=H.D;
-    if(PatientSlot>=0)Target=Migration->Tracks[Follow].Member(*this,H,PatientSlot).Position.GetSafeNormal();
+    if(WolfLens){
+        const auto& Route=Migration->Tracks[Follow];
+        Target=Route.Member(*this,H,Route.Members+FollowedWolfSlot()).Position.GetSafeNormal();
+    }
+    else if(PatientSlot>=0)Target=Migration->Tracks[Follow].Member(*this,H,PatientSlot).Position.GetSafeNormal();
     else if(PackView&&Migration->Tracks[Follow].WolvesAlive()){
         const auto& Route=Migration->Tracks[Follow];
         int Lead=Route.Members+(Sign>0?R.PackSize:0);
         if(!Route.Present(Lead))Lead=Route.Members+Route.Life.Wolves.IndexOfByPredicate([](const auto& A){return A.Alive();});
         Target=Migration->Tracks[Follow].Member(*this,H,Lead).Position.GetSafeNormal();
     }
-    Axis=(Target+(Side*Sign*Offset-H.Forward*Back)/Radius()).GetSafeNormal();
+    auto Boom=Side*Sign*Offset-H.Forward*Back;
+    if(WolfLens)Boom=WolfLens->ClearBoom(*this,Target,Boom.RotateAngleAxis(WolfLens->OrbitDeg,H.D));
+    Axis=(Target+Boom/Radius()).GetSafeNormal();
     const auto N=FVector::VectorPlaneProject(FVector::UpVector,Axis).GetSafeNormal();
     auto Aim=(H.Forward*FMath::Lerp(.92,.36,Close)-Side*Sign).GetSafeNormal();
-    if(PatientSlot>=0){
-        const auto Sight=(H.Forward*Back-Side*Sign*Offset).GetSafeNormal();
+    if(PatientSlot>=0||WolfLens){
+        const auto Sight=(-Boom).GetSafeNormal();
         Aim=(Sight-(Axis^Sight)*VitalLaw.PanelOffset).GetSafeNormal();
     }
     Heading=FMath::RadiansToDegrees(FMath::Atan2(Aim|(Axis^N),Aim|N))*(1.-High);
@@ -453,6 +567,7 @@ void AGenesis::DrawAtlas(AHearthHUD& Hud,int W,int H)
     using namespace Biosphere;
     using namespace Illumination;
     if(W<1||H<1||!Migration)return;
+    if(WolfLens){DrawWolf(Hud,W,H);return;}
     if(PackHistory){DrawFamily(Hud,W,H);return;}
     if(DayWatch){DrawFirstDay(Hud,W,H);return;}
     if(PatientSlot>=0&&Migration->Tracks.IsValidIndex(Follow)){DrawBodyBook(Hud,W,H);return;}
@@ -721,7 +836,7 @@ void AGenesis::DrawAtlas(AHearthHUD& Hud,int W,int H)
     UI.Text(Detail,Left+21,Y+54,17,Ivory,0,451);
     if(Progress>=0)UI.Bar(Left+21,Y+75,451,float(Progress),Aqua);
     UI.Dock({{TEXT("O"),TEXT("Layers")},{TEXT("Y"),TEXT("Follow")},{TEXT("X"),TEXT("Next herd")},{TEXT("Up"),TEXT("Villages")},
-        {TEXT("C"),PackView?TEXT("Herd"):TEXT("Wolves")},{TEXT("U"),TEXT("Year")},{TEXT("F6"),TEXT("Ice age")},{TEXT("F7"),TEXT("Thaw")},{TEXT("Enter"),TEXT("Body")},
+        {TEXT("C"),PackView?TEXT("Herd"):TEXT("Wolves")},{Follow>=0&&LiveRanges?TEXT("L"):TEXT("F7"),Follow>=0&&LiveRanges?TEXT("Wolf family"):TEXT("Thaw")},{TEXT("U"),TEXT("Year")},{TEXT("F6"),TEXT("Ice age")},{TEXT("Enter"),TEXT("Body")},
         {TEXT("F"),TEXT("Release")},{TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},
         {TEXT("J"),TimeRate<0?TEXT("Forward"):TEXT("Rewind")},{TEXT("R"),TEXT("First day")}});
 }

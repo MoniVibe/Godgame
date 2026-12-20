@@ -1442,9 +1442,13 @@ void AGenesis::RenderMigration()
                 if(Depth+4.<View*.51)continue;
                 const double Year=Poses[ActiveWorld].YearDays;
                 const auto* Kid=Wolf||Actor||Range?nullptr:Route.Child(Id,SystemDays,Year);
-                const float Young=Actor?float(Id==FFirstDay::Calf):Kid?1.-FMath::SmoothStep(0.,FamilyRules.MatureYears,(SystemDays-Kid->Born)/Year):
+                const bool LiveWolf=Wolf&&!Actor&&!Range&&!H.Shore&&!Branch&&Route.Life.Wolves.IsValidIndex(Id-Route.Members);
+                const bool SelectedWolf=LiveWolf&&WolfLens&&Migration->Tracks.IsValidIndex(Follow)&&
+                    &Route==&Migration->Tracks[Follow]&&Id-Route.Members==FollowedWolfSlot();
+                const float Young=LiveWolf?1.f-FMath::Clamp(float(Route.Life.Step-Route.Life.Wolves[Id-Route.Members].Born)/Pasture.AdultSteps,0.f,1.f):
+                    Actor?float(Id==FFirstDay::Calf):Kid?1.-FMath::SmoothStep(0.,FamilyRules.MatureYears,(SystemDays-Kid->Born)/Year):
                     !Wolf&&Size<RangeRules.CrownSize?1.f:0.f;
-                if(AnimalSkin::HerdSkins().Draw(*this,Actor?Id<=FFirstDay::Dam:PatientSlot==Id,Batch,A,Health,Actor,A.Position-Foot,X,Y,Z,View,Young,AnimalSkin::Express(A,Route,Kid,Diet,Hide,Young,Range?(Wolf?Range->Ruff:Range->Fur):-1.f),HerdReview)){
+                if(AnimalSkin::HerdSkins().Draw(*this,Actor?Id<=FFirstDay::Dam:PatientSlot==Id||SelectedWolf,Batch,A,Health,Actor,A.Position-Foot,X,Y,Z,View,Young,AnimalSkin::Express(A,Route,Kid,Diet,Hide,Young,Range?(Wolf?Range->Ruff:Range->Fur):-1.f),HerdReview)){
                     ++HerdDrawn;
                     if(!ReducedMotion&&View<16.&&Tracks.Num()<16)
                         Tracks.Add(FTrack{A.Position-Foot,X});

@@ -394,8 +394,8 @@ struct FHerdSkins
         using Biosphere::EAct;
         const bool Down=Actor&&(Actor->Trauma.State()>=Biosphere::EAwareness::Unconscious||Actor->Act==EAct::Dead);
         const bool Eating=Actor&&((Actor->Act==EAct::Graze&&Actor->Speed==0&&Actor->Head>.5)||Actor->Act==EAct::Nurse||Actor->Act==EAct::Feed);
-        const double Alarm=Actor?FMath::Clamp(FMath::Max(Actor->Alarm,Actor->Opponent>=0?1.:0.),0.,1.):1.-Body.Walk;
-        const double Effort=Actor?FMath::Min(1.,Actor->Speed*.4):.26+.74*(1.-Body.Walk);
+        const double Alarm=Actor?FMath::Clamp(FMath::Max(Actor->Alarm,Actor->Opponent>=0?1.:0.),0.,1.):A.Warning!=Biosphere::EWarning::None?1.:1.-Body.Walk;
+        const double Effort=Actor?FMath::Min(1.,Actor->Speed*.4):A.Fleeing?1.:.26+.74*(1.-Body.Walk);
         auto Expression=FExpression::Pose(Actor?World.DayWatch->Seconds:A.Stride/(2.*UE_DOUBLE_PI),A.Id,
             Alarm,Effort,Eating,Actor&&Actor->Act==EAct::Rest,Down||Body.Expired,World.ReducedMotion);
         if(Actor&&!Down&&Actor->Opponent>=0&&!World.ReducedMotion)

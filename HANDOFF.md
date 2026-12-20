@@ -212,11 +212,11 @@ About 0.72 ms a day for 10,000 villagers on all 23 workers (budget 1.5) and 6.02
 
 ## 7. What to do next, in order
 
-**Codex checkpoint, 2026-12-20.** The numbered briefs below record the starting state at `98c0a1e`. The lane changes are local and separate.
+**Codex checkpoint, 2026-12-20.** The numbered briefs below record the starting state at `98c0a1e`. Villager performance and wolf persistence are together on main at `3d21bfb`. The first combined check passed all 17 Genesis checks including FaunaCost, FirstLight, the five-year controls and the 50 wolf histories. Villagers took 5.5198 ms per day on one worker. The two notes below describe the preceding separate checks.
 
 - Villagers, item 1, passed all 16 Genesis tests in `Godgame`. The one-worker day fell from 6.2495–6.4176 ms to 5.4599–5.5786 ms across the three final runs. Wrong and avoidance deadlines, shared hunger and search checks, filtering memory tilts and single-pass SoulSketcher ranking preserve the dice stream. Both five-year comparisons reproduced all 71 logged rows, and 35/35 replays agreed. Fixed person size is 228/256 bytes. See the README for intermediate misses under variable load. Keep the timing limits and repeat after integration.
 - Animals, item 2, passed in `Godgame-fauna`. No combination survived the original food rules. With revised pasture and feeding, Haven had wolves on 2/32 ranges after 100 years without either pack change, 8 with movement, 4 with breeding pairs and 23 with both. Four fresh draws ended at 24, 21, 21 and 22. At year 300 the original draw still had 217 wolves on 21 ranges. Removing every wolf left zero and elk rose from 6,958 to 12,927 before falling to 5,925. The fauna README records the settings, a migrant's family, costs and limitations.
-- Before moving to item 3, integrate both branches under the existing custody arrangement and rerun both maps and FaunaCost together. FirstLight passed on both branches. In the fauna checkout a malformed-input fixture initially matched two identical values. The scoped tests for elk and wolf each passed on recheck, as did RangeContinuity. That checkout still contains the old FolkMind code, over budget at 6.1046 and 6.1486 ms. The close view and packaged player are untouched.
+- The owner's close view request starts with following a real wolf and its descendants. See README “Following a wolf and its family” and the new standing test `Godgame.Genesis.WolfLens`. GRA6 reads older save formats. Earlier omissions are flagged and no dead wolf is replaced by whoever occupies its slot. Migration uses the day encounter's arc, hearing, flight and neighbour alarm rules. The detailed encounter retains cover and sustained pursuit. Next review the camera and herd spacing in play, then carry on with the village close view in item 3. Standalone packages still need rebuilding.
 
 Each item is one brief to one builder in one lane, with a control folder and a standing test. The first three are small and can run at once, one per lane.
 
@@ -296,12 +296,16 @@ Reporting to him:
 
 ## 10. Git
 
+The owner explicitly gave Codex full Godgame custody including merges and pushes on 2026-12-20. The exception below applies to this project.
+
 - The workspace rule (`C:\dev\AGENTS.md`): the owner does not do git. An agent commits on the branch of the lane it works in. Merging to `main`, pushing, and creating or removing branches and worktrees belong to the main Claude session unless the owner tells you, in his own words, that custody includes them.
 - If he does, keep these safety rules: fetch before push; never force-push or rewrite pushed history; never `reset --hard`, `clean`, `checkout --` or `stash drop` over uncommitted work; stage by explicit path, never `git add -A`; before a merge, branch switch or worktree removal, snapshot uncommitted work to a `backup/wip-<date>` branch; before deleting a branch prove it is merged (`git log main..<branch>` empty).
 - One branch per step, named for the step. Commit at every point that builds.
 - Existing branches, all fully merged into `main`: `claude/folk-rolls-20261219` (checked out in the villagers' checkout), `claude/fauna-souls-20261219` (animals' checkout), `claude/folk-history-20261219` (view checkout), `claude/folk-change-20261219`, `claude/folk-soulview-20261219`. `backup/wip-mind-20261219` and `backup/wip-house-20261219` are superseded snapshots. None has been deleted; deleting is not required.
 
 ## 11. Custody log
+
+- 2026-12-20. Godgame merge and push authority transferred to Codex. Joined performance and wolf persistence, then extended close observation to a migrant's family and local herd alarm. Star Survivors was a read-only visual reference.
 
 Add a dated line when a lane changes hands.
 

@@ -67,6 +67,22 @@ struct FForagingLaw
     double BandSlope=.0045; // tangent of the vertical angle per stripe
 };
 inline constexpr FForagingLaw Foraging{};
+// Geometry shared by the travelling herd and the detailed encounter. Obstacles
+// and cover can further shorten sight in a surveyed patch.
+inline bool InSightArc(double Gap,double ForwardM,double ArcDeg)
+{
+    return Gap<=NurseryLaw.ContactM||ForwardM>=Gap*FMath::Cos(FMath::DegreesToRadians(ArcDeg*.5));
+}
+inline double HearingDistance(double SpeedMps,double Conceal=0.,double Hearing=0.)
+{
+    return SpeedMps>0?(NurseryLaw.HearingM+SpeedMps*NurseryLaw.NoisePerMps)*
+        (1.-Foraging.NoiseCut*Conceal)*(1.+Hearing*FocusLaw.RangeGain):0.;
+}
+inline double FlightDistance(const FSoul& Soul,bool Small,bool Pursued)
+{
+    if(!Small&&Pursued)return NurseryLaw.AlertM;
+    return FMath::Lerp(Small?Foraging.SmallDangerM:NurseryLaw.ThreatM,NurseryLaw.AlertM,Caution(Soul));
+}
 inline double EncounterScale(const FAnimal& Animal)
 {
     return (Animal.Hunter?Foraging.HunterScale:Foraging.GrazerScale)*

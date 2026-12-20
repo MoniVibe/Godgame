@@ -22,6 +22,9 @@ struct FRangeRules
     double MinSeparationKm=490,MinLengthKm=720,CheckSpacingKm=2,MinElevM=38,PassM=2400;
     double DispersalKm=1200.; // longest direct overland leg a new adult may travel in one year
     double TrailWidthM=48,SpacingM=4.3,PackDistanceM=17,PackLagDays=.002;
+    double SwayPerStride=.046,TrailFraction=.12; // lateral cycle and retained share of migration lag
+    double RankM=3.2,FlankM=6.,FanM=1.6,WanderM=.65; // pack spacing and lateral variation
+    double ApproachM=4.2,BufferM=3.,AlarmTurn=.62; // approach at the tail, extra clearance, steering fraction
     int Columns=11,MinMembers=150,MaxMembers=296,PackSize=6,PackCount=2;
     double CrownSize=.79; // minimum adult scale; a smaller herd member reads as young
     // Antlers follow the body: an adult bull elk carries them (FRangeAnimal::Male).
@@ -297,10 +300,27 @@ struct FCrossing
     float Thrift(int Slot,const FRangeCensus& Census,double Day,double Year) const;
     FVitalBody Health(int Slot,double Day,double YearDays) const;
     FTraveller Member(const AGenesis& P,const FPassage& Herd,int Id) const;
+private:
+    FTraveller March(const AGenesis& P,const FPassage& Herd,int Id) const;
+    void SpaceHerd(const AGenesis& P,const FPassage& Herd) const;
+public:
     double Length() const {return Metres.Last();}
     FVector At(double Distance) const;
     double Progress(const AGenesis& P,double Day) const;
     double SpeedMPerDay(const AGenesis& P,double Day) const;
+};
+enum class EWarning:uint8 { None,Seen,Heard,Relay };
+struct FTraveller
+{
+    FVector Position,Forward;
+    double Scale,Stride;
+    int Id;
+    bool Wolf;
+    float Thrift=0;
+    bool Crowned=false; // antlers, from the stored animal (FRangeRules::Antlered)
+    EWarning Warning=EWarning::None;
+    bool Fleeing=false;
+    int Source=INDEX_NONE; // direct wolf slot, or the elk that gave the warning
 };
 struct FPassage
 {
@@ -310,16 +330,8 @@ struct FPassage
     double PackLagM;
     bool Shore=false;
     FRangeCensus Census{};
-
-};
-struct FTraveller
-{
-    FVector Position,Forward;
-    double Scale,Stride;
-    int Id;
-    bool Wolf;
-    float Thrift=0;
-    bool Crowned=false; // antlers, from the stored animal (FRangeRules::Antlered)
+    // Only expand a passage when someone asks for an individual.
+    mutable TArray<FTraveller> Travellers{};
 };
 // An individual a village could reach: where it is in the range records and
 // how far from the asking place, in metres along the chord.

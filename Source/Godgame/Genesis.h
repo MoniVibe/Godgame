@@ -16,6 +16,7 @@
 #include "Genesis.generated.h"
 
 namespace Nursery {struct FSession;}
+namespace Biosphere {struct FWolfLens;}
 namespace Biosphere {struct FPackHistory;struct FFolkMap;struct FFolkNear;struct FFolkNearFit;struct FFolkNearEye;}
 namespace Coast {struct FPatch;}
 class ACameraActor;
@@ -269,6 +270,13 @@ public:
     void DrawBodyBook(AHearthHUD& Hud,int W,int H);
     double MarchTime=0;
     bool Descending=false,AnnualView=false,PackView=false;
+    TSharedPtr<Biosphere::FWolfLens> WolfLens;
+    bool WatchWolf(uint64 BirthKey=0);
+    bool WolfAction(FKey Input);
+    void TickWolf(APlayerController& PC,float Dt);
+    void ResolveWolf();
+    void DrawWolf(AHearthHUD& Hud,int W,int H);
+    int FollowedWolfSlot() const;
     void WatchYear();
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> Migrants;
     UPROPERTY(Transient) TArray<TObjectPtr<UStaticMesh>> WalkFrames;

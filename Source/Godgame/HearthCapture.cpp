@@ -6,6 +6,7 @@
 #include "FolkNear.h"
 #include "Winter.h"
 #include "PackHistory.h"
+#include "WolfLens.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "DayZero.h"
 #include "Engine/Engine.h"
@@ -1024,6 +1025,37 @@ public:
                     if(Polar)Sky.MagneticPole=Up*Sky.OvalSin+North*FMath::Sqrt(FMath::Max(0.,1.-FMath::Square(Sky.OvalSin)));
                 }
                 World->Refresh();
+            }else if(Watch==TEXT("wolfkin")){
+                if(Frame==-WarmupFrames){
+                    World->LiveRanges=true;
+                    if(!World->WatchMigration()){Test->AddError(TEXT("No live migration"));return true;}
+                    int Years=0;uint32 Home=0,Native=0;
+                    FParse::Value(FCommandLine::Get(),TEXT("RangeYears="),Years);
+                    FParse::Value(FCommandLine::Get(),TEXT("WolfHome="),Home);
+                    FParse::Value(FCommandLine::Get(),TEXT("WolfNative="),Native);
+                    const auto& Map=*World->Migration;
+                    World->SetDay(Map.Epoch+Map.Year*FMath::Clamp(Years,0,50),true);
+                    if(!World->WatchWolf((uint64(Home)<<32)|Native)){Test->AddError(TEXT("No matching wolf record"));return true;}
+                    int Kin=0;
+                    if(FParse::Value(FCommandLine::Get(),TEXT("WolfKin="),Kin)){
+                        if(Kin<0){World->WolfAction(EKeys::Tab);Kin=-Kin;}
+                        if(Kin<1||Kin>World->WolfLens->List().Num()){Test->AddError(TEXT("Missing relative"));return true;}
+                        for(int K=1;K<Kin;K++)World->WolfAction(EKeys::Down);
+                        if(!World->WolfAction(EKeys::Enter)){Test->AddError(TEXT("Could not follow relative"));return true;}
+                    }
+                    if(FParse::Param(FCommandLine::Get(),TEXT("WolfDaylight"))&&!World->WolfAction(EKeys::T)){
+                        Test->AddError(TEXT("No daylight for this wolf"));return true;
+                    }
+                    World->ClockPaused=Frames==1;
+                }
+                if(Frame>0){World->TickDay(1.f/FramesPerSecond);World->TickEcology(1./FramesPerSecond);}
+                World->TrackMigration(-1);World->Refresh();
+                if(Frame==0||Frame==Frames-1){
+                    const auto& Lens=*World->WolfLens;
+                    const auto& S=Lens.Wolf;
+                    UE_LOG(LogTemp,Display,TEXT("WolfLens frame=%d birth=%u/%u range=%d home=%d slot=%d local=%d step=%d children=%d living=%d died=%d"),
+                        Frame,uint32(S.Key>>32),uint32(S.Key),S.Track+1,S.Home+1,S.Slot,S.LocalId,Lens.Step,Lens.Children.Num(),Lens.Living.Num(),S.Died);
+                }
             }else if(Watch==TEXT("anatomy")||Watch==TEXT("migration")||Watch==TEXT("year")||Watch==TEXT("wolves")||Watch==TEXT("biomes")||Watch==TEXT("minerals")||Watch==TEXT("population")){
                 if(Frame==-WarmupFrames){
                     if(Watch==TEXT("year"))World->LiveRanges=true;
