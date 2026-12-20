@@ -10,7 +10,7 @@ struct FTrailHabitat
     static constexpr int Patches=Across*Along;
     double BrowseShare=.61,SeasonSpread=.75; // share of a full browse, seasonal fraction either side
     double DenPrey=11.; // grazer signs per hunting household for full reproductive investment
-    double EdgeScreen=.76; // fraction of sight range lost in sheltered margins
+    double EdgeScreen=.88; // fraction of sight range lost in sheltered margins
     double DenHerdShare=1.35; // herd relative to initial pasture demand needed for a new wolf den
     double SettleShare=.15; // fraction of a full trip spent establishing a new home
     double BuildGain=.28,StrideGain=.13; // fractional advantage at either habitat extreme

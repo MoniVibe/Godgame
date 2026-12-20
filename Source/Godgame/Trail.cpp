@@ -88,11 +88,13 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
         B.Velocity=Ray.GetSafeNormal()*SmallSprint(Size[J],Prey.Hunter,Prey.Stride)*(1.-Prey.Damage);
         B.StartS=When;B.Fleeing=true;B.Target=INDEX_NONE;
     };
-    TArray<double,TInlineAllocator<64>> Visibility;
-    Visibility.SetNumUninitialized(Count);
+    struct FShelter{double Sight2,Screen;};
+    TArray<FShelter,TInlineAllocator<96>> Shelter;
+    Shelter.SetNumUninitialized(Count);
     for(int J=0;J<Count;++J){
         const double Edge=FMath::Max(0.,-TrailHabitat.Exposure(TrailHabitat.Patch(Moves[J].Start)));
-        Visibility[J]=FMath::Square(N.WatchM*(1.-TrailHabitat.EdgeScreen*Edge));
+        const double Screen=TrailHabitat.EdgeScreen*Edge;
+        Shelter[J]={FMath::Square(N.WatchM*(1.-Screen)),Screen};
     }
     auto Search=[&](int I,double Body,double Food,double Pace){
         auto& M=Moves[I];
@@ -111,7 +113,10 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
                 (!B.Fleeing||D<B.Until)){
                 Flight(J,Ray,0.);B.Until=D;
             }
-            if((Ray.SizeSquared()>Visibility[J]||!InSightArc(D,Ray.X,N.WolfArc))&&D>HearingDistance(R.WalkMps))continue;
+            // The listener hears the quarry, not the marching herd. A still
+            // animal under cover gives away no footsteps until it bolts.
+            if((Ray.SizeSquared()>Shelter[J].Sight2||!InSightArc(D,Ray.X,N.WolfArc))&&
+                D>HearingDistance(B.Velocity.Size(),Shelter[J].Screen))continue;
             const double Score=MealScore(Food,N.Meat*Size[J]+Small[J].Food,D,Size[J],Jaw,1.-Small[J].Damage);
             if(Score>Best){Best=Score;M.Target=J;}
         }
