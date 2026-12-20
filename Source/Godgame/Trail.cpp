@@ -83,10 +83,14 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
     }
     // Resolve alarm first. A small hunter that must evade a larger
     // predator cannot spend the same wind pursuing a grazer.
+    auto Burst=[](double Pace,const FRangeAnimal& A){
+        const double Condition=(1.-A.Damage)/DietLaw.Load(A.Gut);
+        return (Pace-OpenGait.AccelerationLoss(Pace))*Condition;
+    };
     auto Flight=[&](int J,FVector2D Ray,double When){
         auto& B=Moves[J];
         const auto& Prey=Small[J];
-        B.Velocity=Ray.GetSafeNormal()*SmallSprint(Size[J],Prey.Hunter,Prey.Stride)*(1.-Prey.Damage);
+        B.Velocity=Ray.GetSafeNormal()*Burst(SmallSprint(Size[J],Prey.Hunter,Prey.Stride),Prey);
         B.StartS=When;B.Fleeing=true;B.Target=INDEX_NONE;
     };
     auto Search=[&](int I,double Body,double Food,double Pace){
@@ -119,10 +123,10 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
     for(int K=0;K<Hunting;K++){
         const int J=Order[K];
         const auto& W=L.Wolves[J];
-        Search(Count+J,PackBuild(L,J),1.-L.Hunger(W),TrailLaw.TrailBurstMps*(1.-W.Damage));
+        Search(Count+J,PackBuild(L,J),1.-L.Hunger(W),Burst(TrailLaw.TrailBurstMps,W));
     }
     auto Speed=[&](int I){
-        return I<Count?SmallSprint(Size[I],true,Small[I].Stride)*(1.-Small[I].Damage):TrailLaw.TrailBurstMps*(1.-L.Wolves[I-Count].Damage);
+        return I<Count?Burst(SmallSprint(Size[I],true,Small[I].Stride),Small[I]):Burst(TrailLaw.TrailBurstMps,L.Wolves[I-Count]);
     };
     for(int I=0;I<Count;I++){
         const auto& A=Small[I];

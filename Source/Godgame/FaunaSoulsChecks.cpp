@@ -25,10 +25,10 @@ TArray<uint8> Archive(FRangeMap& M)
     return TArray<uint8>(Out);
 }
 // Compatibility fixtures for unmarked ranges, before persistent trail wildlife.
-TArray<uint8> EarlierRange(FRangeMap& M,bool Travel,bool Line=false,bool Mixed=false,bool Families=false,bool Experience=false,bool Habitat=false)
+TArray<uint8> EarlierRange(FRangeMap& M,bool Travel,bool Line=false,bool Mixed=false,bool Families=false,bool Experience=false,bool Habitat=false,bool Diet=false)
 {
     FBufferArchive Out;
-    uint32 Tag=Habitat?0x47524141:Experience?0x47524139:Families?0x47524138:Mixed?0x47524137:Line?0x47524136:Travel?0x47524135:0x47524134;
+    uint32 Tag=Diet?0x47524142:Habitat?0x47524141:Experience?0x47524139:Families?0x47524138:Mixed?0x47524137:Line?0x47524136:Travel?0x47524135:0x47524134;
     int N=M.Tracks.Num(),None=0;
     Out<<Tag<<M.Seed<<M.Age<<M.Star<<M.Epoch<<M.Through<<M.Year<<N;
     for(auto& C:M.Tracks){
@@ -51,6 +51,11 @@ TArray<uint8> EarlierRange(FRangeMap& M,bool Travel,bool Line=false,bool Mixed=f
         if(Habitat){
             Out<<L.Trail.Arrivals<<L.Trail.Departures<<L.Trail.Season;
             for(auto& A:L.Trail.Small)Out<<A.BirthRoute<<A.BirthId<<A.BirthParent;
+        }
+        if(Diet){
+            Out<<L.Trail.Litter<<L.Trail.Recycled;
+            for(auto& A:L.Trail.Small)Out<<A.Gut;
+            for(auto* Group:{&L.Elk,&L.Wolves})for(auto& A:*Group)Out<<A.Gut;
         }
         Out<<None<<None;
     }
@@ -237,6 +242,10 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
             // Older records cannot describe crossings by small residents.
             auto Local=Fresh;
             Local.Graze(Local.Epoch+Local.Year/Rules.StepsPerYear);
+            const auto DietBytes=EarlierRange(Monthly,true,true,true,true,true,true,true);
+            if(!TestTrue(TEXT("GRAB restores the last pre-savanna diet and residents"),
+                FFileHelper::SaveArrayToFile(DietBytes,*Imported.File)&&Imported.Restore()&&
+                EarlierRange(Imported,true,true,true,true,true,true,true)==DietBytes))return false;
             const auto Habitat=EarlierRange(Monthly,true,true,true,true,true,true);
             if(!TestTrue(TEXT("GRAA restores geography before digestive inheritance"),
                 FFileHelper::SaveArrayToFile(Habitat,*Imported.File)&&Imported.Restore()&&

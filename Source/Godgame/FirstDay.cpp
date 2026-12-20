@@ -597,7 +597,8 @@ void FFirstDay::Step(double Sun)
         }
         const double Saving=Sprint&&A.Wind<FocusLaw.LowWind&&!A.Busy()?
             FocusLaw.WindSaving*A.Focus.Spend(EEffort::Endurance,Dt*FocusLaw.TravelPerS,Fuel):0.;
-        const double Rated=LiveRange&&!A.Local()?(Hunter(I)?SightLaw.PursuitMps:SightLaw.FlightMps):R.Stalk;
+        const double Rated=A.Local()?(Hunter(I)?OpenGait.HunterMps:OpenGait.EscapeMps):
+            LiveRange?(Hunter(I)?SightLaw.PursuitMps:SightLaw.FlightMps):R.Stalk;
         const double Effort=FMath::Max(0.,(A.LastSpeed-R.Walk)/(Rated-R.Walk));
         const double WindRate=Sprint?-(1.-Saving)*Effort/R.WindS:A.Act==EAct::Carry?0.:Recovery/R.RestS;
         A.Wind=FMath::Clamp(A.Wind+Dt*WindRate,0.,1.);
