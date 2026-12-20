@@ -1,6 +1,7 @@
 #include "DayZero.h"
 #include "Winter.h"
 #include "FirstDay.h"
+#include "WolfLens.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/World.h"
@@ -187,6 +188,7 @@ void AGenesis::TickDay(float Dt)
         const double Previous=States[ActiveWorld].StrikeNumber;
         double Rate=FMath::Abs(SolarWorlds[ActiveWorld].SpinHours)/(24.*RotationSeconds);
         if(AnnualView)Rate=Poses[ActiveWorld].YearDays/Biosphere::RangeRules.YearSeconds;
+        else if(WolfLens)Rate=Biosphere::WolfViewLaw.SecondsPerRealSecond[WolfLens->RateIndex]/Biosphere::TrailLaw.SecondsPerDay;
         else if(Follow>=0&&Migration){
             const auto H=Migration->Locate(*this,Follow);
             const double GroundRate=Biosphere::RangeRules.GroundRate(H.Speed);
