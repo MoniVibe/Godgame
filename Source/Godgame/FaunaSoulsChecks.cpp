@@ -24,6 +24,28 @@ TArray<uint8> Archive(FRangeMap& M)
     for(auto& C:M.Tracks)Out<<C.Life;
     return TArray<uint8>(Out);
 }
+// Compatibility fixtures for unmarked ranges. The last two formats saved
+// exactly these fields. Their animals and departures come from a real run.
+TArray<uint8> EarlierRange(FRangeMap& M,bool Travel)
+{
+    FBufferArchive Out;
+    uint32 Tag=Travel?0x47524135:0x47524134;
+    int N=M.Tracks.Num(),None=0;
+    Out<<Tag<<M.Seed<<M.Age<<M.Star<<M.Epoch<<M.Through<<M.Year<<N;
+    for(auto& C:M.Tracks){
+        auto& L=C.Life;
+        Out<<C.Key<<L.Founders<<L.Step<<L.Next<<L.Calves<<L.Pups<<L.Hunted<<L.Starved<<L.Lost<<L.PackLost
+           <<L.Taken<<L.PackTaken<<L.Grass<<L.Rations<<L.LocalFood;
+        if(Travel){
+            int Visitors=L.Abroad.Num();
+            Out<<L.Arrived<<L.Departed<<Visitors;
+            for(auto& A:L.Abroad)Out<<A.Local<<A.Native<<A.Home;
+        }
+        Out<<L.Elk<<L.Wolves<<L.Dead<<None<<None;
+    }
+    uint32 Sum=FCrc::MemCrc32(Out.GetData(),Out.Num());Out<<Sum;
+    return TArray<uint8>(Out);
+}
 int Count(const FRangeMap& M,bool Pack)
 {
     int Total=0;
@@ -197,6 +219,39 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
             Monthly.File=Restored.File=File;
             Loaded=Monthly.Save()&&Restored.Restore();
             if(!TestTrue(TEXT("A dispersed wolf can be saved and restored"),Loaded))return false;
+            // Recover the same live roster from a GRA5 file that has
+            // neither closed lives nor arrival dates. Missing facts stay missing.
+            auto Imported=Fresh;
+            Imported.File=FPaths::GetPath(File)/TEXT("Previous.bin");
+            const auto Bytes=EarlierRange(Monthly,true);
+            if(!TestTrue(TEXT("Load old arrivals without inventing their past"),
+                FFileHelper::SaveArrayToFile(Bytes,*Imported.File)&&Imported.Restore()&&Imported.WolfHistoryPartial()&&
+                EarlierRange(Imported,true)==Bytes))return false;
+            bool Crossed=false;
+            for(int T=0;T<Monthly.Tracks.Num();T++){
+                const auto& L=Monthly.Tracks[T].Life;
+                if(L.Abroad.IsEmpty())continue;
+                const auto& Arrival=L.Abroad[0];
+                const int Slot=L.Index(true,Arrival.Local);
+                const uint64 Key=Monthly.WolfKey(T,Slot);
+                FWolfStory Live,Earlier,Dead;
+                auto Taken=Monthly;
+                Crossed=Monthly.WolfStory(Key,Live)&&Live.Moved==Tick&&Live.Track==T&&Live.Home!=T&&Live.Slot==Slot&&
+                    Before.WolfKey(Live.Home,Before.Tracks[Live.Home].Life.Index(true,Arrival.Native))==Key&&
+                    Imported.WolfStory(Key,Earlier)&&Earlier.Moved==INDEX_NONE&&Earlier.Track==T&&
+                    Taken.Take(T,true,Live.LocalId,1)&&!Taken.WolfKey(T,Slot)&&Taken.WolfStory(Key,Dead)&&
+                    Dead.Moved==Tick&&Dead.Died==Tick&&Dead.Cause==ELoss::Taken&&Dead.Slot==INDEX_NONE&&
+                    Live.Mother==Dead.Mother&&Live.Sire==Dead.Sire&&Live.Bold==Dead.Bold&&Live.Male==Dead.Male;
+                break;
+            }
+            TestTrue(TEXT("A first crossing then a death retain the same animal"),Crossed);
+            auto Later=Monthly;
+            for(int Y=1;Y<=4;Y++){
+                Later.Graze(Date+Y*Later.Year);
+                Imported.Graze(Date+Y*Imported.Year);
+            }
+            TestTrue(TEXT("Remembering closed lives leaves the future roster unchanged"),
+                EarlierRange(Imported,true)==EarlierRange(Later,true));
             auto Corrupt=Monthly;
             for(auto& C:Corrupt.Tracks)if(!C.Life.Abroad.IsEmpty()){
                 C.Life.Abroad[0].Home=C.Key;
@@ -210,6 +265,85 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
         TestTrue(TEXT("An arrival cannot name its current route as its birthplace"),CheckedId);
         TestTrue(TEXT("Batched and monthly histories agree across dispersal"),Archive(Jump)==Archive(Monthly));
         TestTrue(TEXT("Resumed movement preserves all records"),Loaded&&Archive(Monthly)==Archive(Restored));
+    }
+
+    // Find a living grandchild with both connecting lives already ended.
+    // Follow the birth keys through reused slots, including after a reload.
+    {
+        static_assert(sizeof(FWolfFate)<=40);
+        auto Line=Fresh,Reload=Fresh;
+        const auto File=FPaths::ProjectSavedDir()/TEXT("Automation")/FGuid::NewGuid().ToString()/TEXT("Line.bin");
+        Line.File=Reload.File=File;
+        if(!TestTrue(TEXT("Write fresh ranges for the compatibility fixture"),Line.Save()))return false;
+        auto Old=EarlierRange(Line,false);
+        if(!TestTrue(TEXT("Read a GRA4 founder roster"),FFileHelper::SaveArrayToFile(Old,*File)&&Reload.Restore()&&
+            !Reload.WolfHistoryPartial()&&Archive(Reload)==Archive(Line)))return false;
+        Line.Graze(Line.Epoch+Line.Year*20);
+        uint64 Root=0,Child=0,Grandchild=0;
+        int Lives=0;
+        bool Unique=true;
+        TSet<uint64> Keys;
+        for(int T=0;T<Line.Tracks.Num();T++){
+            const auto& L=Line.Tracks[T].Life;
+            Lives+=L.WolfFates.Num();
+            for(int I=0;I<L.Wolves.Num();I++){
+                const uint64 Key=Line.WolfKey(T,I);
+                if(!Key)continue;
+                Unique&=!Keys.Contains(Key);
+                Keys.Add(Key);
+                if(Root)continue;
+                FWolfStory Young,Middle,First;
+                if(!Line.WolfStory(Key,Young))continue;
+                for(uint64 M:{Young.Mother,Young.Sire}){
+                    if(!Line.WolfStory(M,Middle)||Middle.Died==INDEX_NONE)continue;
+                    for(uint64 G:{Middle.Mother,Middle.Sire}){
+                        if(!Line.WolfStory(G,First)||First.Died==INDEX_NONE)continue;
+                        Root=G;Child=M;Grandchild=Key;
+                        break;
+                    }
+                    if(Root)break;
+                }
+            }
+        }
+        if(!TestTrue(TEXT("Distinct living keys and a lineage across two deaths"),Unique&&Root&&Child&&Grandchild))return false;
+        TArray<uint64> Kids,Lineage,Resumed;
+        Line.WolfChildren(Root,Kids);
+        Line.WolfDescendants(Root,Lineage);
+        TestTrue(TEXT("Direct children include the dead, living descendants cross both deaths"),
+            Kids.Contains(Child)&&!Lineage.Contains(Child)&&Lineage.Contains(Grandchild));
+        TSet<uint64> Distinct;
+        for(uint64 Key:Lineage){
+            FWolfStory Alive;
+            Unique&=!Distinct.Contains(Key)&&Line.WolfStory(Key,Alive)&&Alive.Died==INDEX_NONE&&
+                Line.WolfKey(Alive.Track,Alive.Slot)==Key;
+            Distinct.Add(Key);
+        }
+        TestTrue(TEXT("Descendants are distinct and refer to the correct live slots"),Unique);
+        if(!TestTrue(TEXT("Closed lives round-trip"),Line.Save()&&Reload.Restore()&&Archive(Reload)==Archive(Line)))return false;
+        Reload.WolfDescendants(Root,Resumed);
+        TestTrue(TEXT("The same descendants remain in order after reload"),Lineage==Resumed);
+        auto Broken=Line;
+        bool Refused=false;
+        for(auto& C:Broken.Tracks)if(!C.Life.WolfFates.IsEmpty()){
+            C.Life.WolfFates[0].Identity.Local=C.Life.Next;
+            Refused=!Broken.Save();
+            break;
+        }
+        TestTrue(TEXT("Refuse a bad history without overwriting a valid one"),
+            Refused&&Reload.Restore()&&Archive(Reload)==Archive(Line));
+        UE_LOG(LogTemp,Display,TEXT("WolfLine year=20 closed=%d bytesPerRecord=%d children=%d livingDescendants=%d saveBytes=%lld"),
+            Lives,int(sizeof(FWolfFate)),Kids.Num(),Lineage.Num(),IFileManager::Get().FileSize(*File));
+        // Let actual births and losses fill the archive. No artificial deaths.
+        for(int Y=40;Y<=1200&&!Line.WolfHistoryPartial();Y+=20)Line.Graze(Line.Epoch+Line.Year*Y);
+        int Peak=0,Omitted=0;
+        for(const auto& C:Line.Tracks){
+            Peak=FMath::Max(Peak,C.Life.WolfFates.Num());
+            Omitted+=C.Life.EarlierWolves;
+        }
+        TestTrue(TEXT("The record limit is explicit and survives another reload"),
+            Peak==HuntLaw.WolfRecords&&Omitted>0&&Line.Save()&&Reload.Restore()&&Reload.WolfHistoryPartial()&&Archive(Reload)==Archive(Line));
+        UE_LOG(LogTemp,Display,TEXT("WolfLine retention step=%d maxRecords=%d omitted=%d saveBytes=%lld"),
+            Line.Tracks[0].Life.Step,Peak,Omitted,IFileManager::Get().FileSize(*File));
     }
 
     // b and d. Twenty years of the far-away range with every hunt noted.

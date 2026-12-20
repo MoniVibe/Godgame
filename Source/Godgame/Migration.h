@@ -170,6 +170,7 @@ struct FHuntLaw
     float VictimWound=.3f;         // damage dealt to it
     float HealPerStep=.08f;        // damage healed per step
     double HungerPerLean=.25;      // hunger per unfed step, on top of the share of the pack's food missing
+    int WolfRecords=1024;         // complete wolf lives retained per range in addition to the living
     int LedgerSize=128;            // deaths kept per range, newest last
 };
 inline constexpr FHuntLaw HuntLaw{};
@@ -215,12 +216,38 @@ struct FNatalTrail
 {
     int Local=0,Native=0;
     uint32 Home=0;
-    friend FArchive& operator<<(FArchive& Ar,FNatalTrail& A){return Ar<<A.Local<<A.Native<<A.Home;}
+    int Moved=INDEX_NONE; // grazing step, unknown on a GRA5 import
+    friend FArchive& operator<<(FArchive& Ar,FNatalTrail& A){return Ar<<A.Local<<A.Native<<A.Home<<A.Moved;}
+};
+// Birth facts stay on the live animal. On death a single compact record
+// replaces it for ancestry queries. Native==0 denotes a local lifetime.
+struct FWolfFate
+{
+    FNatalTrail Identity;
+    int Parent=0,Sire=0,Born=0,Died=0;
+    int16 Bold=0;
+    bool Male=false;
+    ELoss Cause=ELoss::None;
+    friend FArchive& operator<<(FArchive& Ar,FWolfFate& A){
+        return Ar<<A.Identity<<A.Parent<<A.Sire<<A.Born<<A.Died<<A.Bold<<A.Male<<A.Cause;
+    }
+};
+// Query result only. Birth keys combine the natal route key and native ID.
+// Home and Track are survey indices. Slot indexes Life.Wolves only while alive.
+struct FWolfStory
+{
+    uint64 Key=0,Mother=0,Sire=0;
+    int Home=INDEX_NONE,Track=INDEX_NONE,Slot=INDEX_NONE,LocalId=0;
+    int Born=0,Moved=INDEX_NONE,Died=INDEX_NONE,Bold=0;
+    bool Male=false;
+    ELoss Cause=ELoss::None;
 };
 struct FRangeLife
 {
     int Arrived=0,Departed=0;
     TArray<FNatalTrail> Abroad; // living wolves from other trails only
+    TArray<FWolfFate> WolfFates; // newest last, independent of slot reuse
+    int EarlierWolves=0; // deaths before an older save was imported, or beyond retention
     TArray<FRangeAnimal> Elk,Wolves;
     int Founders=0,Step=0,Next=1,Calves=0,Pups=0,Hunted=0,Starved=0,Lost=0,PackLost=0,Taken=0,PackTaken=0;
     double Grass=0,Rations=0,LocalFood=0;
@@ -248,6 +275,7 @@ struct FCrossing
     FRangeLife Life;
     int GrazersAlive()const{return Life.Active()?Life.Living():Members;}
     int WolvesAlive()const{return Life.Active()?Life.Living(true):RangeRules.PackSize*RangeRules.PackCount;}
+    uint64 WolfKey(int Slot) const;
     bool Present(int Slot)const{
         if(!Life.Active())return true;
         return Slot<Members?Life.Elk.IsValidIndex(Slot)&&Life.Elk[Slot].Alive():
@@ -320,6 +348,14 @@ struct FRangeMap
     void Graze(double Day,const FPastureLaw& R=Pasture);
     bool Restore();
     bool Save();
+    // Zero means missing. All lookups are read-only and use immutable birth keys.
+    uint64 WolfKey(int Track,int Slot) const;
+    bool WolfStory(uint64 Key,FWolfStory& Out) const;
+    // Direct children include the dead. Descendants are living, nearest generation first.
+    // Within a generation, oldest first with birth key as the tie break.
+    void WolfChildren(uint64 Key,TArray<uint64>& Out) const;
+    void WolfDescendants(uint64 Key,TArray<uint64>& Out) const;
+    bool WolfHistoryPartial() const;
     TSharedPtr<struct FRangeDraft> Draft;
     void Build(const AGenesis& P,bool Incremental=false);
     FPassage Locate(const AGenesis& P,int Index) const;

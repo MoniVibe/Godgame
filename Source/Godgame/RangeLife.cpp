@@ -48,6 +48,132 @@ void FRangeLife::Start(int Count,uint32 Key)
         Wolves.Add(W);
     }
 }
+// Wolf identities follow the animal, never a reusable pack slot. Its birth
+// route and a possible second route both know it by a local number. It may
+// already have bred on its natal trail in the spring that it left.
+static uint64 WolfId(uint32 Route,int Local)
+{
+    return Local>0?(uint64(Route)<<32)|uint32(Local):0;
+}
+static FNatalTrail OriginOf(const FRangeLife& L,int Local)
+{
+    if(const auto* Arrival=L.Abroad.FindByPredicate([&](const auto& A){return A.Local==Local;}))return *Arrival;
+    return {Local};
+}
+static uint64 BirthKey(uint32 Route,const FNatalTrail& A)
+{
+    return A.Native?WolfId(A.Home,A.Native):WolfId(Route,A.Local);
+}
+static FWolfFate LifeOf(const FRangeLife& L,const FRangeAnimal& A)
+{
+    return {OriginOf(L,A.Id),A.Parent,A.Sire,A.Born,INDEX_NONE,int16(A.Soul[ESoulAxis::Bold]),A.Male};
+}
+uint64 FCrossing::WolfKey(int Slot) const
+{
+    if(!Life.Wolves.IsValidIndex(Slot)||!Life.Wolves[Slot].Alive())return 0;
+    return BirthKey(Key,OriginOf(Life,Life.Wolves[Slot].Id));
+}
+uint64 FRangeMap::WolfKey(int Track,int Slot) const
+{
+    return Tracks.IsValidIndex(Track)?Tracks[Track].WolfKey(Slot):0;
+}
+bool FRangeMap::WolfHistoryPartial() const
+{
+    for(const auto& C:Tracks){
+        const auto& L=C.Life;
+        if(L.EarlierWolves||L.Abroad.ContainsByPredicate([](const auto& A){return A.Moved==INDEX_NONE;})||
+           L.WolfFates.ContainsByPredicate([](const auto& A){return A.Identity.Native&&A.Identity.Moved==INDEX_NONE;}))return true;
+    }
+    return false;
+}
+// Resolve a parent's number as used on the pup's birth route. A wolf that
+// emigrated after breeding has its original number in the pup's record.
+static uint64 ParentKey(const FRangeMap& Map,int Home,int Local)
+{
+    if(!Local)return 0;
+    const auto& C=Map.Tracks[Home];
+    const auto& L=C.Life;
+    for(const auto& A:L.Abroad)if(A.Local==Local)return BirthKey(C.Key,A);
+    for(const auto& A:L.WolfFates)if(A.Identity.Local==Local)return BirthKey(C.Key,A.Identity);
+    const uint64 Key=WolfId(C.Key,Local);
+    if(!L.EarlierWolves||L.Index(true,Local)>=0)return Key;
+    for(const auto& Route:Map.Tracks){
+        for(const auto& A:Route.Life.Abroad)if(A.Home==C.Key&&A.Native==Local)return Key;
+        for(const auto& A:Route.Life.WolfFates)if(A.Identity.Home==C.Key&&A.Identity.Native==Local)return Key;
+    }
+    return 0; // an unavailable record, never a guessed parent
+}
+bool FRangeMap::WolfStory(uint64 Key,FWolfStory& Out) const
+{
+    Out={};
+    if(!Key)return false;
+    const int Home=Tracks.IndexOfByPredicate([&](const auto& C){return C.Key==uint32(Key>>32);});
+    if(Home==INDEX_NONE)return false;
+    auto Read=[&](int Track,int Slot,const FWolfFate& A){
+        Out={Key,ParentKey(*this,Home,A.Parent),ParentKey(*this,Home,A.Sire),Home,Track,Slot,A.Identity.Local,
+             A.Born,A.Identity.Moved,A.Died,A.Bold,A.Male,A.Cause};
+        return true;
+    };
+    // The live roster is small. Only consult the archive after the wolf dies.
+    for(int T=0;T<Tracks.Num();T++){
+        const auto& L=Tracks[T].Life;
+        for(int I=0;I<L.Wolves.Num();I++)if(Tracks[T].WolfKey(I)==Key)return Read(T,I,LifeOf(L,L.Wolves[I]));
+    }
+    for(int T=0;T<Tracks.Num();T++)for(const auto& A:Tracks[T].Life.WolfFates)
+        if(BirthKey(Tracks[T].Key,A.Identity)==Key)return Read(T,INDEX_NONE,A);
+    return false;
+}
+template<typename F>
+static void EachWolf(const TArray<FCrossing>& Routes,F Visit)
+{
+    for(const auto& C:Routes){
+        for(const auto& W:C.Life.Wolves)if(W.Alive())Visit(C,LifeOf(C.Life,W));
+        for(const auto& A:C.Life.WolfFates)Visit(C,A);
+    }
+}
+// Build the reverse links only on demand. Walk both parents and deduplicate
+// by birth identity, including when branches meet again many generations on.
+static void FamilyOf(const FRangeMap& Map,uint64 Key,bool Direct,TArray<uint64>& Out)
+{
+    Out.Reset();
+    FWolfStory Root;
+    if(!Map.WolfStory(Key,Root))return;
+    struct FChild{uint64 Birth,Local;int Born;bool Alive;};
+    const uint64 RootLocal=WolfId(Map.Tracks[Root.Track].Key,Root.LocalId);
+    TMultiMap<uint64,FChild> Links;
+    EachWolf(Map.Tracks,[&](const FCrossing& C,const FWolfFate& A){
+        const uint64 Birth=BirthKey(C.Key,A.Identity);
+        for(int Parent:{A.Parent,A.Sire}){
+            const uint64 Id=WolfId(uint32(Birth>>32),Parent);
+            if(!Id||(Direct&&Id!=Key&&Id!=RootLocal))continue;
+            Links.Add(Id,FChild{Birth,WolfId(C.Key,A.Identity.Local),A.Born,A.Died==INDEX_NONE});
+        }
+    });
+    TSet<uint64> Seen;
+    Seen.Add(Key);
+    TArray<FChild> Generation{{Key,RootLocal,Root.Born,Root.Died==INDEX_NONE}},Next;
+    while(!Generation.IsEmpty()){
+        Next.Reset();
+        auto AddChildren=[&](uint64 Id){
+            for(auto It=Links.CreateConstKeyIterator(Id);It;++It){
+                const auto& A=It.Value();
+                if(Seen.Contains(A.Birth))continue;
+                Seen.Add(A.Birth);
+                Next.Add(A);
+            }
+        };
+        for(const auto& P:Generation){
+            AddChildren(P.Birth);
+            if(P.Birth!=P.Local)AddChildren(P.Local);
+        }
+        Next.Sort([](const auto& A,const auto& B){return A.Born!=B.Born?A.Born<B.Born:A.Birth<B.Birth;});
+        for(const auto& A:Next)if(Direct||A.Alive)Out.Add(A.Birth);
+        if(Direct)break;
+        Swap(Generation,Next);
+    }
+}
+void FRangeMap::WolfChildren(uint64 Key,TArray<uint64>& Out) const{FamilyOf(*this,Key,true,Out);}
+void FRangeMap::WolfDescendants(uint64 Key,TArray<uint64>& Out) const{FamilyOf(*this,Key,false,Out);}
 // Every death goes through here: the ledger, the counters and the marked
 // animal and family records all hear of it with its cause and killer.
 static void Bury(FRangeLife& L,FCrossing& Route,bool Wolf,int Slot,ELoss Cause,int By,double Date)
@@ -57,8 +183,18 @@ static void Bury(FRangeLife& L,FCrossing& Route,bool Wolf,int Slot,ELoss Cause,i
     if(L.Tally)++(Wolf?L.Tally->WolfDeaths:L.Tally->ElkDeaths)[int(Cause)][FHuntTally::Third(A.Soul)];
     L.Dead.Add({A.Id,By,L.Step,Cause,Wolf});
     if(L.Dead.Num()>HuntLaw.LedgerSize)L.Dead.RemoveAt(0,L.Dead.Num()-HuntLaw.LedgerSize,EAllowShrinking::No);
-    if(Wolf&&!L.Abroad.IsEmpty()&&L.Abroad.RemoveAll([&](const auto& Entry){return Entry.Local==A.Id;}))
-        A.Parent=A.Sire=0; // these parent IDs belonged to the natal route
+    if(Wolf){
+        if(L.WolfFates.Num()>=HuntLaw.WolfRecords){
+            L.WolfFates.RemoveAt(0,1,EAllowShrinking::No);
+            ++L.EarlierWolves;
+        }
+        auto& Fate=L.WolfFates.Add_GetRef(LifeOf(L,A));
+        Fate.Died=L.Step;Fate.Cause=Cause;
+        if(Fate.Identity.Native){
+            L.Abroad.RemoveAll([&](const auto& Entry){return Entry.Local==A.Id;});
+            A.Parent=A.Sire=0; // foreign IDs now belong to the completed life
+        }
+    }
     A.Id=0;
     if(Wolf){
         if(Cause==ELoss::Taken)++L.PackTaken;else ++L.PackLost;
@@ -346,6 +482,8 @@ bool FRangeLife::Valid()const
        Calves<0||Pups<0||Hunted<0||Starved<0||Lost<0||PackLost<0||Taken<0||PackTaken<0||
        Arrived<0||Departed<0||Arrived<Abroad.Num()||
        int64(Founders)+Wolves.Num()+Calves+Pups+Arrived+1!=Next||Dead.Num()>HuntLaw.LedgerSize)return false;
+    if(EarlierWolves<0||WolfFates.Num()>HuntLaw.WolfRecords||
+       int64(EarlierWolves)+WolfFates.Num()!=int64(PackLost)+PackTaken)return false;
     TSet<int> Seen,Visitors;
     for(const auto& A:Abroad){
         if(A.Native<=0||Index(true,A.Local)<0||Visitors.Contains(A.Local))return false;
@@ -360,10 +498,19 @@ bool FRangeLife::Valid()const
     }
     for(const auto& D:Dead)
         if(D.Id<=0||D.Id>=Next||Seen.Contains(D.Id)||D.Step<0||D.Step>Step||D.Cause<=ELoss::None||D.Cause>=ELoss::Count)return false;
+    int Last=0;
+    for(const auto& A:WolfFates){
+        const int Local=A.Identity.Local;
+        if(Local<=Founders||Local>=Next||Seen.Contains(Local)||A.Died<Last||A.Died>Step||
+           A.Born<-Pasture.AdultSteps||A.Born>A.Died||A.Bold< -1000||A.Bold>1000||
+           A.Cause<=ELoss::None||A.Cause>=ELoss::Count)return false;
+        Last=A.Died;
+        Seen.Add(Local);
+    }
     return int64(Founders)+Calves-Hunted-Starved-Lost-Taken==Living()&&
         int64(RangeRules.PackCount*RangeRules.PackSize)+Pups+Arrived-Departed-PackLost-PackTaken==Living(true);
 }
-static FArchive& RangeRecord(FArchive& Ar,FRangeLife& L,bool Origins)
+static FArchive& RangeRecord(FArchive& Ar,FRangeLife& L,bool Origins,bool Line)
 {
     Ar<<L.Founders<<L.Step<<L.Next<<L.Calves<<L.Pups<<L.Hunted<<L.Starved<<L.Lost<<L.PackLost<<L.Taken<<L.PackTaken
       <<L.Grass<<L.Rations<<L.LocalFood;
@@ -372,7 +519,10 @@ static FArchive& RangeRecord(FArchive& Ar,FRangeLife& L,bool Origins)
         int Visitors=L.Abroad.Num();Ar<<Visitors;
         if(Visitors<0||Visitors>RangeRules.PackCount*RangeRules.PackSize){Ar.SetError();return Ar;}
         if(Ar.IsLoading())L.Abroad.SetNum(Visitors);
-        for(auto& Entry:L.Abroad)Ar<<Entry;
+        for(auto& Entry:L.Abroad){
+            if(Line)Ar<<Entry;
+            else Ar<<Entry.Local<<Entry.Native<<Entry.Home;
+        }
     }
     for(auto* Group:{&L.Elk,&L.Wolves}){
         int N=Group->Num();Ar<<N;
@@ -384,9 +534,22 @@ static FArchive& RangeRecord(FArchive& Ar,FRangeLife& L,bool Origins)
     if(Deaths<0||Deaths>HuntLaw.LedgerSize){Ar.SetError();return Ar;}
     if(Ar.IsLoading())L.Dead.SetNum(Deaths);
     for(auto& D:L.Dead)Ar<<D;
+    if(Line){
+        int Lives=L.WolfFates.Num();
+        Ar<<L.EarlierWolves<<Lives;
+        if(Lives<0||Lives>HuntLaw.WolfRecords){Ar.SetError();return Ar;}
+        if(Ar.IsLoading())L.WolfFates.SetNum(Lives);
+        for(auto& A:L.WolfFates)Ar<<A;
+    }else{
+        // Older worlds retain every surviving wolf. They never stored full
+        // deaths or dates of dispersal, so don't manufacture these.
+        const int64 Earlier=int64(L.PackLost)+L.PackTaken;
+        if(Earlier<0||Earlier>MAX_int32)Ar.SetError();
+        else L.EarlierWolves=int(Earlier);
+    }
     return Ar;
 }
-FArchive& operator<<(FArchive& Ar,FRangeLife& L){return RangeRecord(Ar,L,true);}
+FArchive& operator<<(FArchive& Ar,FRangeLife& L){return RangeRecord(Ar,L,true,true);}
 void FRangeMap::Settle(double Day,double YearDays)
 {
     if(Year>0||Tracks.IsEmpty()||YearDays<=0)return;
@@ -459,7 +622,7 @@ static void Disperse(FRangeMap& Map,const FPastureLaw& R)
             New=W;
             if(To!=I){
                 New.Id=There.Next++;
-                There.Abroad.Add({New.Id,W.Id,Map.Tracks[I].Key});
+                There.Abroad.Add({New.Id,W.Id,Map.Tracks[I].Key,Home.Step});
                 ++There.Arrived;++Home.Departed;
             }
             else Settled[Empty]=true;
@@ -514,32 +677,74 @@ static bool FamilyRecord(FArchive& Ar,FCrossing& C)
     }
     return !Ar.IsError();
 }
-// Routes without any transfers keep the existing GRA4 layout. GRA5 carries
-// dispersal counters and IDs in both namespaces. Refuse unknown formats intact.
-static constexpr uint32 LocalFormat=0x47524134,TravelFormat=0x47524135;
+// GRA4 had only local IDs. GRA5 kept living arrivals. GRA6 adds the
+// dispersal date and closed lives, leaving both older formats readable.
+static constexpr uint32 LocalFormat=0x47524134,TravelFormat=0x47524135,LineFormat=0x47524136;
+static constexpr int MaxRangeBytes=16*1024*1024;
 static bool TravelValid(const TArray<FCrossing>& Routes)
 {
-    int64 In=0,Out=0;
-    TSet<uint64> Seen;
+    // A parent number is local to the pup's birthplace, including after a
+    // move. Both aliases must describe the same animal in the proper years.
+    struct FLifetime{int First,Last;bool Male;};
+    TMap<uint64,FLifetime> Parents;
     TMap<uint32,int> Abroad;
+    int64 In=0,Out=0;
+    bool Partial=false;
     for(const auto& C:Routes){
-        In+=C.Life.Arrived;
-        Out+=C.Life.Departed;
-        for(const auto& A:C.Life.Abroad){
-            const auto* Home=Routes.FindByPredicate([&](const auto& Route){return Route.Key==A.Home;});
-            const int I=C.Life.Index(true,A.Local);
-            if(!Home||Home==&C||I<0||A.Native>=Home->Life.Next||A.Native<=Home->Life.Founders+Home->Life.Wolves.Num()||
-               ++Abroad.FindOrAdd(A.Home)>Home->Life.Departed||
-               Home->Life.Index(true,A.Native)>=0||Home->Life.Index(false,A.Native)>=0||
-               Home->Life.Dead.ContainsByPredicate([&](const auto& D){return D.Id==A.Native;}))return false;
-            const auto& Wolf=C.Life.Wolves[I];
-            const uint64 Birth=(uint64(A.Home)<<32)|uint32(A.Native);
-            if(Seen.Contains(Birth)||Wolf.Born<=0||Wolf.Parent<=0||Wolf.Parent>=A.Native||Wolf.Sire<=0||Wolf.Sire>=A.Native||
-               Wolf.Parent==Wolf.Sire||BornMale(A.Home,A.Native)!=Wolf.Male)return false;
-            Seen.Add(Birth);
+        const auto& L=C.Life;
+        if(L.Step!=Routes[0].Life.Step)return false;
+        In+=L.Arrived;Out+=L.Departed;
+        Partial|=L.EarlierWolves!=0;
+        int Arrivals=L.Abroad.Num();
+        for(const auto& A:L.WolfFates)Arrivals+=A.Identity.Native!=0;
+        if(Arrivals>L.Arrived||L.Arrived-Arrivals>L.EarlierWolves)return false;
+    }
+    if(In!=Out)return false;
+    bool Valid=true;
+    EachWolf(Routes,[&](const FCrossing& C,const FWolfFate& A){
+        if(!Valid)return;
+        const auto& Id=A.Identity;
+        const uint64 Birth=BirthKey(C.Key,Id),Local=WolfId(C.Key,Id.Local);
+        const int Native=Id.Native?Id.Native:Id.Local;
+        const int Last=A.Died==INDEX_NONE?C.Life.Step:A.Died;
+        const int Adult=A.Born+Pasture.AdultSteps;
+        if(Native<=0||Parents.Contains(Birth)||Parents.Contains(Local)||
+           BornMale(uint32(Birth>>32),Native)!=A.Male){Valid=false;return;}
+        if(Id.Native){
+            const auto* Home=Routes.FindByPredicate([&](const auto& Route){return Route.Key==Id.Home;});
+            if(!Home||Home==&C||Native>=Home->Life.Next||Native<=Home->Life.Founders+Home->Life.Wolves.Num()||
+               Id.Local<=C.Life.Founders+C.Life.Wolves.Num()||A.Born<=0||++Abroad.FindOrAdd(Id.Home)>Home->Life.Departed||
+               (Id.Moved!=INDEX_NONE&&(Id.Moved<Adult||Id.Moved-Adult>=Pasture.StepsPerYear||
+                Id.Moved>Last||Id.Moved%Pasture.StepsPerYear))){Valid=false;return;}
+            Parents.Add(Birth,FLifetime{Adult,Id.Moved==INDEX_NONE?Last:Id.Moved,A.Male});
+            Parents.Add(Local,FLifetime{FMath::Max(Adult,Id.Moved+1),Last,A.Male});
+        }else{
+            if(Id.Home||Id.Moved!=INDEX_NONE||Id.Local<=C.Life.Founders){Valid=false;return;}
+            const bool Founder=Id.Local<=C.Life.Founders+C.Life.Wolves.Num();
+            if(Founder?(A.Born!=-Pasture.AdultSteps||A.Parent||A.Sire):A.Born<=0){Valid=false;return;}
+            Parents.Add(Local,FLifetime{Adult,Last,A.Male});
+        }
+        if(A.Born>0&&(A.Born%Pasture.StepsPerYear||A.Parent<=0||A.Parent>=Native||
+           A.Sire<=0||A.Sire>=Native||A.Parent==A.Sire))Valid=false;
+    });
+    if(!Valid)return false;
+    for(const auto& C:Routes){
+        for(const auto& A:C.Life.Elk)if(A.Alive()&&Parents.Contains(WolfId(C.Key,A.Id)))return false;
+        for(const auto& A:C.Life.Dead){
+            const auto* Life=Parents.Find(WolfId(C.Key,A.Id));
+            if(Life&&(!A.Wolf||Life->Last!=A.Step))return false;
         }
     }
-    return In==Out;
+    EachWolf(Routes,[&](const FCrossing& C,const FWolfFate& A){
+        if(!Valid||A.Born<=0)return;
+        const uint32 Home=A.Identity.Native?A.Identity.Home:C.Key;
+        auto Possible=[&](int Id,bool Male){
+            const auto* P=Parents.Find(WolfId(Home,Id));
+            return P?P->Male==Male&&P->First<=A.Born&&A.Born<=P->Last:Partial;
+        };
+        Valid=Possible(A.Parent,false)&&Possible(A.Sire,true);
+    });
+    return Valid;
 }
 bool FRangeMap::Save()
 {
@@ -547,19 +752,19 @@ bool FRangeMap::Save()
     TArray<uint8> Bytes;
     FMemoryWriter Out(Bytes);
     if(!TravelValid(Tracks))return false;
-    uint32 Tag=Tracks.ContainsByPredicate([](const auto& C){return C.Life.Arrived!=0;})?TravelFormat:LocalFormat;
+    uint32 Tag=LineFormat;
     int Count=Tracks.Num();
     Out<<Tag<<Seed<<Age<<Star<<Epoch<<Through<<Year<<Count;
     for(auto& C:Tracks){
         if(!C.Life.Valid())return false;
         Out<<C.Key;
-        RangeRecord(Out,C.Life,Tag==TravelFormat);
+        Out<<C.Life;
         if(!FamilyRecord(Out,C))return false;
     }
     uint32 Sum=FCrc::MemCrc32(Bytes.GetData(),Bytes.Num());Out<<Sum;
     auto& Files=IFileManager::Get();
     const auto Tmp=File+TEXT(".tmp");
-    if(Out.IsError()||!Files.MakeDirectory(*FPaths::GetPath(File),true)||
+    if(Out.IsError()||Bytes.Num()>MaxRangeBytes||!Files.MakeDirectory(*FPaths::GetPath(File),true)||
        !FFileHelper::SaveArrayToFile(Bytes,*Tmp)||!Files.Move(*File,*Tmp,true,false,false,true))return false;
     Dirty=false;return true;
 }
@@ -567,18 +772,18 @@ bool FRangeMap::Restore()
 {
     TArray<uint8> Bytes;
     const auto Size=IFileManager::Get().FileSize(*File);
-    if(Size<52||Size>16*1024*1024||!FFileHelper::LoadFileToArray(Bytes,*File)||Bytes.Num()!=Size)return false;
+    if(Size<52||Size>MaxRangeBytes||!FFileHelper::LoadFileToArray(Bytes,*File)||Bytes.Num()!=Size)return false;
     FMemoryReader In(Bytes);
     uint32 Tag=0,Sum=0;int WorldSeed=0,N=0;
     double Myr=0,Light=0,Start=0,Day=0,Period=0;
     In<<Tag<<WorldSeed<<Myr<<Light<<Start<<Day<<Period<<N;
-    if((Tag!=LocalFormat&&Tag!=TravelFormat)||WorldSeed!=Seed||Myr!=Age||Light!=Star||N!=Tracks.Num()||Period!=Year||
+    if((Tag!=LocalFormat&&Tag!=TravelFormat&&Tag!=LineFormat)||WorldSeed!=Seed||Myr!=Age||Light!=Star||N!=Tracks.Num()||Period!=Year||
         !FMath::IsFinite(Start)||!FMath::IsFinite(Day)||Day<Start)return false;
     TArray<FCrossing> Loaded;
     for(const auto& C:Tracks){
         uint32 Key=0;auto& NewRoute=Loaded.AddDefaulted_GetRef();auto& L=NewRoute.Life;In<<Key;
         NewRoute.Key=Key;
-        RangeRecord(In,L,Tag==TravelFormat);
+        RangeRecord(In,L,Tag!=LocalFormat,Tag==LineFormat);
         if(In.IsError()||Key!=C.Key||L.Founders!=C.Life.Founders||!L.Valid()||!FamilyRecord(In,NewRoute))return false;
     }
     In<<Sum;
