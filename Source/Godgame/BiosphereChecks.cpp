@@ -306,6 +306,18 @@ bool FTrailCheck::RunTest(const FString& Params)
     }
     UE_LOG(LogTemp,Display,TEXT("Diet year one browsingHunters=%d scavengingGrazers=%d recycled=%.5f"),Browsers,Scavengers,Returned);
     TestTrue(TEXT("Alternative food reaches residents and litter returns to grass"),Browsers>0&&Scavengers>0&&Returned>0);
+    // Withhold just the accumulated litter. Compare grass left plus grass eaten.
+    double Released=0,Available=0;
+    for(const auto& C:Families.Tracks){
+        auto With=C,Without=C;
+        Without.Life.Trail.Litter=0;
+        for(auto* Copy:{&With,&Without})
+            Copy->Life.Advance(C.Life.Step+1,*Copy,Families.Epoch,Families.Year,Pasture);
+        Released+=With.Life.Trail.Recycled-Without.Life.Trail.Recycled;
+        Available+=With.Life.Grass-Without.Life.Grass+With.Life.Rations-Without.Life.Rations;
+    }
+    TestTrue(TEXT("Recycling supplies the measured extra pasture exactly once"),
+        Released>0&&FMath::IsNearlyEqual(Released,Available,1.e-6));
     auto Flexible=DietLaw.Founder(1,false);
     Flexible.Plastic=255;
     auto Fixed=Flexible;
@@ -317,6 +329,15 @@ bool FTrailCheck::RunTest(const FString& Params)
     TestTrue(TEXT("Exposure improves later digestion at a cost and fades without use"),
         First==Rigid&&Learned>DietLaw.Efficiency(Flexible,true)&&DietLaw.Efficiency(Flexible,true)>First&&
         DietLaw.Efficiency(Fixed,true)==Rigid&&DietLaw.Load(Flexible)>DietLaw.Load(Fixed));
+    auto Berry=Fixed,GrainDiet=Fixed;
+    DietLaw.Eat(Berry,false,1,&Matter::Cloud.Tissue);
+    DietLaw.Eat(GrainDiet,false,1,&Matter::Grain.Tissue);
+    TestTrue(TEXT("Equal bites reflect the plant's own mineral uptake"),
+        Berry.Minerals>GrainDiet.Minerals&&Berry.Trace<GrainDiet.Trace);
+    const float BeforeFast=DietLaw.Load(Fixed);
+    for(int Interval=0;Interval<2*Pasture.StepsPerYear;Interval++)DietLaw.Spend(Fixed);
+    TestTrue(TEXT("Depletion changes upkeep and fertility"),
+        DietLaw.Load(Fixed)>BeforeFast&&DietLaw.Weakest(Fixed)<=DietLaw.MinimumStore);
     bool Followed=false;
     for(int To=0;To<Families.Tracks.Num()&&!Followed;++To){
         const auto& Trail=Families.Tracks[To].Life.Trail;
@@ -424,6 +445,9 @@ bool FTrailCheck::RunTest(const FString& Params)
     auto Invalid=Fresh.Tracks[0].Life;
     Invalid.Trail.Small[0].Home.X=TrailLaw.FrontM+TrailLaw.RoamM;
     TestFalse(TEXT("Reject an out-of-range family site"),Invalid.Valid());
+    Invalid=Fresh.Tracks[0].Life;
+    Invalid.Elk[0].Gut.Protein=-1;
+    TestFalse(TEXT("Reject invalid nutrient stores"),Invalid.Valid());
     Map=Fresh;
     if(!TestTrue(TEXT("Live encounter opens"),P.BeginFirstDay()))return false;
     const auto& Route=Map.Tracks[P.Follow];
@@ -446,6 +470,10 @@ bool FTrailCheck::RunTest(const FString& Params)
     double Eaten=0;
     for(int I=0;I<D.Count;I++)if(D.PackMember(I))Eaten+=D.Life[I].MeatEaten;
     P.RecordEncounter();
+    for(const auto& Body:D.Life)if(Body.Local()){
+        const auto& Resident=Route.Life.Trail.Small[Body.PlotSlot];
+        if(Resident.Alive()&&(Resident.Gut.Browse!=Body.Gut.Browse||Resident.Gut.Eaten!=Body.Gut.Eaten))return false;
+    }
     const auto Settled=Bytes(Map);
     P.ParkFirstDay();
     const auto& Trail=Route.Life.Trail;
