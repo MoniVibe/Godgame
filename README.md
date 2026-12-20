@@ -873,11 +873,31 @@ Injuries from fights use the `fight` row in `folk-bodies.json`.
 - The trouble part is the cost. A section probe put it in `Decide`: five more options are weighed every decision. Urgency for confront takes 0.15 ms a day, let-go 0.11, drive-off 0.05, take-by-force 0.06; the rest is notice and judge reads for those options. There is no hot spot; it is per-option work.
 - The one-worker guard is 6.0 ms, and main was already at 5.99 in the FolkMind harness. In a clean full Verify on this branch that check reads 6.09 ms (every worker 0.71), so `Godgame.Genesis.FolkMind` fails on cost alone. Every other Genesis gate passes.
 
-**Left for the next builder:**
-- Bring the one-worker day under 6.0 ms.
-  - Cheapest honest cut: offer confront, let-go and drive-off only when `Wronged` finds a wrong. That means a stored "felt wrong until" day beside `FFolk::FeltUntil`, so the three options skip Urgency for the nineteen in twenty people with no wrong.
-  - Or cache the day situation's per-person options.
-  - Prove it history-identical by matching the held-out totals above.
+**Cost follow-up, 2026-12-20.** A villager now remembers the latest day a wrong or a reason to shun someone could still matter. Once that day arrives, three responses can be skipped together. While a response is possible the original memories still decide whom to confront, forgive or drive off. Only prompted options need the memory tilt before feasibility and notice. The deadline is rebuilt on load. A fixed person grew from 224 to 228 bytes of the 256-byte allowance. Save layout stays FOLB.
+
+| 10,000 folk, best of three, ms per simulated day | One worker | One worker without mind | 23 workers |
+|---|---:|---:|---:|
+| Before, run 1 | 6.4176 | 3.7306 | 0.9264 |
+| Before, run 2 | 6.2495 | 3.5614 | 0.8146 |
+| Deadline and deferred tilt | 5.8908 | 3.5422 | 0.7444 |
+| Also check shared requirements before scoring | 5.8844 | 3.5780 | 0.7665 |
+| Same, Genesis suite | 6.0182 | 3.6538 | 0.7084 |
+| Also rank in one pass, lab | 6.4572 | 3.6004 | 0.8574 |
+| One pass, repeated timing during the NoRolls lab run | 5.8457 | 3.5735 | 0.7955 |
+| One pass, Genesis suite | 5.6456 | 3.4286 | 0.7952 |
+| One pass, Body and Mind recheck | 5.8589 | 3.5126 | 0.7395 |
+| One pass, repeat suite | 6.2918 | 3.9436 | 0.7870 |
+| Shared hunger, search and tilt checks, lab | 5.5786 | 3.4463 | 0.7134 |
+| Shared checks, repeated timing during the NoRolls lab run | 5.4843 | 3.3733 | 0.6824 |
+| Shared checks, Genesis suite | 5.4599 | 3.3670 | 0.6997 |
+
+These are headless Development runs on an i7-13700KF, UE 5.8, 40 villages over 37 days. The timing always uses the standing rules, independently of the extra lab data. The 6.0 ms guard is unchanged. The recheck cost 0.567 µs per person-day. The margin is small and timing varies. One pass keeps the two leaders and the current commitment as each choice is scored, preserving tie order and avoiding a temporary ranking list. All ten shared SoulSketcher cases and 20,000 animal comparisons passed. The first one-pass lab timing missed the guard even though its subsequent worker sweep measured 5.6776 ms. During the full suite another process was building, and FolkBody missed its separate 1.5 ms guard at 1.5874. Rechecking both tests together passed, with FolkBody at 0.7706 ms.
+
+After the repeat suite missed 6 ms, we grouped the remaining common checks. Hunger is read once after taking stock. The same threshold covers asking, stealing and taking by force. Waiting after an unsuccessful search blocks teaching, learning, visiting and courting together. A temporary bit per option identifies which options a memory can affect. The terms still add in their original order. The lab measured 0.539 µs per person-day.
+
+On Genesis run `Godgame.Genesis.FolkMind` with `-FolkCost -FolkLab -FolkLabSalts=3,4,5,6 -FolkLabYears=5`, then repeat the lab with `-FolkData=SoulsLab/NoRolls`. All 71 held-out lines matched their earlier run in each case. Deaths from starvation, injury deaths, births and visits respectively were 74 / 654 / 8,709 / 97,226 with dice and 199 / 565 / 8,800 / 156,474 without. All 35 replay comparisons passed across 1, 2, 4, 8 and 23 workers. The 74-day salt 3 save had the same 3,459,919 bytes and fingerprint (`2adc17bf`) as before. The standing test also forces a second year of conservative memory scans and compares the serialized histories.
+
+**Open design choices**
 - Injury deaths are up 16% (deed harm from bad rolls plus fights). Lessons are down 8% and visits 38% (teach, learn and visit must now be noticed). Decide whether those notice difficulties are right.
 - Materialist and Corrupt souls do not reach for trouble. If the owner wants them to, add their axes to the trouble options' `tagsQ`.
 - Initiative, with ambitions.

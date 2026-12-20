@@ -139,8 +139,9 @@ struct FFolkRules
     TArray<EFolkAct> Act;
     TArray<int8> Need; // the need row whose level scales each option's worth, -1 none (full urgency)
     TArray<int> Days,Tired;
-    TArray<uint8> Work,Lead; // adults only; strongest tagged axis
-    TArray<uint8> Prompted;  // offered only while a felt memory tilts it (folk-situations.json prompted)
+    TArray<uint8> Lead; // strongest tagged axis
+    static constexpr uint8 NeedsWork=1,NeedsWrong=2,NeedsPrompt=4,NeedsSearch=8,NeedsHunger=16;
+    TArray<uint8> Requirements; // prerequisites shared by actions, resolved from the catalogue
     TArray<FFolkProduct> Products;
     TArray<FFolkActRow> Acts;
     int ProductOf[32]; // study -> product row or -1
@@ -177,6 +178,7 @@ struct FFolk
     int16 Mood=0;     // MoodOf as the person last took stock (a decision); the derived sum is the only truth; saved, read by mood rows
     uint16 Raised=0;  // bit per soul axis that upbringing moved (so a story can name upbringing as a cause); saved
     int32 FeltUntil=0; // derived, not saved: no memory of theirs is felt or tilts a choice from this local day on (an upper bound; rebuilt on restore)
+    int32 WrongOrShunUntil=0; // same upper bound restricted to memories that can prompt a response to a wrong or avoidance
     uint16 Meter[FMindCaps::Meters]{}; // need meters (folk-needs.json meter rows), ticks 0..255 x 256
     uint8 Trait[FFolkCaps::Traits]{};      // expressed trait bytes, derived from Genes at birth and read every day; not saved
     uint8 Skill[Matter::TradeCount]{};
@@ -191,6 +193,12 @@ struct FFolk
     static constexpr uint8 TieFlag=32;     // in Flags: the person holds stored ties in the village list
     static constexpr uint8 MemoryFlag=64;  // in Flags: the person holds memories in the village list
     bool Alive() const{return Life.Alive();}
+    bool MayFeelWrongOrShun(int32 Day) const{return Day<WrongOrShunUntil&&(Flags&MemoryFlag);}
+    void ExtendFeelings(const FMemoryRow& Row,int32 Until){
+        // Ending or forgetting a memory may leave a bound high. The live memory still decides the answer.
+        FeltUntil=FMath::Max(FeltUntil,Until);
+        if(Row.Wrong||Row.Shun)WrongOrShunUntil=FMath::Max(WrongOrShunUntil,Until);
+    }
     friend FArchive& operator<<(FArchive& Ar,FFolk& F);
 };
 // One death in a village's ledger, kept so a line can be traced past the living.
@@ -361,7 +369,14 @@ struct FFolkMap
     int Lived(const FFolkMemory& M) const{return Day-uint16(uint16(Day)-M.Day);} // the local day it formed
     double MoodShare(const FFolk& F,bool High) const;           // how far the cached mood is toward full low or full high, 0..1
     int Tilt(const FSettlement& V,const FFolk& F,int Option) const; // worth mood and felt memories add to an option now
-    struct FFolkTilts { static constexpr int Most=16; int N=0; double Low=0,High=0; uint8 Option[Most]; double Amount[Most]; }; // mood shares and memory tilts, taken once per decision
+    struct FFolkTilts {
+        static constexpr int Most=16;
+        int N=0;
+        double Low=0,High=0;
+        uint64 Affected[4]{}; // one bit per option. Keep the original term order for rounding.
+        uint8 Option[Most];
+        double Amount[Most];
+    };
     int Feel(const FSettlement& V,const FFolk& F,FFolkTilts* Out) const; // MoodOf, gathering memory tilts in the same pass
     void TakeStock(const FSettlement& V,FFolk& F,FFolkTilts& Out) const; // at each decision: F.Mood = MoodOf now, and the tilts
     int Tilt(const FFolk& F,int Option,const FFolkTilts& Mem) const;
@@ -497,7 +512,7 @@ private:
     bool Provided(const FSettlement& V,const FFolk& F) const; // a living parent or keeper feeds this child
     double Daily(const FFolk& F) const; // food units a day for the person and the dependants they fed
     int Urgency(const FSettlement& V,const FFolk& F,int Option) const;
-    int Urgency(const FSettlement& V,const FFolk& F,int Option,int& Subject) const; // -1 when not possible now
+    int Urgency(const FSettlement& V,const FFolk& F,int Option,int& Subject,int HungerQ) const; // after shared prerequisites, -1 when not possible now
     void Ease(FFolk& F,int Row,int Ease);
     void Grieve(FSettlement& V,int Slot);              // the dying's close kin: bereaved and orphaned
     bool Hangs(ETieEvent E) const{return Rules->Hangs>>int(E)&1;}

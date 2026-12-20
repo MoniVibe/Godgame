@@ -126,8 +126,11 @@ FSoulVerdict FSoulPolicy::Evaluate(const FSoul& S,TConstArrayView<FSoulChoice> C
     const int Law=S[ESoulAxis::Law];
     // Scores only; the reference sorts by score, then ordinal id. Selecting the
     // first, second and standing entries under that order gives the same result.
-    struct FRanked {int Choice,Score,Rank,OrderCost;};
-    TArray<FRanked,TInlineAllocator<16>> Ranked;
+    struct FRanked {int Choice=INDEX_NONE,Score=0,Rank=0,OrderCost=0;};
+    FRanked Best,Second,Held;
+    auto Before=[](const FRanked& A,const FRanked& B){
+        return B.Choice<0||A.Score>B.Score||(A.Score==B.Score&&A.Rank<B.Rank);
+    };
     uint64 Seen[4]{};
     for(int I=0;I<Choices.Num();I++){
         const auto& C=Choices[I];
@@ -148,17 +151,13 @@ FSoulVerdict FSoulPolicy::Evaluate(const FSoul& S,TConstArrayView<FSoulChoice> C
             Match+=S.Q[A]*O.Tags.Q[A]*Weights[A]/(Scale*Scale);
         }
         const int OrderCost=O.ObeysOrder?0:OrderMinimumCost+(Scale+Law)*OrderResistanceCost/Scale;
-        Ranked.Add({I,C.Worth*(Scale+Match)/Scale-OrderCost,O.Rank,OrderCost});
+        const FRanked Entry{I,C.Worth*(Scale+Match)/Scale-OrderCost,O.Rank,OrderCost};
+        if(C.Option==Standing)Held=Entry;
+        if(Before(Entry,Best)){Second=Best;Best=Entry;}
+        else if(Before(Entry,Second))Second=Entry;
     }
-    if(Ranked.IsEmpty()){V.Reason=ESoulReason::NoOptions;return V;}
-    auto Before=[](const FRanked& A,const FRanked& B){return A.Score>B.Score||(A.Score==B.Score&&A.Rank<B.Rank);};
-    int Best=0,Second=INDEX_NONE,Held=INDEX_NONE;
-    for(int I=1;I<Ranked.Num();I++){
-        if(Before(Ranked[I],Ranked[Best])){Second=Best;Best=I;}
-        else if(Second<0||Before(Ranked[I],Ranked[Second]))Second=I;
-    }
-    if(Standing>=0)for(int I=0;I<Ranked.Num();I++)if(Choices[Ranked[I].Choice].Option==Standing)Held=I;
-    const bool Retained=Held>=0&&Held!=Best&&Ranked[Best].Score-Ranked[Held].Score<=CommitmentMargin;
+    if(Best.Choice<0){V.Reason=ESoulReason::NoOptions;return V;}
+    const bool Retained=Held.Choice>=0&&Held.Choice!=Best.Choice&&Best.Score-Held.Score<=CommitmentMargin;
     auto Fill=[&](const FRanked& R,FSoulScore& Out){
         const auto& C=Choices[R.Choice];
         const auto& O=Options[C.Option];
@@ -169,11 +168,11 @@ FSoulVerdict FSoulPolicy::Evaluate(const FSoul& S,TConstArrayView<FSoulChoice> C
         }
     };
     V.HasPick=true;
-    Fill(Ranked[Retained?Held:Best],V.Pick);
-    const int Runner=Retained?Best:Second;
-    V.HasRunnerUp=Runner>=0;
+    Fill(Retained?Held:Best,V.Pick);
+    const auto& Runner=Retained?Best:Second;
+    V.HasRunnerUp=Runner.Choice>=0;
     if(V.HasRunnerUp){
-        Fill(Ranked[Runner],V.RunnerUp);
+        Fill(Runner,V.RunnerUp);
         V.Margin=V.Pick.Score-V.RunnerUp.Score;
     }
     V.Reason=!V.HasRunnerUp?ESoulReason::OnlyOption:Retained?ESoulReason::Commitment:V.Margin==0?ESoulReason::Tie:ESoulReason::Utility;

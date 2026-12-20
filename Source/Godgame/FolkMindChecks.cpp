@@ -1250,6 +1250,12 @@ bool FFolkMindCheck::RunTest(const FString& Params)
         FFolkMap A=Fresh,B=Fresh;
         A.Advance(Year);B.Advance(Year);
         TestTrue(TEXT("Same seed gives identical bytes"),MindBytes(A)==MindBytes(B)&&A.Valid());
+        // Force a conservative upper bound in the control: even holders with unrelated memories scan for a wrong.
+        // Both the derived deadline itself and its effect on every decision must be invisible to the save.
+        for(auto& V:B.Villages)for(auto& F:V.Folk)F.WrongOrShunUntil=MAX_int32;
+        const bool UnsavedDeadline=MindBytes(A)==MindBytes(B);
+        A.Advance(Year*2);B.Advance(Year*2);
+        TestTrue(TEXT("Skipping expired wrong and avoidance scans preserves the entire history"),UnsavedDeadline&&MindBytes(A)==MindBytes(B));
         // Any number of workers gives the same history: the same year on one worker and on every worker, compared
         // byte for byte, with the counts and the rule sums (each village's day sum, added in village order).
         {

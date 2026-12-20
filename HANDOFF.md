@@ -212,6 +212,12 @@ About 0.72 ms a day for 10,000 villagers on all 23 workers (budget 1.5) and 6.02
 
 ## 7. What to do next, in order
 
+**Codex checkpoint, 2026-12-20.** The numbered briefs below record the starting state at `98c0a1e`. The lane changes are local and separate.
+
+- Villagers, item 1, passed all 16 Genesis tests in `Godgame`. The one-worker day fell from 6.2495–6.4176 ms to 5.4599–5.5786 ms across the three final runs. Wrong and avoidance deadlines, shared hunger and search checks, filtering memory tilts and single-pass SoulSketcher ranking preserve the dice stream. Both five-year comparisons reproduced all 71 logged rows, and 35/35 replays agreed. Fixed person size is 228/256 bytes. See the README for intermediate misses under variable load. Keep the timing limits and repeat after integration.
+- Animals, item 2, passed in `Godgame-fauna`. No combination survived the original food rules. With revised pasture and feeding, Haven had wolves on 2/32 ranges after 100 years without either pack change, 8 with movement, 4 with breeding pairs and 23 with both. Four fresh draws ended at 24, 21, 21 and 22. At year 300 the original draw still had 217 wolves on 21 ranges. Removing every wolf left zero and elk rose from 6,958 to 12,927 before falling to 5,925. The fauna README records the settings, a migrant's family, costs and limitations.
+- Before moving to item 3, integrate both branches under the existing custody arrangement and rerun both maps and FaunaCost together. FirstLight passed on both branches. In the fauna checkout a malformed-input fixture initially matched two identical values. The scoped tests for elk and wolf each passed on recheck, as did RangeContinuity. That checkout still contains the old FolkMind code, over budget at 6.1046 and 6.1486 ms. The close view and packaged player are untouched.
+
 Each item is one brief to one builder in one lane, with a control folder and a standing test. The first three are small and can run at once, one per lane.
 
 **First, one per lane:**
@@ -303,8 +309,14 @@ Add a dated line when a lane changes hands.
 - 2026-12-20. Animals' lane (`C:\dev\Godgame\Godgame-fauna`): the Claude builder stopped at a checkpoint; checked and merged as `fdc73bc`. Released to Codex.
 - 2026-12-20. Villagers' lane (`C:\dev\Godgame\Godgame`): the Claude builder stopped at a checkpoint; checked and merged as `4bbe3c9`. Released to Codex.
 - No Claude builder is writing in any checkout. Every working tree was clean when this was written.
+- 2026-12-20. Codex took custody at `98c0a1e` on the existing villager, animal and close-view branches. The first two tasks are the one-worker budget and the century wolf collapse (§7). Keep the view unchanged for these comparisons. Merge, push and cleanup remain with Claude.
 
 ## 12. Evidence on disk
+
+Local Codex evidence in each checkout's `Saved/Automation` folder, 2026-12-20
+
+- Villagers — `codex-baseline-a.log` and `codex-baseline-b.log` cover the original. The `codex-folk-*.log` and `codex-rank-*.log` files cover intermediate versions, including timing misses. Final runs are `codex-shared-b.log`, `codex-shared-norolls.log`, `codex-shared-full.log` and `codex-shared-hearth.log`. Compare `life-salt3-3837.txt` against the earlier `life-salt3-3830.txt` for both sides of the same feud.
+- Animals — `wolf-final.log` contains the 50 paired lab runs and extended history. `wolf-recheck.log` records the corrected validation tests and old FolkMind timing. `wolf-hearth.log` covers FirstLight. The last `codex-wolf-account.log` reruns FaunaCost, FaunaSouls and RangeContinuity with a global count including deaths from wounds, all three passing.
 
 | What | Where |
 |---|---|

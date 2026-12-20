@@ -88,7 +88,15 @@ static bool LoadRules(FFolkRules& R,const FString& Folder,FString& Error)
         const int Index=R.Act.Num();
         if(Act&&X.OptionOf[Act]<0)X.OptionOf[Act]=Index;
         R.Act.Add(EFolkAct(Act));R.Need.Add(int8(Need));R.Days.Add(FMath::RoundToInt(Days));R.Tired.Add(FMath::RoundToInt(Tired));
-        R.Work.Add(Work);R.Lead.Add(uint8(Lead));R.Prompted.Add(Prompted);
+        R.Lead.Add(uint8(Lead));
+        uint8 Required=uint8((Work?R.NeedsWork:0)|(Prompted?R.NeedsPrompt:0));
+        switch(EFolkAct(Act)){
+        case EFolkAct::Confront: case EFolkAct::Forgive: case EFolkAct::Drive: Required|=R.NeedsWrong;break;
+        case EFolkAct::Teach: case EFolkAct::Learn: case EFolkAct::Court: case EFolkAct::Visit: Required|=R.NeedsSearch;break;
+        case EFolkAct::Ask: case EFolkAct::Seize: case EFolkAct::Force: Required|=R.NeedsHunger;break;
+        default: break;
+        }
+        R.Requirements.Add(Required);
         Ids+=O.Id+(Prompted?TEXT(":prompted|"):TEXT("|"));
     }
     for(int S:{R.Day,R.Surplus,R.Asked,R.Orphan})for(const auto& C:R.Policy.Situations[S].Options)X.Base[C.Option]=C.Worth;
@@ -1533,6 +1541,7 @@ int FFolkMap::Feel(const FSettlement& V,const FFolk& F,FFolkTilts* Out) const
         for(const auto& X:Row.Tilts){
             const int Option=X.Same?M.About:X.Option;
             if(Option<0||Option>=256||Out->N==FFolkTilts::Most)continue;
+            Out->Affected[Option>>6]|=uint64(1)<<(Option&63);
             Out->Option[Out->N]=uint8(Option);
             Out->Amount[Out->N++]=X.Amount*Fresh*(X.Axis>=0?FMath::Max(0.,1.+X.Scale*F.Soul.Q[X.Axis]/1000.):1.);
         }
@@ -1561,13 +1570,15 @@ double FFolkMap::MoodShare(const FFolk& F,bool High) const
 int FFolkMap::Tilt(const FFolk& F,int Option,const FFolkTilts& Mem) const
 {
     const auto& Mind=Catalogue().Mind;
-    if(!Mind.Tilted||Option<0||Option>=256||(!(Mind.TiltOn[Option]&1)&&!Mem.N))return 0; // nothing tilts this option now
+    if(!Mind.Tilted||Option<0||Option>=256)return 0;
+    const bool HasMemoryTilt=(Mem.Affected[Option>>6]&(uint64(1)<<(Option&63)))!=0;
+    if(!HasMemoryTilt&&!(Mind.TiltOn[Option]&1))return 0;
     double T=0;
     if(const int K=Mind.MoodTiltOf[Option];K>=0){
         const auto& Row=Mind.MoodTilts[K];
         T+=Row.Low*Mem.Low+Row.High*Mem.High;
     }
-    for(int I=0;I<Mem.N;I++)if(Mem.Option[I]==Option)T+=Mem.Amount[I];
+    if(HasMemoryTilt)for(int I=0;I<Mem.N;I++)if(Mem.Option[I]==Option)T+=Mem.Amount[I];
     return FMath::RoundToInt(T);
 }
 int FFolkMap::Tilt(const FSettlement& V,const FFolk& F,int Option) const
@@ -1588,7 +1599,7 @@ void FFolkMap::Remember(FSettlement& V,int Slot,int Row,int32 About,int Feeling)
     FFolkMemory New(F.Life.Id,About,uint16(Day),Row,Feeling);
     const int L=Lasts(F,Row);
     if(Catalogue().Heredity.Rules[int(EFolkScale::Memory)])Ran(F,EFolkScale::Memory,L);
-    F.FeltUntil=FMath::Max(F.FeltUntil,Day+L); // felt (and tilting) until it fades
+    F.ExtendFeelings(Mind.Memories[Row],Day+L);
     int Last=0;
     const int First=V.MemoryRange(F.Life.Id,Last);
     // A wrong made good, paid back or let go ends the feeling of the wrong it answers (the memory stays in the story).
@@ -1904,7 +1915,13 @@ int FFolkMap::ChooseMake(const FSettlement& V,const FFolk& F,int& Urge) const
     }
     return Best;
 }
-int FFolkMap::Urgency(const FSettlement& V,const FFolk& F,int Option,int& Subject) const
+// A failed search delays the next social search. Asking for food and taking it
+// share the hunger threshold, even when someone is still waiting.
+static uint8 SearchAndFoodBlocks(const FFolk& F,int HungerQ)
+{
+    return uint8((F.Wait?FFolkRules::NeedsSearch:0)|(HungerQ<FolkLaw.AskNeedQ?FFolkRules::NeedsHunger:0));
+}
+int FFolkMap::Urgency(const FSettlement& V,const FFolk& F,int Option,int& Subject,int HungerQ) const
 {
     const auto& L=FolkLaw;
     int Urge=0;
@@ -1912,8 +1929,7 @@ int FFolkMap::Urgency(const FSettlement& V,const FFolk& F,int Option,int& Subjec
     // Foraging is worth what is standing within reach (the same reach Work gathers by), and only while the
     // household's larder is below comfort: nobody strips the commons to fill a full pantry.
     case EFolkAct::Forage:{
-        const int Food=Hunger(V,F);
-        return V.Forage>=L.RationUnits&&Food>0?FMath::RoundToInt(Food*FMath::Clamp(V.Forage/(V.ForageCap*L.DepletionCover),0.,1.)):INDEX_NONE;
+        return V.Forage>=L.RationUnits&&HungerQ>0?FMath::RoundToInt(HungerQ*FMath::Clamp(V.Forage/(V.ForageCap*L.DepletionCover),0.,1.)):INDEX_NONE;
     }
     case EFolkAct::Gather: return (Subject=ChooseGather(V,F,Urge))>=0?Urge:INDEX_NONE;
     case EFolkAct::Study: return (Subject=ChooseStudy(V,F))>=0?Need(V,F,Rules->Need[Option]):INDEX_NONE;
@@ -1922,11 +1938,9 @@ int FFolkMap::Urgency(const FSettlement& V,const FFolk& F,int Option,int& Subjec
         const int Loose=Matter::SubstanceIndex(&Rule(V.Zone).Loose),Wood=Matter::SubstanceIndex(&Matter::Wood);
         return V.Ground[Loose]>=L.HutSamples||V.Ground[Wood]>=L.HutSamples?Need(V,F,Rules->Need[Option]):INDEX_NONE;
     }
-    // After a refused or empty search a person waits before asking around again.
-    case EFolkAct::Teach: return F.Known&&!F.Wait?Need(V,F,Rules->Need[Option]):INDEX_NONE;
-    case EFolkAct::Learn: return !F.Wait?Need(V,F,Rules->Need[Option]):INDEX_NONE;
-    case EFolkAct::Rest: return Need(V,F,Rules->Need[Option]);
-    case EFolkAct::Court: return BodyAge(F)>=Years(L.CourtYears)&&F.Partner<0&&!F.Wait?Need(V,F,Rules->Need[Option]):INDEX_NONE;
+    case EFolkAct::Teach: return F.Known?Need(V,F,Rules->Need[Option]):INDEX_NONE;
+    case EFolkAct::Learn: case EFolkAct::Visit: case EFolkAct::Rest: return Need(V,F,Rules->Need[Option]);
+    case EFolkAct::Court: return BodyAge(F)>=Years(L.CourtYears)&&F.Partner<0?Need(V,F,Rules->Need[Option]):INDEX_NONE;
     case EFolkAct::Raise:{
         if(!V.Folk.IsValidIndex(F.Child))return INDEX_NONE;
         const auto& C=V.Folk[F.Child];
@@ -1937,40 +1951,27 @@ int FFolkMap::Urgency(const FSettlement& V,const FFolk& F,int Option,int& Subjec
     }
     case EFolkAct::Explore: return V.Found<FFolkLaw::NearbySources?Need(V,F,Rules->Need[Option]):INDEX_NONE;
     case EFolkAct::Share: case EFolkAct::Keep: return Need(V,F,Rules->Need[Option]);
-    case EFolkAct::Ask:{
-        const int Food=Hunger(V,F);
-        return Food>=L.AskNeedQ?Food:INDEX_NONE; // hunger does not wait out a failed teach or court search
+    case EFolkAct::Ask: return HungerQ;
+    case EFolkAct::Seize: case EFolkAct::Force:{
+        Subject=Victim(V,int(&F-V.Folk.GetData()),Rules->Act[Option]);
+        return Subject>=0?HungerQ:INDEX_NONE;
     }
-    // Taking: the same hunger as asking; whom it takes from is the ties file's seize row (none: not possible).
-    case EFolkAct::Seize:{
-        if(Rules->Ties.SeekOf[int(EFolkAct::Seize)]<0||!(F.Flags&FFolk::TieFlag))return INDEX_NONE;
-        const int Food=Hunger(V,F);
-        if(Food<L.AskNeedQ)return INDEX_NONE;
-        Subject=Victim(V,int(&F-V.Folk.GetData()));
-        return Subject>=0?Food:INDEX_NONE;
-    }
-    // Keeping company waits out a visit nobody was found for, as teaching and courting do.
-    case EFolkAct::Visit: return !F.Wait?Need(V,F,Rules->Need[Option]):INDEX_NONE;
     // Trouble anyone may intend. Watching one's store: while there is food to watch. Confronting, letting go and driving
     // off: the strongest wrong still felt, against the one who did it. Taking by force: hunger and a victim, as taking.
     case EFolkAct::Watch: return F.Food>0?Need(V,F,Rules->Need[Option]):INDEX_NONE;
-    case EFolkAct::Confront: case EFolkAct::Forgive: case EFolkAct::Drive:
+    default:
+        if(!(Rules->Requirements[Option]&FFolkRules::NeedsWrong))return INDEX_NONE;
         Subject=Wronged(V,F);
         return Subject>=0?Need(V,F,Rules->Need[Option]):INDEX_NONE;
-    case EFolkAct::Force:{
-        if(!(F.Flags&FFolk::TieFlag))return INDEX_NONE;
-        const int Food=Hunger(V,F);
-        if(Food<L.AskNeedQ)return INDEX_NONE;
-        Subject=Victim(V,int(&F-V.Folk.GetData()),EFolkAct::Force);
-        return Subject>=0?Food:INDEX_NONE;
-    }
-    default: return INDEX_NONE;
     }
 }
 int FFolkMap::Urgency(const FSettlement& V,const FFolk& F,int Option) const
 {
     int Subject=INDEX_NONE;
-    return Urgency(V,F,Option,Subject);
+    const uint8 Required=Rules->Requirements[Option];
+    const int Food=(Required&FFolkRules::NeedsHunger)||Rules->Act[Option]==EFolkAct::Forage?Hunger(V,F):0;
+    if(Required&SearchAndFoodBlocks(F,Food))return INDEX_NONE;
+    return Urgency(V,F,Option,Subject,Food);
 }
 static int Scaled(int Base,int Urge)
 {
@@ -2074,7 +2075,7 @@ int FFolkMap::Wronged(const FSettlement& V,const FFolk& F,int* Felt) const
 {
     // The strongest wrong still felt against a living person one holds a tie toward (a memory row marked wrong).
     const auto& Mind=Catalogue().Mind;
-    if(!(F.Flags&FFolk::MemoryFlag)||Day>=F.FeltUntil)return INDEX_NONE;
+    if(!F.MayFeelWrongOrShun(Day))return INDEX_NONE;
     // Read once while a decision is weighed (the look scope): confronting, letting go, driving off and the grudge need ask alike.
     const bool Peek=Here.PeekFor==&F;
     if(Peek&&Here.Peek.Wronged!=-2){if(Felt)*Felt=Here.Peek.WrongFelt;return Here.Peek.Wronged;}
@@ -2094,7 +2095,7 @@ int FFolkMap::Wronged(const FSettlement& V,const FFolk& F,int* Felt) const
 bool FFolkMap::Shuns(const FSettlement& V,const FFolk& F,int32 Id) const
 {
     const auto& Mind=Catalogue().Mind;
-    if(!Mind.Shuns||!(F.Flags&FFolk::MemoryFlag)||Day>=F.FeltUntil)return false;
+    if(!F.MayFeelWrongOrShun(Day)||!Mind.Shuns)return false;
     // Id 0: whether they keep away from anyone at all.
     for(const auto& M:V.MemoriesOf(F.Life.Id))if((!Id||M.About==Id)&&Mind.Memories[M.Row].Shun&&Felt(F,M))return true;
     return false;
@@ -2434,6 +2435,9 @@ void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
         const FLookScope Looking(*this,F);
         FFolkTilts Mem;TakeStock(V,F,Mem); // mood and felt memories, one pass
         const bool Grown=Adult(F)&&!Unable(F); // children and those whose bodies cannot work are offered no work
+        const int Food=Hunger(V,F);
+        const uint8 Missing=uint8(SearchAndFoodBlocks(F,Food)|(Grown?0:FFolkRules::NeedsWork)|
+            (F.MayFeelWrongOrShun(Day)?0:FFolkRules::NeedsWrong));
         // Notice and judge (folk-checks.json): an option reaches SoulSketcher only if the person notices it (a Senses check
         // against how plain it is, need lowering the bar), at the worth they judge it (a Wits check sets the error). One
         // notice roll a decision (one draw: how alert the person is as they weigh the day), read against each option's own
@@ -2443,13 +2447,17 @@ void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
         const auto* Judge=K.Find(ECheckUse::Judge);
         int Sees=MAX_int32,Weighs=MAX_int32,SeeDie=0;
         for(const auto& C:Rules->Policy.Situations[Rules->Day].Options){
-            if(Rules->Work[C.Option]&&!Grown)continue;
-            // A prompted option (watching one's store) comes to mind only while a felt memory tilts it: asked first, so an
-            // option nobody is prompted to costs nothing.
-            const int Tilted=Tilt(F,C.Option,Mem);
-            if(Rules->Prompted[C.Option]&&!Tilted)continue;
+            const uint8 Required=Rules->Requirements[C.Option];
+            if(Required&Missing)continue;
+            // Only prompted options need their tilt before testing feasibility. Skip all other tilts on unavailable deeds.
+            const bool Prompted=(Required&FFolkRules::NeedsPrompt)!=0;
+            int Tilted=0;
+            if(Prompted){
+                Tilted=Tilt(F,C.Option,Mem);
+                if(!Tilted)continue;
+            }
             Subjects[C.Option]=INDEX_NONE;
-            const int Urge=Urgency(V,F,C.Option,Subjects[C.Option]);
+            const int Urge=Urgency(V,F,C.Option,Subjects[C.Option],Food);
             if(Urge<0)continue;
             // Group ties tilt it; so do the mood and what the person still feels about their past (folk-mind.json).
             // Unnoticed options cost nothing more: noticing comes before the worth is weighed.
@@ -2461,6 +2469,7 @@ void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
                 if(R.Degree<EDegree::Success){Tally().Roll[int(EFolkRoll::Unnoticed)]++;continue;}
                 Tally().Roll[int(EFolkRoll::Noticed)]++;
             }
+            if(!Prompted)Tilted=Tilt(F,C.Option,Mem);
             int Worth=FMath::Clamp(Scaled(C.Worth,Urge)+Shift(V,F,C.Option,INDEX_NONE)+Tilted,0,1000);
             if(Judge&&K.Judged[C.Option]){
                 if(Weighs==MAX_int32)Weighs=Mod(V,F,*Judge);
@@ -2487,8 +2496,7 @@ void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
             Tally().Chosen[Pick*3+Band(F.Soul,Rules->Lead[Pick])]++;
             return;
         }
-        const auto Act=Rules->Act[Pick];
-        if(Act==EFolkAct::Teach||Act==EFolkAct::Learn||Act==EFolkAct::Court||Act==EFolkAct::Visit)F.Wait=uint8(FolkLaw.SearchWaitDays);
+        if(Rules->Requirements[Pick]&FFolkRules::NeedsSearch)F.Wait=uint8(FolkLaw.SearchWaitDays);
         Choices.RemoveAll([Pick](const FSoulChoice& C){return C.Option==Pick;});
     }
 }
@@ -2859,7 +2867,7 @@ void FFolkMap::Live(FSettlement& V,FFolkDayPart& Part)
             if(Roll<Worn?WearDown(V,I,Body,Dice):Row>=0?Injure(V,I,Grown,Dice,Row,Doing):Injure(V,I,Grown,Dice))continue;
             // Someone who can no longer work drops a task they hold alone and decides again.
             if(Able&&Unable(F)){
-                if(F.Days&&F.Option!=NoOption&&Rules->Work[F.Option]&&F.Target<0)F.Days=0;
+                if(F.Days&&F.Option!=NoOption&&(Rules->Requirements[F.Option]&FFolkRules::NeedsWork)&&F.Target<0)F.Days=0;
                 Event=true;
             }
         }
@@ -3210,7 +3218,7 @@ bool FFolkMap::Restore()
         TMap<int32,int16> Slots;
         for(int I=0;I<V.Folk.Num();I++)if(V.Folk[I].Alive())Slots.Add(V.Folk[I].Life.Id,int16(I));
         for(const auto& M:V.Memories)if(const int16* S=Slots.Find(M.Who);S&&Loaded.Rules->Mind.Memories.IsValidIndex(M.Row))
-            V.Folk[*S].FeltUntil=FMath::Max(V.Folk[*S].FeltUntil,Loaded.Lived(M)+Loaded.Lasts(V.Folk[*S],M.Row));
+            V.Folk[*S].ExtendFeelings(Loaded.Rules->Mind.Memories[M.Row],Loaded.Lived(M)+Loaded.Lasts(V.Folk[*S],M.Row));
     }
     // Leaders and the mean standing are saved as of the last refresh (FSettlement serializer), not derived here.
     if(!Loaded.Valid())return false;

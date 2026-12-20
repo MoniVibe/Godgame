@@ -550,7 +550,7 @@ bool FFolkBodyCheck::RunTest(const FString& Params)
         int Violations=0,Decisions=0;
         U.Audit=[&](const FSettlement& At,const FFolk& F,TConstArrayView<FSoulChoice>,int,int Situation){
             if(Situation!=Rules.Day||!U.Unable(F)||!U.Adult(F))return;
-            const bool Bad=F.Pick!=255&&Rules.Work[F.Pick];
+            const bool Bad=F.Pick!=255&&(Rules.Requirements[F.Pick]&FFolkRules::NeedsWork);
             U.Later(At,[&,Bad]{Decisions++;Violations+=Bad;});
         };
         U.Advance(Year);
