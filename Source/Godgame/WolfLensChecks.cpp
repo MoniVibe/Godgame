@@ -288,6 +288,8 @@ bool FWolfLensCheck::RunTest(const FString& Params)
             uint32(Young.Mother),uint32(Young.Sire));
     }
     if(!Press(EKeys::G)||!Press(EKeys::Escape)||!TestTrue(TEXT("Escape cancels Find first"),Following(Heir)&&!P.WolfLens->Finding))return false;
+    Control.Graze(Control.Epoch+(Control.Tracks[0].Life.Step+1)*Control.Year/Pasture.StepsPerYear);
+    if(!Press(EKeys::F)||!Same()||!P.ClockPaused)return false;
     auto Returned=[&](){
         return TestTrue(TEXT("Restore the original migration view"),!P.WolfLens&&P.Follow==FirstTrack&&
             P.AnnualView==WasAnnual&&P.PackView==WasPack&&FMath::IsNearlyEqual(P.Altitude,PreviousAltitude,1.e-7));
