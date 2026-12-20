@@ -200,6 +200,11 @@ void FTrail::Pass(FRangeLife& L,uint32 Key,double To)
     // Once all bites and handling have resolved, a hungry neighbour can
     // walk to a leftover carcass. Competing trips start from the same snapshot.
     if(Seconds==HuntEndS){
+        TArray<int,TInlineAllocator<TrailLaw.Places>> Remains;
+        for(int J=0;J<Small.Num();J++)
+            if(!Small[J].Alive()&&Small[J].Food>0)Remains.Add(J);
+        if(Remains.IsEmpty()){Seconds=End;return;}
+        bool Travelling=false;
         for(int I=0;I<Small.Num();I++){
             const auto& A=Small[I];
             auto& M=Moves[I];
@@ -207,8 +212,7 @@ void FTrail::Pass(FRangeLife& L,uint32 Key,double To)
             const auto Here=M.At(Seconds);
             int Best=INDEX_NONE;
             double Distance=FMath::Square(TrailLaw.RoamM);
-            for(int J=0;J<Small.Num();J++){
-                if(Small[J].Alive()||Small[J].Food<=0)continue;
+            for(int J:Remains){
                 const double D=FVector2D::DistSquared(Here,Moves[J].At(Seconds));
                 if(D<Distance){Best=J;Distance=D;}
             }
@@ -220,7 +224,9 @@ void FTrail::Pass(FRangeLife& L,uint32 Key,double To)
             M.Start=Here;M.StartS=HuntEndS;M.Until=Arrival;M.Target=Best;
             M.Velocity=(Moves[Best].At(Seconds)-Here).GetSafeNormal()*Pace;
             M.Returning=false;
+            Travelling=true;
         }
+        if(!Travelling){Seconds=End;return;}
     }
     // Order the strike and the handling of the carcass separately. A
     // hunter removed while feeding never banks the unfinished meal.
