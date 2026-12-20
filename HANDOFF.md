@@ -1,5 +1,17 @@
 # Handoff to Codex: Godgame (Genesis)
 
+## Haven habitat and dispersal, 2026-12-20
+
+Integrated from `4fa42cf` through `ba5cdb3`. Follow a wolf, press **E**, switch residents with **Tab** and browse with the arrows. Try seed 48217 in year four with **G 13.312 Enter**. Range totals show last settled sunlight, arrivals and departures. Home patch fit is the inherited multiplier applied to browse efficiency and site choice. It is not a survival probability.
+
+The live crossing now grows residents from actual births and immigration. Elk can expand and wolf packs can establish additional dens. The detailed day admits all qualifying nearby animals. GRAA retains older imports. `TrailHabitat.h` holds the habitat law. The annual choice uses surveyed land gaps, local food per competitor and SoulSketcher. It debits travel reserves, assigns a fresh local number and preserves birth identity. The camera follows that identity. Local kin controls do not search other ranges. Small animals can move between ranges once. This is coarse annual travel and monthly use of home patches, with no border defence or continuous inter-range pathfinding.
+
+Local experiment logs in Saved/Automation document failures. In `codex-hab-a.log`, foxes were gone by year 20 and a wolf range peaked at 50. The travel test also exposed zero-distance junctions. Settlement now costs energy even at a shared node. In `codex-hab-f.log`, foxes lasted two centuries but were gone at 300. The hearing rule let a still resident betray itself at herd speed. Using actual quarry velocity with sheltered margins in `codex-hab-g.log` left 178 foxes at year 300, alongside 265 wolves and 5,491 elk. All 50 century summaries matched the optimized release. No replenishment or survival floors.
+
+Development build passed. `codex-hab-release.log` records 19 successful Genesis checks and `codex-hab-light.log` records FirstLight. No competing editor, compiler or linker appeared during the checks. Other CPU load varied. See README for timings. Offscreen 1280×720 showed hare #192 on range 02, born #152 on range 13. The 960×540 view showed fox #2 on a sheltered edge. No packaged player rebuild or manual playtest.
+
+Next measure the cost of local searches as ranges grow, and investigate the persistent shift toward smaller, shorter-striding hares with matched habitat controls. Treat the observed survival on five draws as evidence for this geography only.
+
 ## Overnight Haven work, 2026-12-20
 
 Integrated from `c6ccb00` through `a8f50d2` with GPT-6.3 Astra low workers. In Haven, follow a wolf and press **E** for the local observatory. Try seed 48217, year six, **G 21.512 Enter**. The wolf moved from range 21 to 07. The check continued to descendant #639 after his death. The observatory follows an individual in the original range while the wolf travels. Tab changes species and 1 / 2 visit living kin.
