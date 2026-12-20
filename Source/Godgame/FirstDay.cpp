@@ -686,7 +686,8 @@ void FFirstDay::Step(double Sun)
         }
         if(W.Panic>0){
             Do(W,EAct::Run,Danger);
-            Move(W,W.At+(W.At-W.Escape).GetSafeNormal()*R.RetreatM,RunSpeed(W,R.Stalk));
+            Move(W,W.At+(W.At-W.Escape).GetSafeNormal()*R.RetreatM,
+                RunSpeed(W,W.Local()?Web.FoxSpeedMps*PaceFactor(W.Scale,true):R.Stalk));
             continue;
         }
         // A nearby packmate can call the other back to a meal even when live
