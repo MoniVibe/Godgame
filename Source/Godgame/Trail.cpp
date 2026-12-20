@@ -50,7 +50,6 @@ void FTrail::Settle(uint32 Key,int Step)
 // relative to the moving herd. No observer, clock rate or render detail here.
 void FTrail::Begin(const FRangeLife& L,uint32 Key)
 {
-    const auto& R=RangeRules;
     const auto& N=NurseryLaw;
     const int Count=Small.Num();
     FRandomStream Dice(Key^uint32(L.Step)*0x9e3779b9u^0x4af891d3u);
@@ -63,13 +62,7 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
         const auto& A=Small[I];
         if(!A.Alive())continue;
         auto& M=Moves[I];M.Id=A.Id;
-        // Sample around the resident's own feeding ground. Steering towards
-        // a uniform point on the whole range funnels every family to the centre.
-        const double Growth=FMath::Clamp(double(L.Step-A.Born)/TrailLaw.MatureSteps,0.,1.);
-        const double Need=FMath::Clamp(1.-A.Food,0.,1.);
-        const double Reach=Growth*FMath::Lerp(TrailLaw.RoamM,N.WatchM,Need);
-        const FVector2D Offset{Dice.FRandRange(-Reach,Reach),Dice.FRandRange(-Reach,Reach)};
-        M.Start=Ground(A.Home+Offset.GetClampedToMaxSize(Reach));
+        M.Start=A.Placed?FVector2D(A.Foot):A.Home;
         Size[I]=TrailSize(A,L.Step);
         const double Edge=FMath::Max(0.,-TrailHabitat.Exposure(TrailHabitat.Patch(M.Start)));
         const double Screen=TrailHabitat.EdgeScreen*Edge;
@@ -80,13 +73,13 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
         (L.WillHunt(L.Wolves[J])?Order:Followers).Add(J);
     const int Hunting=Order.Num();
     Order.Append(Followers);
-    double Behind[2]{};
-    for(int K=0;K<Order.Num();K++){
-        const int J=Order[K],Side=(J/R.PackSize)%2;
-        auto& M=Moves[Count+J];M.Id=L.Wolves[J].Id;
-        const double Gap=K<Hunting?FMath::Lerp(N.AlertM,R.ApproachM,L.Hunger(L.Wolves[J])):N.WatchM+R.BufferM;
-        Behind[Side]=FMath::Max(Behind[Side]+R.RankM,Gap);
-        M.Start={-Behind[Side],(Side?1.:-1.)*(R.FlankM+R.FanM*(J%R.PackSize)+Dice.FRandRange(-R.WanderM,R.WanderM))};
+    for(int J:Order){
+        auto& M=Moves[Count+J];
+        const auto& W=L.Wolves[J];
+        M.Id=W.Id;
+        // Initial group habitat is independent of current appetite and hunt choice.
+        M.Start=W.Placed?FVector2D(W.Foot):FVector2D(-Dice.FRandRange(N.AlertM,TrailLaw.PackReachM),
+            Dice.FRandRange(-TrailLaw.PackSpreadM,TrailLaw.PackSpreadM));
     }
     // Resolve alarm first. A small hunter that must evade a larger
     // predator cannot spend the same wind pursuing a grazer.
@@ -104,7 +97,8 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
             if(!B.Id||I==J)continue;
             const auto Ray=B.Start-M.Start;
             const double Distance2=Ray.SizeSquared();
-            if(Distance2>N.WatchM*N.WatchM)continue;
+            const double Reach=I<Count?N.WatchM:TrailLaw.SearchM;
+            if(Distance2>Reach*Reach)continue;
             if(I<Count&&Small[J].Parent==M.Id&&L.Step-Small[J].Born<TrailLaw.MatureSteps)continue;
             const double Jaw=Small[J].Hunter?Foraging.FoxJaw:0.;
             if(!CanTake(Body,Size[J],Jaw))continue;
@@ -116,7 +110,7 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
             }
             // The listener hears the quarry, not the marching herd. A still
             // animal under cover gives away no footsteps until it bolts.
-            if((Distance2>Shelter[J].Sight2||!InSightArc(D,Ray.X,N.WolfArc))&&
+            if((Distance2>Shelter[J].Sight2*FMath::Square(Reach/N.WatchM)||!InSightArc(D,Ray.X,N.WolfArc))&&
                 (!B.Fleeing||D>HearingDistance(B.Velocity.Size(),Shelter[J].Screen)))continue;
             const double Score=MealScore(Food,N.Meat*Size[J]+Small[J].Food,D,Size[J],Jaw,1.-Small[J].Damage);
             if(Score>Best){Best=Score;M.Target=J;}
@@ -125,10 +119,10 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
     for(int K=0;K<Hunting;K++){
         const int J=Order[K];
         const auto& W=L.Wolves[J];
-        Search(Count+J,PackBuild(L,J),1.-L.Hunger(W),N.Dash*(1.-W.Damage));
+        Search(Count+J,PackBuild(L,J),1.-L.Hunger(W),TrailLaw.TrailBurstMps*(1.-W.Damage));
     }
     auto Speed=[&](int I){
-        return I<Count?SmallSprint(Size[I],true,Small[I].Stride)*(1.-Small[I].Damage):N.Dash*(1.-L.Wolves[I-Count].Damage);
+        return I<Count?SmallSprint(Size[I],true,Small[I].Stride)*(1.-Small[I].Damage):TrailLaw.TrailBurstMps*(1.-L.Wolves[I-Count].Damage);
     };
     for(int I=0;I<Count;I++){
         const auto& A=Small[I];
@@ -208,7 +202,41 @@ static float EatRemains(FTrailAnimal& Eater,FTrailAnimal& Body,FVector2D At,int 
 
 void FTrail::Pass(FRangeLife& L,uint32 Key,double To)
 {
-    const double End=FMath::Min(To,TrailEndS);
+    if(To>TrailEndS){
+        if(Seconds<TrailEndS)Pass(L,Key,TrailEndS);
+        if(To<=Seconds)return;
+        if(Seconds==TrailEndS){
+            // Resolve the next foraging leg once. Evaluate it analytically at any
+            // clock rate. No second search or redraw when the camera changes.
+            FRandomStream Sites(Key^uint32(L.Step)*0xc4afb43du);
+            for(int I=0;I<Moves.Num();I++){
+                auto& M=Moves[I];
+                const bool Pack=I>=Small.Num();
+                const auto& A=Pack?L.Wolves[I-Small.Num()]:static_cast<const FRangeAnimal&>(Small[I]);
+                if(!A.Alive()||A.Id!=M.Id)continue;
+                const auto Here=M.At(Seconds);
+                M.DepartS=Seconds;
+                if(Pack){
+                    const auto& W=L.Wolves[I-Small.Num()];
+                    const bool Seek=L.WillHunt(W);
+                    const double Spread=TrailLaw.PackSpreadM;
+                    const double Forward=Seek?-Sites.FRandRange(0.,TrailLaw.RearM):-TrailLaw.PackReachM;
+                    M.Destination={Forward,Sites.FRandRange(-Spread,Spread)};
+                    M.TravelMps=TrailLaw.StalkMps*(1.-W.Damage);
+                }else{
+                    const auto& B=Small[I];
+                    const double Reach=FMath::Lerp(TrailLaw.RoamM,NurseryLaw.WatchM,FMath::Clamp(1.-B.Food,0.,1.));
+                    const FVector2D Offset(Sites.FRandRange(-Reach,Reach),Sites.FRandRange(-Reach,Reach));
+                    const auto Centre=M.Fleeing?Ground(Here):B.Home;
+                    M.Destination=Ground(Centre+Offset.GetClampedToMaxSize(Reach));
+                    M.TravelMps=TrailLaw.ForageMps*(1.-B.Damage);
+                }
+            }
+        }
+        Seconds=To;
+        return;
+    }
+    const double End=To;
     if(End<=Seconds)return;
     if(End>HuntEndS&&Seconds<HuntEndS)Pass(L,Key,HuntEndS);
     if(Moves.IsEmpty())Begin(L,Key);
@@ -305,9 +333,18 @@ void FTrail::Forage(FRangeLife& L,uint32 Key,double LocalSeason)
     const auto& Souls=FFaunaSouls::Shared();
     auto Cost=[](const FTrailAnimal& A){return TrailLaw.Cost(A.Stride)*RelativeBuild(A.Trait)*DietLaw.Load(A.Gut);};
     auto Position=[&](int I){return Moves.IsValidIndex(I)?Moves[I].At(Seconds):Small[I].Home;};
+    for(int I=0;I<Moves.Num();I++){
+        const auto& Path=Moves[I];
+        auto& A=I<Small.Num()?static_cast<FRangeAnimal&>(Small[I]):L.Wolves[I-Small.Num()];
+        if(!A.Alive()||A.Id!=Path.Id)continue;
+        A.Foot=FVector2f(Position(I));A.Placed=true;
+        const double Effort=Path.MovingS(Seconds)*Path.Velocity.Size()*TrailLaw.EffortPerM;
+        if(I<Small.Num())Small[I].Food=FMath::Max(0.f,Small[I].Food-float(Effort));
+        else A.Gut.Water=FMath::Max(0.f,A.Gut.Water-float(Effort));
+    }
     // Count arrivals before another meal can overwrite the destination.
     for(int I=0;I<Small.Num();I++)if(Small[I].Alive()&&Moves.IsValidIndex(I)&&Moves[I].Returning&&
-        FVector2D::DistSquared(Position(I),Small[I].Feeding)<=FMath::Square(Habit.PersonalSpaceM))++Returns;
+        FVector2D::DistSquared(Moves[I].At(Moves[I].Until),Small[I].Feeding)<=FMath::Square(Habit.PersonalSpaceM))++Returns;
     // Grazers sharing a patch divide its browse. Count once before
     // feeding so siblings cannot each eat the whole patch.
     const auto& H=TrailHabitat;
@@ -441,6 +478,7 @@ void FTrail::Forage(FRangeLife& L,uint32 Key,double LocalSeason)
         A.Parent=Parent.Id;A.Born=L.Step;A.Food=Web.YoungEnergy;
         A.Gut=DietLaw.Child(Parent.Gut,Parent.Gut,Key^A.Id);
         A.Home=Parent.Home;
+        A.Placed=Parent.Placed;A.Foot=Parent.Foot;
         A.Stride=MutateBuild(Parent.Stride,Key^A.Id^0xc1279badu);
         InheritBody(Parent.Trait,Parent.Marks,Key^A.Id,A.Trait,A.Marks);
         A.Male=Dice.FRand()<Pasture.MaleShare;
@@ -458,10 +496,10 @@ bool FTrail::Valid(const FRangeLife& L)const
         (!Moves.IsEmpty()&&Moves.Num()!=Small.Num()+L.Wolves.Num())||
         Scavenges<0||Returns<0||Gifts<0||!FMath::IsFinite(Scavenged)||Scavenged<0||
         Next<=0||Losses<0||PackKills<0||OtherKills<0||!FMath::IsFinite(PackMeals)||PackMeals<0||
-        !FMath::IsFinite(Seconds)||Seconds<0||Seconds>TrailEndS)return false;
+        !FMath::IsFinite(Seconds)||Seconds<0)return false;
     TSet<int> Alive;
     for(const auto& A:Small){
-        if(!DietLaw.Valid(A.Gut)||A.Id<0||A.Id>=Next||Alive.Contains(A.Id)||A.Born>L.Step||A.Born< -TrailLaw.MatureSteps||
+        if(A.Foot.ContainsNaN()||!DietLaw.Valid(A.Gut)||A.Id<0||A.Id>=Next||Alive.Contains(A.Id)||A.Born>L.Step||A.Born< -TrailLaw.MatureSteps||
            A.Parent<0||A.Sire<0||(A.Alive()&&(A.Parent>=A.Id||A.Sire>=A.Id))||
            A.Alarm>TrailLaw.AlarmLimit||A.FedStep<INDEX_NONE||A.FedStep>L.Step||
            A.Mentor<0||A.Mentor>=Next||(A.Mentor&&A.Mentor!=A.Parent)||
@@ -477,7 +515,9 @@ bool FTrail::Valid(const FRangeLife& L)const
         const int Owner=I<Small.Num()?Small[I].Id:L.Wolves[I-Small.Num()].Id;
         const bool Trip=M.StartS==HuntEndS;
         if(Trip&&(I>=Small.Num()||M.Target<0||M.Fleeing||M.Meal||Seconds<HuntEndS))return false;
-        if(M.Start.ContainsNaN()||M.Velocity.ContainsNaN()||M.Target<INDEX_NONE||
+        if(M.Destination.ContainsNaN()||!FMath::IsFinite(M.TravelMps)||M.TravelMps<0||
+           !FMath::IsFinite(M.DepartS)||M.DepartS<0||M.DepartS>Seconds||
+           M.Start.ContainsNaN()||M.Velocity.ContainsNaN()||M.Target<INDEX_NONE||
            M.Target>=Small.Num()||M.Target==I||!FMath::IsFinite(M.Until)||M.Until<0||M.Until>(Trip?TrailEndS:NurseryLaw.WindS)||
            !FMath::IsFinite(M.StartS)||M.StartS<0||M.StartS>M.Until||(M.StartS>0&&!M.Fleeing&&!Trip)||
            M.Id<0||(Owner>0&&M.Id!=Owner)||(M.Target>=0&&!M.Id)||M.Meal<0||M.Meal>=Next)return false;

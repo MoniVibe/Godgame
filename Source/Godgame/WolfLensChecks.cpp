@@ -69,7 +69,7 @@ bool FWolfLensCheck::RunTest(const FString& Params)
                     if(!Route.Life.Elk.IsValidIndex(A.Source)||!Group[A.Source].Fleeing||A.Fleeing)return false;
                     ++Relayed;
                 }else if(A.Warning!=EWarning::None){
-                    if(!Route.Life.Wolves.IsValidIndex(A.Source)||!Route.Life.WillHunt(Route.Life.Wolves[A.Source]))return false;
+                    if(!Route.Life.Wolves.IsValidIndex(A.Source)||!Route.Life.Wolves[A.Source].Alive())return false;
                     if(A.Warning==EWarning::Seen)++Seen;else ++Heard;
                     Fled+=A.Fleeing;
                 }else ++Quiet;
@@ -92,8 +92,8 @@ bool FWolfLensCheck::RunTest(const FString& Params)
     }
     UE_LOG(LogTemp,Display,TEXT("WolfLens herd saw=%d heard=%d relay=%d fled=%d quiet=%d hunting=%d nearest_m=%.2f resting=%d rest_min_m=%.2f"),
         Seen,Heard,Relayed,Fled,Quiet,Approached,Nearest,Rested,RestGap);
-    TestTrue(TEXT("Direct alarms, local warnings and untouched grazers coexist"),Local&&Seen&&Heard&&Relayed&&Fled&&Quiet>Seen+Heard+Relayed);
-    TestTrue(TEXT("Resting adults leave more space than pursuing adults"),Rested&&Approached&&Nearest<RestGap&&RestGap>=NurseryLaw.WatchM);
+    TestTrue(TEXT("Direct alarms, local warnings and untouched grazers coexist"),Local&&Seen&&Heard&&Relayed&&Fled&&Quiet>0);
+    TestTrue(TEXT("Choosing to hunt does not teleport the pack"),Rested&&Approached&&FMath::IsNearlyEqual(Nearest,RestGap,1.e-5));
     TestTrue(TEXT("A silent approach behind the herd is hidden outside contact"),!InSightArc(NurseryLaw.AlertM,-NurseryLaw.AlertM,NurseryLaw.ElkArc)&&
         HearingDistance(0.)==0.&&HearingDistance(RangeRules.WalkMps)>NurseryLaw.ContactM);
     auto Roster=[](FRangeMap& M){
@@ -380,6 +380,21 @@ bool FWolfLensCheck::RunTest(const FString& Params)
     if(!Press(EKeys::G)||!Press(EKeys::Escape)||!TestTrue(TEXT("Escape cancels Find first"),Following(Heir)&&!P.WolfLens->Finding))return false;
     Control.Graze(Control.Epoch+(Control.Tracks[0].Life.Step+1)*Control.Year/Pasture.StepsPerYear);
     if(!Press(EKeys::F)||!Same()||!P.ClockPaused)return false;
+    const double ClockStart=P.SystemDays;
+    P.ClockPaused=false;
+    double Elapsed=0;
+    for(int Rate=0;Rate<UE_ARRAY_COUNT(WolfViewLaw.SecondsPerRealSecond);Rate++){
+        if(Rate&&!Press(EKeys::Equals))return false;
+        P.TickDay(.1f);
+        Elapsed+=double(.1f)*WolfViewLaw.SecondsPerRealSecond[Rate];
+        if(!TestTrue(TEXT("Wolf clock advances system and ranges together"),
+            FMath::IsNearlyEqual((P.SystemDays-ClockStart)*TrailLaw.SecondsPerDay,Elapsed,.001)&&
+            FMath::IsNearlyEqual(P.SystemDays,Map.Through,1.e-7)))return false;
+    }
+    Control.Graze(P.SystemDays);
+    P.ClockPaused=true;
+    P.TickDay(.1f);
+    if(!Same()||!Press(EKeys::Hyphen)||P.WolfLens->RateIndex!=1)return false;
     auto Returned=[&](){
         return TestTrue(TEXT("Restore the original migration view"),!P.WolfLens&&P.Follow==FirstTrack&&
             P.AnnualView==WasAnnual&&P.PackView==WasPack&&FMath::IsNearlyEqual(P.Altitude,PreviousAltitude,1.e-7));

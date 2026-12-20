@@ -3,6 +3,9 @@
 #include "SmallGame.h"
 #include "WolfLens.h"
 #include "TrailTrees.h"
+#include "HerdSpace.h"
+#include "SightLine.h"
+#include "FloraArt.h"
 #include "Folk.h"
 #include "Winter.h"
 #include "DayZero.h"
@@ -281,8 +284,9 @@ static double FeedingLag(const AGenesis& P,const FPassage& H,const FRangeLife& L
     if(!P.Migration||P.Migration->Year<=0||!L.Trail.Seconds)return 0.;
     const double Start=P.Migration->Epoch+L.Step*P.Migration->Year/Pasture.StepsPerYear;
     const double Elapsed=(P.SystemDays-Start)*TrailLaw.SecondsPerDay;
-    const double Return=FMath::Max(0.,Elapsed-L.Trail.Seconds)*NurseryLaw.Walk;
-    return FMath::Max(0.,H.Speed*L.Trail.Seconds/TrailLaw.SecondsPerDay-Return);
+    const double Bout=FMath::Min(L.Trail.Seconds,TrailEndS);
+    const double Return=FMath::Max(0.,Elapsed-Bout)*NurseryLaw.Walk;
+    return FMath::Max(0.,H.Speed*Bout/TrailLaw.SecondsPerDay-Return);
 }
 // Reconstruct this instant from the live roster. Positions are shared with
 // village reach, encounters and the observer, regardless of camera or frame rate.
@@ -294,17 +298,27 @@ void FCrossing::SpaceHerd(const AGenesis& P,const FPassage& H) const
     auto& Group=H.Travellers;
     const Planet::FTreeSites Sites(P);
     Group.SetNum(Members+Life.Wolves.Num());
-    double Rear=DBL_MAX;
+    TArray<FVector2D> Local;
+    Local.SetNumZeroed(Members);
+    const double WidthShare=1.-HerdSpace.ForestNarrowing*P.Sample(H.D,false).Habitat().Trees;
     for(int I=0;I<Members;I++)if(Present(I)){
         Group[I]=March(P,H,I);
-        Sites.Pass(Group[I].Position,Group[I].Forward,Group[I].Scale);
-        Rear=FMath::Min(Rear,Group[I].Position|H.Forward);
+        Local[I]={Group[I].Position|H.Forward,(Group[I].Position|Side)*WidthShare};
     }
+    GatherHerd(Life,Local,Group);
     auto Place=[&](FTraveller& A,FVector At,FVector Facing){
         const auto D=At.GetSafeNormal();
         A.Position=D*(P.Radius()+P.Sample(D,false).Height);
         A.Forward=FVector::VectorPlaneProject(Facing,D).GetSafeNormal();
     };
+    double Rear=DBL_MAX;
+    for(int I=0;I<Members;I++)if(Present(I)){
+        auto& A=Group[I];
+        const FVector Shift=H.Forward*(Local[I].X-(A.Position|H.Forward))+Side*(Local[I].Y-(A.Position|Side));
+        if(!Shift.IsNearlyZero())Place(A,A.Position+Shift,A.Forward);
+        Sites.Pass(A.Position,A.Forward,A.Scale);
+        Rear=FMath::Min(Rear,A.Position|H.Forward);
+    }
     const double Lag=FeedingLag(P,H,Life);
     H.RearM=(Rear==DBL_MAX?0.:Rear)-H.PackLagM*R.TrailFraction-Lag;
     if(Life.Trail.Moves.IsEmpty()){
@@ -313,49 +327,81 @@ void FCrossing::SpaceHerd(const AGenesis& P,const FPassage& H) const
         H.Opening=MoveTemp(Preview.Moves);
     }
     const auto& Paths=Life.Trail.Moves.IsEmpty()?H.Opening:Life.Trail.Moves;
-    // Wolves that intend to hunt take the near ranks. Others leave the herd
-    // a full sight radius. Empty slots contribute neither tracks nor noise.
     TArray<int,TInlineAllocator<16>> Pack;
-    TArray<int,TInlineAllocator<16>> Followers;
-    for(int J=0;J<Life.Wolves.Num();J++)if(Life.Wolves[J].Alive())
-        (Life.WillHunt(Life.Wolves[J])?Pack:Followers).Add(J);
-    if(Pack.IsEmpty()&&Followers.IsEmpty())return;
-    const int Hunters=Pack.Num();
-    Pack.Append(Followers);
-    for(int K=0;K<Pack.Num();K++){
-        const int J=Pack[K];
+    for(int J=0;J<Life.Wolves.Num();J++)if(Life.Wolves[J].Alive()){
+        Pack.Add(J);
         auto& W=Group[Members+J];
         W=March(P,H,Members+J);
         const auto& Path=Paths[Life.Trail.Small.Num()+J];
         const auto At=Path.At(Life.Trail.Seconds);
         const bool Eating=Path.Meal&&Life.Trail.Small.IsValidIndex(Path.Target)&&Life.Trail.Small[Path.Target].Food>0;
-        auto Move=Life.Trail.Seconds<Path.Until?Path.Velocity:FVector2D::ZeroVector;
+        auto Move=Path.Pace(Life.Trail.Seconds);
         if(Eating)Move=Paths[Path.Target].At(Life.Trail.Seconds)-At;
         const auto Facing=Move.IsNearlyZero()?H.Forward:H.Forward*Move.X+Side*Move.Y;
         Place(W,H.D*P.Radius()+H.Forward*(H.RearM+At.X)+Side*At.Y,Facing);
-        const double Travel=Path.Velocity.Size()*FMath::Min(Path.Until,Life.Trail.Seconds);
+        const double Travel=Path.Velocity.Size()*Path.MovingS(Life.Trail.Seconds);
         W.Stride+=(Travel-Lag)*2.*UE_DOUBLE_PI/(WolfStrideM*W.Scale);
         Sites.Pass(W.Position,W.Forward,W.Scale);
     }
-    if(!Hunters||Rear==DBL_MAX)return;
+    if(Pack.IsEmpty()||Rear==DBL_MAX)return;
     // The watch radius follows actual daylight, never the atlas display light.
-    const double Watch=(P.Poses[P.ActiveWorld].LocalSun|H.D)<N.Dark?N.NightM:N.WatchM;
-    const double Noise=HearingDistance(FMath::Min(R.WalkMps,H.Speed*R.GroundRate(H.Speed)));
+    const double Watch=(P.Poses[P.ActiveWorld].LocalSun|H.D)<N.Dark?SightLaw.NightM:SightLaw.OpenM;
+    const double MarchSpeed=FMath::Min(R.WalkMps,H.Speed*R.GroundRate(H.Speed));
+    // Cache terrain on the tangent plane for this passage only. Interpolate
+    // the ground, but test each actual trunk against the ray independently.
+    TMap<FIntPoint,double> Heights;
+    auto Ground=[&](int X,int Y){
+        const FIntPoint Cell(X,Y);
+        if(const double* Z=Heights.Find(Cell))return *Z;
+        const FVector D=(H.D*P.Radius()+(H.Forward*X+Side*Y)*HerdSpace.GridM).GetSafeNormal();
+        const double Z=(D|H.D)*(P.Radius()+P.Sample(D,false).SurfaceHeight());
+        Heights.Add(Cell,Z);
+        return Z;
+    };
+    auto Screen=[&](FVector At){
+        const double X=(At|H.Forward)/HerdSpace.GridM,Y=(At|Side)/HerdSpace.GridM;
+        const int I=FMath::FloorToInt(X),J=FMath::FloorToInt(Y);
+        const double Z=FMath::Lerp(FMath::Lerp(Ground(I,J),Ground(I+1,J),X-I),
+            FMath::Lerp(Ground(I,J+1),Ground(I+1,J+1),X-I),Y-J);
+        const FVector Normal=At.GetSafeNormal();
+        int Face;double U,V;
+        Planet::CubeCell(Normal,Sites.Resolution,Face,U,V);
+        FVector D;double Height;
+        const int A=FMath::FloorToInt(U),B=FMath::FloorToInt(V);
+        if(Sites.Tree(Face,A,B,D,Height)&&
+            FVector::Dist(D,Normal)*P.Radius()<Height*Planet::FloraArt::Wood.TrunkRadiusFraction&&
+            FVector::Dist(D,P.HomeAxis)*P.Radius()>=P.LandingClearingM){
+            const auto S=P.Sample(D);
+            if(!S.Freshwater()&&S.CutM<=0&&Sites.CanGrow(S,A,B))return Z+Height;
+        }
+        return Z;
+    };
     TArray<int,TInlineAllocator<16>> Callers;
     for(int I=0;I<Members;I++)if(Present(I)){
         auto& A=Group[I];
-        if((A.Position|H.Forward)-Rear>Watch)continue;
         double Best=DBL_MAX;
-        for(int K=0;K<Hunters;K++){
-            const int J=Pack[K];
+        for(int J:Pack){
             const auto Ray=Group[Members+J].Position-A.Position;
             const double Gap=Ray.Size();
-            if(Gap>=Best)continue;
-            const bool Seen=Gap<=Watch&&InSightArc(Gap,Ray|A.Forward,N.ElkArc);
-            if(!Seen&&Gap>=Noise)continue;
+            if(Gap>=Best||Gap>Watch)continue;
+            const auto& W=Group[Members+J];
+            const bool Seen=SightLaw.InCone(Ray,A.Forward,N.ElkArc)&&
+                SightLaw.Clear((A.Position|H.D)+N.EyeM*A.Scale,(W.Position|H.D)+N.HunterEyeM*W.Scale,
+                    Gap,[&](double T){return Screen(A.Position+Ray*T);});
+            if(!Seen){
+                const auto& Path=Paths[Life.Trail.Small.Num()+J];
+                const auto Pace=Path.Pace(Life.Trail.Seconds);
+                const double Speed=Pace.IsNearlyZero()?(Lag>0.?0.:MarchSpeed):Pace.Size();
+                if(Gap>=HearingDistance(Speed))continue;
+            }
             Best=Gap;A.Warning=Seen?EWarning::Seen:EWarning::Heard;A.Source=J;
         }
-        if(A.Source>=0&&Best<FlightDistance(Life.Elk[I].Soul,false,true)){
+        if(A.Source<0)continue;
+        const auto& W=Group[Members+A.Source];
+        const auto Motion=Paths[Life.Trail.Small.Num()+A.Source].Pace(Life.Trail.Seconds);
+        const double Closing=FMath::Max(0.,(H.Forward*Motion.X+Side*Motion.Y)|(A.Position-W.Position).GetSafeNormal());
+        const double Danger=FlightDistance(Life.Elk[I].Soul,false,Closing>N.Walk)+Closing*SightLaw.AssessmentS;
+        if(Best<Danger){
             A.Fleeing=true;Callers.Add(I);
         }
     }
@@ -363,7 +409,6 @@ void FCrossing::SpaceHerd(const AGenesis& P,const FPassage& H) const
     // from the caller, without acquiring a lock on a wolf behind its back.
     for(int I=0;I<Members;I++)if(Present(I)&&Group[I].Warning==EWarning::None){
         auto& A=Group[I];
-        if((A.Position|H.Forward)-Rear>N.AlertM+N.WarningM)continue;
         double Loudest=0.;
         for(int J:Callers){
             const double Power=RelayAlarm(1.,FVector::Dist(A.Position,Group[J].Position),N.WarningM);
@@ -374,6 +419,7 @@ void FCrossing::SpaceHerd(const AGenesis& P,const FPassage& H) const
     // and the space an animal keeps. Weak legs limit the available clearance.
     auto Avoid=[&](FTraveller& A,const FVector& Source,double Clearance){
         const auto Away=FVector::VectorPlaneProject(A.Position-Source,H.D);
+        if(Away.SizeSquared()>=Clearance*Clearance)return;
         const auto Turn=Away.GetSafeNormal();
         const double Strength=FMath::Clamp(1.-Away.Size()/Clearance,0.,1.);
         const double Travel=(1.-Life.Elk[A.Id].Damage)*Strength*FMath::Min(Clearance,R.SpacingM);
@@ -411,7 +457,7 @@ bool FCrossing::TrailMember(const AGenesis& P,const FPassage& H,int Slot,FAnimal
         Total+=Habitat.HareRate;
         if(Dice.FRand()*Total<Habitat.HareRate)Coat=Habitat.Id;
     }
-    const auto Move=T.Seconds>=Path.StartS&&T.Seconds<Path.Until?Path.Velocity:FVector2D::ZeroVector;
+    const auto Move=Path.Pace(T.Seconds);
     const auto Facing=Move.IsNearlyZero()?H.Forward:H.Forward*Move.X+Side*Move.Y;
     const double Lag=FeedingLag(P,H,Life);
     Out={D*(P.Radius()+Site.SurfaceHeight()),FVector::VectorPlaneProject(Facing,D).GetSafeNormal(),Coat,A.Hunter,
@@ -419,7 +465,7 @@ bool FCrossing::TrailMember(const AGenesis& P,const FPassage& H,int Slot,FAnimal
         float(FMath::Fmod(H.Distance*H.Sign-Lag+Path.Velocity.Size()*Path.MovingS(T.Seconds),2.*UE_DOUBLE_PI)),uint32(Path.Id)};
     Out.Soul=A.Soul;Out.Trait=A.Trait;Out.Marks=A.Marks;
     Out.Activity=!A.Alive()?EActivity::Rest:Move.IsNearlyZero()?(Lag>0?EActivity::Watch:EActivity::Explore):
-        Path.Fleeing?EActivity::Flee:Path.StartS==HuntEndS?EActivity::Scavenge:
+        T.Seconds>TrailEndS?EActivity::Forage:Path.Fleeing?EActivity::Flee:Path.StartS==HuntEndS?EActivity::Scavenge:
         Path.Returning?EActivity::Home:Path.Target<0?EActivity::Forage:EActivity::Hunt;
     if(A.Alive())Planet::FTreeSites(P).Pass(Out.Position,Out.Heading,EncounterScale(Out));
     return true;
@@ -432,7 +478,9 @@ FTraveller FCrossing::March(const AGenesis& P,const FPassage& H,int Id) const
     const bool Wolf=Id>=C.Members;
     const int Slot=Wolf?Id-C.Members:Id;
     const uint64 Native=Wolf&&!H.Shore&&(!P.Migration||!P.Migration->Winter)?WolfKey(Slot):0;
-    FRandomStream Rand(Native?(uint32(Native>>32)^uint32(Native)*0x9E3779B9u):C.Key^uint32(Id)*0x9E3779B9u);
+    const bool Resident=!Wolf&&Life.Active()&&Present(Id)&&!H.Shore&&(!P.Migration||!P.Migration->Winter);
+    const int Identity=Resident?Life.Elk[Id].Id:Id;
+    FRandomStream Rand(Native?(uint32(Native>>32)^uint32(Native)*0x9E3779B9u):C.Key^uint32(Identity)*0x9E3779B9u);
     const double Phase=Rand.FRand()*6.2831853;
     Botany::FPedigree Elk;
     const bool Regional=!Wolf&&!H.Shore&&(!P.Migration||!P.Migration->Winter);
@@ -476,7 +524,15 @@ FTraveller FCrossing::March(const AGenesis& P,const FPassage& H,int Id) const
         const int K=Slot%R.PackSize;
         Along=-4.-Lag*.32-3.2*K+Rand.FRand();
         Across=((Slot/R.PackSize)&1?1:-1)*(5.+K*1.18+Rand.FRand()*4.);
+    }else if(Resident){
+        // Independent home offsets in an elongated grazing patch. The
+        // carrying area comes from population and desired personal space.
+        const double Span=R.SpacingM*R.SpacingM*Members/R.TrailWidthM;
+        const double LengthShare=Rand.FRand();
+        Along=LengthShare*Span-LagM;
+        Across=(Rand.FRand()-.5)*R.TrailWidthM*FMath::Sqrt(4.*LengthShare*(1.-LengthShare));
     }else{
+        // Historical census and winter passages have no individual roster.
         const double Row=Slot/R.Columns;
         const int Lane=((Slot%R.Columns)+R.Columns/2)%R.Columns-R.Columns/2;
         Along=Row*R.SpacingM-LagM+(Rand.FRand()-.5)*1.9+FMath::Abs(Lane)*1.3+
@@ -485,7 +541,7 @@ FTraveller FCrossing::March(const AGenesis& P,const FPassage& H,int Id) const
             4.2*FMath::Sin(Row*.41)+FMath::Sin(Lane*2.5);
     }
     // Young travel with the parent, then disperse into the normal formation.
-    if(Young&&Growth<1.&&!Health(Young->Parent,P.SystemDays,Year).Expired){
+    if(!Resident&&Young&&Growth<1.&&!Health(Young->Parent,P.SystemDays,Year).Expired){
         const auto Parent=March(P,H,Young->Parent);
         const FVector Foot=Parent.Position-H.D*P.Radius();
         const double Gap=FamilyRules.SpacingM;
@@ -493,7 +549,7 @@ FTraveller FCrossing::March(const AGenesis& P,const FPassage& H,int Id) const
         Along=FMath::Lerp((Foot|H.Forward)-Gap,Along,Independence);
         Across=FMath::Lerp((Foot|Side)+(Young->Season%2?Gap:-Gap),Across,Independence);
     }
-    Across+=.71*FMath::Sin(Stride*.046+Phase);
+    Across+=(Resident?R.WanderM:.71)*FMath::Sin(Stride*R.SwayPerStride+Phase);
     const FVector D=(H.D+(H.Forward*Along+Side*Across)/P.Radius()).GetSafeNormal();
     const auto S=P.Sample(D,false);
     // Antlers come from the stored animal; a herd without range records draws

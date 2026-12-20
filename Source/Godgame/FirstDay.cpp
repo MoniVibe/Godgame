@@ -1,5 +1,6 @@
 #include "FirstDay.h"
 #include "Stride.h"
+#include "SightLine.h"
 #include "SmallGame.h"
 #include "HabitatSteps.h"
 #include "Genesis.h"
@@ -101,15 +102,18 @@ bool FFirstDay::Visible(const FSubject& A,const FSubject& B,double Range) const
     if(A.Trauma.State()==EAwareness::Dazed)Range*=TraumaLaw.DazeSight;
     if(A.Trauma.Disabled()||D>Range||A.Act==EAct::Rest||A.EyeHeight<=0)return false;
     if(!InSightArc(D,Ray|A.Facing,A.Arc))return false;
-    const double Start=Cell(A.At).Z+A.EyeHeight,End=Cell(B.At).Z+B.EyeHeight*(1.-B.Down*.5);
-    for(double M=R.CellM;M<D;M+=R.CellM)
-        if(Cell(A.At+Ray*(M/D)).Z>FMath::Lerp(Start,End,M/D))return false;
+    auto Eye=[](const FSubject& Body){
+        const double Crouch=Body.Act==EAct::Creep?SightLaw.CrouchShare:0.;
+        return Body.EyeHeight*(1.-Crouch)*(1.-Body.Down*.5);
+    };
+    const double Start=Cell(A.At).Z+Eye(A),End=Cell(B.At).Z+Eye(B);
+    if(!SightLaw.Clear(Start,End,D,[&](double T){return Cell(A.At+Ray*T).Z;},R.CellM))return false;
     for(const auto& Rock:Blocks){
         if(DistanceToRay(Rock.Point,A.At,Ray)>Rock.Radius)continue;
         const double T=FMath::Clamp(((Rock.Point-A.At)|Ray)/FMath::Max(UE_SMALL_NUMBER,D*D),0.,1.);
         if(Cell(Rock.Point).Z+Rock.Radius*R.BlockHeight>FMath::Lerp(Start,End,T))return false;
     }
-    if(D>R.CoverBreakM)for(const auto& Plant:Forage){
+    if(D>(LiveRange?R.ContactM:R.CoverBreakM))for(const auto& Plant:Forage){
         if(Plant.Stock<=0||DistanceToRay(Plant.Point,A.At,Ray)>=R.Shade)continue;
         // The mother can see over low grain at her feet. The calf may be hidden in it.
         const double T=FMath::Clamp(((Plant.Point-A.At)|Ray)/(D*D),0.,1.);
@@ -271,7 +275,10 @@ int FFirstDay::PickPrey(int Id,double Range) const
     const auto& Mate=Life[Ally];
     const bool Escort=Ally!=Id&&Mate.Grip>=0&&V::Distance(W.At,Mate.At)<R.CallM;
     for(int J=0;J<Count;J++)
-        Detected[J]=J!=Ally&&Edible(Id,W,Life[J])&&(Visible(W,Life[J],Range)||Audible(W,Life[J]));
+        Detected[J]=J!=Ally&&Edible(Id,W,Life[J])&&
+            (!LiveRange||J==W.Quarry||(StepIndex+Id+J)%SightLaw.DistantScanSteps==0||
+             V::DistSquared(W.At,Life[J].At)<=FMath::Square(R.WatchM))&&
+            (Visible(W,Life[J],Range)||Audible(W,Life[J]));
     for(int J=0;J<Count;J++){
         if(!Detected[J])continue;
         const auto& B=Life[J];
@@ -537,7 +544,7 @@ void FFirstDay::Step(double Sun)
     const auto& Souls=FFaunaSouls::Shared();
     const double Dt=R.Step;
     const bool Night=Sun<R.Dark;
-    const double Range=Night?R.NightM:R.WatchM;
+    const double Range=LiveRange?(Night?SightLaw.NightM:SightLaw.OpenM):(Night?R.NightM:R.WatchM);
     auto Distance=[](const FSubject& A,const FSubject& B){return V::Distance(A.At,B.At);};
     ++StepIndex;
     BloodField.Age(Dt,Raining);
@@ -590,11 +597,13 @@ void FFirstDay::Step(double Sun)
         }
         const double Saving=Sprint&&A.Wind<FocusLaw.LowWind&&!A.Busy()?
             FocusLaw.WindSaving*A.Focus.Spend(EEffort::Endurance,Dt*FocusLaw.TravelPerS,Fuel):0.;
-        const double Effort=FMath::Max(0.,(A.LastSpeed-R.Walk)/(R.Stalk-R.Walk));
+        const double Rated=LiveRange&&!A.Local()?(Hunter(I)?SightLaw.PursuitMps:SightLaw.FlightMps):R.Stalk;
+        const double Effort=FMath::Max(0.,(A.LastSpeed-R.Walk)/(Rated-R.Walk));
         const double WindRate=Sprint?-(1.-Saving)*Effort/R.WindS:A.Act==EAct::Carry?0.:Recovery/R.RestS;
         A.Wind=FMath::Clamp(A.Wind+Dt*WindRate,0.,1.);
         const double Burn=A.Local()?TrailLaw.Cost(A.LimbLength)/TrailLaw.Upkeep:1.;
-        const double Used=Dt*(R.Metabolism+Effort*R.ChaseCost)*Burn;
+        const double Basal=LiveRange?R.Metabolism*R.Duration/TrailLaw.SecondsPerDay:R.Metabolism;
+        const double Used=Dt*(Basal+Effort*R.ChaseCost)*Burn;
         A.Food=FMath::Max(0.,A.Food-Used);
         const double Demand=Used*StrideLaw.DemandIntervalsPerFood;
         auto& G=A.Gut;
@@ -802,7 +811,8 @@ void FFirstDay::Step(double Sun)
             for(const auto& Patch:Forage){
                 const V To=Patch.Point-W.At;
                 const double Along=To|Direction;
-                if(Patch.Stock<=0||Along<=0||Along>=Gap||To.SizeSquared()>FMath::Square(R.FlankM))continue;
+                const double Search=LiveRange?SightLaw.ScreenReachM:R.FlankM;
+                if(Patch.Stock<=0||Along<=0||Along>=Gap||To.SizeSquared()>FMath::Square(Search))continue;
                 const double Side=FMath::Abs(To^Direction);
                 const double Value=Patch.Height*(Along/To.Size())-Side/Foraging.BrushM;
                 if(Value>BestCover){
@@ -819,7 +829,7 @@ void FFirstDay::Step(double Sun)
         }else{
             W.Conceal=0;
             Do(W,Cut?EAct::Flank:EAct::Stalk,W.Quarry);
-            Move(W,Aim,RunSpeed(W,(W.Local()?SmallSprint(W.Scale,true,W.LimbLength):R.Stalk)*(1.+W.Practice*R.TrackGain)));
+            Move(W,Aim,RunSpeed(W,(W.Local()?SmallSprint(W.Scale,true,W.LimbLength):LiveRange?SightLaw.PursuitMps:R.Stalk)*(1.+W.Practice*R.TrackGain)));
         }
     }
     if(Chasing)Pursuit+=Dt;
@@ -839,12 +849,14 @@ void FFirstDay::Step(double Sun)
             const auto& W=Life[I];
             if(W.Trauma.Disabled()||!Edible(I,W,A))continue;
             const double Gap=Distance(W,A);
+            if(LiveRange&&Gap>R.WatchM&&(StepIndex+I+J)%SightLaw.DistantScanSteps!=0)continue;
             const bool HasYoung=A.Ward>=0&&W.Grip==A.Ward;
             if((Gap>=Closest&&!HasYoung)||!(Visible(A,W,Range)||Audible(A,W)||Gap<R.ContactM))continue;
             Closest=Gap;Threat[J]=I;
             if(HasYoung){Pressed[J]=true;break;}
             Pressed[J]=Gap<(A.Local()?SmallAlert(A.Soul,A.TrailAlarm):
-                FlightDistance(A.Soul,false,W.Act==EAct::Stalk||W.Act==EAct::Flank));
+                FlightDistance(A.Soul,false,W.Act==EAct::Stalk||W.Act==EAct::Flank)+
+                (LiveRange?SightLaw.AssessmentS*FMath::Max(0.,W.LastSpeed*(W.Facing|(A.At-W.At).GetSafeNormal())):0.));
         }
         if(Threat[J]>=0){
             if(A.Alarm<=0)Note(J,EIncident::Alarm,Threat[J]);
@@ -932,7 +944,7 @@ void FFirstDay::Step(double Sun)
             const bool Flee=A.Panic>0||(!A.Local()&&Threat[J]<0);
             Do(A,Flee?EAct::Run:EAct::Watch,Threat[J]);
             if(Flee)Move(A,A.At+(A.At-A.LastKnown).GetSafeNormal()*R.RetreatM+Group,
-                RunSpeed(A,A.Local()?SmallSprint(A.Scale,A.Jaw>0,A.LimbLength):R.Flight));
+                RunSpeed(A,A.Local()?SmallSprint(A.Scale,A.Jaw>0,A.LimbLength):LiveRange?SightLaw.FlightMps:R.Flight));
             else A.Facing=(A.LastKnown-A.At).GetSafeNormal();
             return;
         }
@@ -976,7 +988,7 @@ void FFirstDay::Step(double Sun)
             }else if(Close||Threat[J]<0){
                 if(Close&&M.Act!=EAct::Run)++Withdrawals;
                 Do(M,Close?EAct::Run:EAct::Regroup,DangerId);
-                Move(M,M.At+(M.At-M.LastKnown).GetSafeNormal()*R.RetreatM+Crowd,Close?RunSpeed(M,R.Flight):R.Walk);
+                Move(M,M.At+(M.At-M.LastKnown).GetSafeNormal()*R.RetreatM+Crowd,Close?RunSpeed(M,LiveRange?SightLaw.FlightMps:R.Flight):R.Walk);
             }else{
                 Do(M,EAct::Watch,DangerId);
                 M.Facing=(M.LastKnown-M.At).GetSafeNormal();
@@ -1130,7 +1142,7 @@ bool AGenesis::BeginFirstDay()
     DayWatch=MakeShared<FDayWatch>();
     auto& D=*DayWatch;
     D.Original=D.Dawn=SystemDays;
-    D.Period=FMath::Abs(Planet.SpinHours)/24.;
+    D.Period=Migration->Year>0?R.Duration/TrailLaw.SecondsPerDay:FMath::Abs(Planet.SpinHours)/24.;
     D.Up=H.D;D.Along=H.Forward;
     double Best=-DBL_MAX;
     for(int I=0;Migration->Year<=0&&I<R.SolarSamples;I++){
@@ -1141,6 +1153,7 @@ bool AGenesis::BeginFirstDay()
         if(Score>Best){Best=Score;D.Dawn=At;}
     }
     const bool Live=Migration->Year>0;
+    D.Now.LiveRange=Live;
     D.Now.Count=0;
     AnnualView=Descending=PackView=false;
     SeekFirstDay(0);
@@ -1469,7 +1482,7 @@ void AGenesis::DrawFirstDay(AHearthHUD& Hud,int W,int H)
         else if(!Day.Hunter(Id))++Elk;
     }
     UI.Text(FString::Printf(TEXT("Wild Horizons   /   %d elk   /   %d hares   /   %d foxes   /   Soul set %d"),Elk,Hares,Foxes,D.Variant+1),Margin+20,Margin+30,23,Ivory,0,UI.W*.65);
-    UI.Text(FString::Printf(TEXT("%s    /    %.0f%% of rotation %d"),(Light|D.Up)>0?TEXT("Daylight"):TEXT("Night"),
+    UI.Text(D.Now.LiveRange?FString::Printf(TEXT("Encounter   /   %.1f s"),D.Seconds):FString::Printf(TEXT("%s    /    %.0f%% of rotation %d"),(Light|D.Up)>0?TEXT("Daylight"):TEXT("Night"),
         Phase*100.,RotationNo),UI.W-Margin-20,Margin+30,20,Gold,1);
     UI.Bar(Margin+18,Margin+54,UI.W-2*Margin-36,Phase,Gold);
     double MapRange=Day.RangeM;
@@ -1643,5 +1656,5 @@ void AGenesis::DrawFirstDay(AHearthHUD& Hud,int W,int H)
         UI.Text(FString::Printf(TEXT("%d    %s"),1+I-FFirstDay::Pack,*State),Margin+17,Margin+132+29*(I-FFirstDay::Pack),18,Ivory,0,281);
     }
     if(!CleanView)UI.Dock({{TEXT("Space"),Turns>=D.Days?TEXT("Replay"):D.Paused?TEXT("Resume"):TEXT("Pause")},
-        {TEXT("L"),TEXT("Lineage")},{TEXT("W"),TEXT("Ward")},{TEXT("V"),TEXT("Souls")},{TEXT("P"),D.TrackHunt?TEXT("Family"):TEXT("Hunt")},{TEXT("J"),TEXT("Journal")},{TEXT("Tab"),TEXT("Next")},{TEXT("F1"),TEXT("Senses")},{TEXT("Left"),TEXT("Earlier")},{Turns>=D.Days?TEXT("N"):TEXT("Right"),Turns>=D.Days?TEXT("Next day"):TEXT("Later")},{TEXT("Home"),TEXT("Birth")},{TEXT("Esc"),TEXT("Herd")}});
+        {TEXT("L"),TEXT("Lineage")},{TEXT("W"),TEXT("Ward")},{TEXT("V"),TEXT("Souls")},{TEXT("P"),D.TrackHunt?TEXT("Family"):TEXT("Hunt")},{TEXT("J"),TEXT("Journal")},{TEXT("Tab"),TEXT("Next")},{TEXT("F1"),TEXT("Senses")},{TEXT("Left"),TEXT("Earlier")},{Turns>=D.Days?TEXT("N"):TEXT("Right"),Turns>=D.Days?(D.Now.LiveRange?TEXT("Continue"):TEXT("Next day")):TEXT("Later")},{TEXT("Home"),TEXT("Birth")},{TEXT("Esc"),TEXT("Herd")}});
 }
