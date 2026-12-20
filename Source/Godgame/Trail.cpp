@@ -53,7 +53,7 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
     const int Count=Small.Num();
     FRandomStream Dice(Key^uint32(L.Step)*0x9e3779b9u^0x4af891d3u);
     Moves.Reset();Moves.AddDefaulted(Count+L.Wolves.Num());
-    TArray<double,TInlineAllocator<TrailLaw.Places>> Size;Size.SetNumZeroed(Count);
+    TArray<double,TInlineAllocator<96>> Size;Size.SetNumZeroed(Count);
     for(int I=0;I<Count;I++){
         const auto& A=Small[I];
         if(!A.Alive())continue;
@@ -165,7 +165,7 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
     }
     // Animals outside the chase walk to a remembered patch or explore
     // towards home. Never change an already solved contact trajectory.
-    TArray<uint8,TInlineAllocator<TrailLaw.Places>> Pursued;Pursued.SetNumZeroed(Count);
+    TArray<uint8,TInlineAllocator<96>> Pursued;Pursued.SetNumZeroed(Count);
     for(const auto& M:Moves)if(M.Target>=0)Pursued[M.Target]=true;
     for(int I=0;I<Count;I++){
         const auto& A=Small[I];
@@ -305,7 +305,7 @@ void FTrail::Forage(FRangeLife& L,uint32 Key,double LocalSeason)
     const auto& H=TrailHabitat;
     int Mouths[FTrailHabitat::Patches]{},Neighbours[FTrailHabitat::Patches]{};
     int Signs=0,Dens=0;
-    TArray<int,TInlineAllocator<TrailLaw.Places>> Patch;Patch.SetNumZeroed(Small.Num());
+    TArray<int,TInlineAllocator<96>> Patch;Patch.SetNumZeroed(Small.Num());
     for(int I=0;I<Small.Num();I++){
         const auto& A=Small[I];
         if(!A.Alive())continue;
@@ -350,7 +350,7 @@ void FTrail::Forage(FRangeLife& L,uint32 Key,double LocalSeason)
             Parent->Food-=Gift;A.Food+=Gift;A.Mentor=Parent->Id;++Gifts;
         }
     }
-    TArray<int,TInlineAllocator<TrailLaw.Places>> Parents,Free;
+    TArray<int,TInlineAllocator<96>> Parents,Free;
     for(int I=0;I<Small.Num();I++){
         auto& A=Small[I];
         if(A.Alive()){
@@ -402,7 +402,7 @@ void FTrail::Forage(FRangeLife& L,uint32 Key,double LocalSeason)
         const double Pressure=1.+H.Crowding*FMath::Max(0,Neighbours[Site]-int(Site==Patch[I]));
         // A full stomach can follow a single catch in an otherwise depleted
         // range. Local grazing signs also have to support the next generation.
-        const double Outlook=Parent.Hunter?H.RearingShare*FMath::Min(1.,FMath::Square(Signs/(H.DenPrey*Dens))):1.;
+        const double Outlook=Parent.Hunter?H.RearingShare*FMath::Min(1.,Signs/(H.DenPrey*Dens)):1.;
         if(Dice.FRand()>=H.BirthChance*Outlook*Parent.Food/(Web.Reproduce*Pressure))continue;
         Dens+=Parent.Hunter;
         ++Neighbours[Site];
