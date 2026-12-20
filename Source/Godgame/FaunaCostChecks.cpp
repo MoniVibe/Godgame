@@ -210,13 +210,14 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
         UE_LOG(LogTemp,Display,TEXT("PackLab arm=%s seed=%u removed=%d move=%d transfers=%d returns=%d elkStarved=%d calves=%.2f litter=%d bank=%.3f ration=%.2f ranges=%d lateElk=%.1f lateWolves=%.1f pups=%d natural=%lld starved=%lld wounds=%lld kills=%d peak=%d low=%d decades%s"),
             Arm,Salt,Cull,R.Disperse,Moves,Return,ElkStarved,R.AnnualCalves,R.LitterSize,R.SeedBank,R.PackRation,Occupied,LateElk/25.,LateWolves/25.,Pups,Natural,Starved,Wounds,Hunted,Peak,Low,*Curve);
         if(R.Disperse&&R.LitterSize&&R.CacheMeat){
-            int Foxes=0,Places=0,Hares=0;
+            int Foxes=0,Places=0,Hares=0,Meals=0;
             for(const auto& C:Sim.Tracks){
                 const int Before=Foxes;
+                Meals+=C.Life.Trail.OtherKills;
                 for(const auto& A:C.Life.Trail.Small)if(A.Alive())++(A.Hunter?Foxes:Hares);
                 Places+=Before!=Foxes;
             }
-            UE_LOG(LogTemp,Display,TEXT("Trail century seed=%u removeWolves=%d grazers=%d hunters=%d occupied=%d"),Salt,Cull,Hares,Foxes,Places);
+            UE_LOG(LogTemp,Display,TEXT("Trail century seed=%u removeWolves=%d grazers=%d hunters=%d occupied=%d smallKills=%d"),Salt,Cull,Hares,Foxes,Places,Meals);
         }
         if(!Salt&&!Cull&&R.Disperse&&R.LitterSize&&R.CacheMeat){
             for(int Y=101;Y<=300;Y++){

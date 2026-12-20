@@ -26,7 +26,7 @@ static FVector2D Clearing(FRandomStream& Dice)
 void FTrail::Settle(uint32 Key,int Step)
 {
     FRandomStream Dice(Key^0x281a75edu);
-    FRandomStream Sites(Key^uint32(Step)*0x9e3779b9u^0x4af891d3u);
+    FRandomStream Sites(Key^uint32(Step)*0x9e3779b9u^0x755edcd7u);
     for(int I=0;I<TrailLaw.Places;I++){
         auto& A=Small.AddDefaulted_GetRef();
         A.Hunter=I<TrailLaw.Places/Web.PreyPerFox;
@@ -51,9 +51,12 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
         const auto& A=Small[I];
         if(!A.Alive())continue;
         auto& M=Moves[I];M.Id=A.Id;
-        const auto Site=Clearing(Dice);
-        const auto Reach=TrailLaw.RoamM*FMath::Clamp(double(L.Step-A.Born)/TrailLaw.MatureSteps,0.,1.);
-        M.Start=A.Home+(Site-A.Home).GetClampedToMaxSize(Reach);
+        // Sample around the resident's own feeding ground. Steering towards
+        // a uniform point on the whole range funnels every family to the centre.
+        const double Growth=FMath::Clamp(double(L.Step-A.Born)/TrailLaw.MatureSteps,0.,1.);
+        const double Reach=Growth*TrailLaw.RoamM;
+        const FVector2D Offset{Dice.FRandRange(-Reach,Reach),Dice.FRandRange(-Reach,Reach)};
+        M.Start=Ground(A.Home+Offset.GetClampedToMaxSize(Reach));
         Size[I]=TrailSize(A,L.Step);
     }
     TArray<int,TInlineAllocator<16>> Order,Followers;
@@ -75,7 +78,7 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
         auto& B=Moves[J];
         const auto& Prey=Small[J];
         B.Velocity=Ray.GetSafeNormal()*Foraging.SmallDashMps*PaceFactor(Size[J],Prey.Hunter)*(1.-Prey.Damage);
-        B.StartS=When;B.Fleeing=true;
+        B.StartS=When;B.Fleeing=true;B.Target=INDEX_NONE;
     };
     auto Search=[&](int I,double Body,double Food,double Pace){
         auto& M=Moves[I];
@@ -247,7 +250,7 @@ void FTrail::Forage(FRangeLife& L,uint32 Key)
                         {EFaunaAct::Stay,Souls.Worth(EFaunaAct::Stay,0)},
                         {EFaunaAct::Disperse,Souls.Worth(EFaunaAct::Disperse,Need+(Path.Fleeing?TrailLaw.DangerQ:0))}};
                     if(Souls.Choose(A.Soul,Move)==EFaunaAct::Disperse){
-                        const auto Goal=Path.Fleeing?Path.At(Seconds):Path.Start;
+                        const auto Goal=Path.Fleeing||Path.Target>=0?Path.At(Seconds):Path.Start;
                         A.Home=Ground(A.Home+(Goal-A.Home).GetClampedToMaxSize(TrailLaw.ShiftM));
                     }
                 }
