@@ -112,18 +112,25 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
             for(const auto& C:Long.Tracks)Packs+=C.WolvesAlive()>0;
             Century+=FString::Printf(TEXT(" y%d=%d/%d/%d"),Y,Count(Long,false),Count(Long,true),Packs);
             int Browsers=0,Hunters=0,Caught=0,Occupied=0;
-            double Build[2]{};
+            double Build[2]{},Limbs[2]{},Carrion=0;
+            int Meals=0,Gifts=0,Returns=0,Alarmed=0;
             for(const auto& C:Long.Tracks){
+                const auto& Trail=C.Life.Trail;
+                Meals+=Trail.Scavenges;Carrion+=Trail.Scavenged;
+                Gifts+=Trail.Gifts;Returns+=Trail.Returns;
                 Caught+=C.Life.Trail.PackKills;
                 bool Present=false;
                 for(const auto& A:C.Life.Trail.Small)if(A.Alive()){
                     ++(A.Hunter?Hunters:Browsers);
                     Build[A.Hunter]+=RelativeBuild(A.Trait);Present|=A.Hunter;
+                    Limbs[A.Hunter]+=A.Stride;Alarmed+=A.Alarm>0;
                 }
                 Occupied+=Present;
             }
             if(!Y)Initial=Hunters;
             Last=Hunters;
+            UE_LOG(LogTemp,Display,TEXT("Trail experience y%d meanStride=%.2f/%.2f alarmed=%d scavenges=%d rawFood=%.4f gifts=%d returns=%d"),
+                Y,Limbs[0]/FMath::Max(Browsers,1),Limbs[1]/FMath::Max(Hunters,1),Alarmed,Meals,Carrion,Gifts,Returns);
             UE_LOG(LogTemp,Display,TEXT("FaunaCost trail y%d grazers=%d hunters=%d packKills=%d occupied=%d meanBuild=%.3f/%.3f"),
                 Y,Browsers,Hunters,Caught,Occupied,Build[0]/FMath::Max(Browsers,1),Build[1]/FMath::Max(Hunters,1));
         }

@@ -409,7 +409,8 @@ bool FCrossing::TrailMember(const AGenesis& P,const FPassage& H,int Slot,FAnimal
         A.Food,0,Web.MatureSeconds*FMath::Clamp(float(Life.Step-A.Born)/TrailLaw.MatureSteps,0.f,1.f),
         float(FMath::Fmod(H.Distance*H.Sign-Lag+Path.Velocity.Size()*Path.MovingS(T.Seconds),2.*UE_DOUBLE_PI)),uint32(Path.Id)};
     Out.Soul=A.Soul;Out.Trait=A.Trait;Out.Marks=A.Marks;
-    Out.Activity=!A.Alive()?EActivity::Rest:Move.IsNearlyZero()?(Lag>0?EActivity::Watch:EActivity::Explore):Path.Fleeing?EActivity::Flee:EActivity::Hunt;
+    Out.Activity=!A.Alive()?EActivity::Rest:Move.IsNearlyZero()?(Lag>0?EActivity::Watch:EActivity::Explore):
+        Path.Fleeing?EActivity::Flee:Path.Returning?EActivity::Home:Path.Target<0?EActivity::Forage:EActivity::Hunt;
     if(A.Alive())Planet::FTreeSites(P).Pass(Out.Position,Out.Heading,EncounterScale(Out));
     return true;
 }

@@ -252,7 +252,9 @@ struct FTrailAnimal:FRangeAnimal
 {
     bool Hunter=false;
     float Food=0;
-    uint8 Trait=0,Marks=0;
+    uint8 Trait=0,Marks=0,Stride=128,Alarm=0;
+    int FedStep=INDEX_NONE,Mentor=0;
+    FVector2D Feeding{0,0}; // last successful feeding site, metres
     FVector2D Home{}; // preferred feeding ground in the moving herd frame, metres
     friend FArchive& operator<<(FArchive& Ar,FTrailAnimal& A){
         return Ar<<static_cast<FRangeAnimal&>(A)<<A.Hunter<<A.Food;
@@ -263,7 +265,7 @@ struct FTrailMove
     FVector2D Start{},Velocity{};
     double Until=0,StartS=0;
     int Id=0,Target=INDEX_NONE,Meal=0;
-    bool Fleeing=false;
+    bool Fleeing=false,Returning=false;
     double MovingS(double S)const{return FMath::Max(0.,FMath::Min(S,Until)-StartS);}
     FVector2D At(double S)const{return Start+Velocity*MovingS(S);}
     friend FArchive& operator<<(FArchive& Ar,FTrailMove& M){
@@ -279,6 +281,11 @@ struct FTrailLaw
     double RearM=37.,FrontM=4.; // feeding grounds behind/ahead of last rank
     double RoamM=9.,ShiftM=14.; // local forage radius and maximum home shift per interval
     float KeepMeals=2.f,WeanMeals=2.f; // adult meals retained and target meals before independence
+    int MemorySteps=4,AlarmLimit=3; // grazing intervals remembered, consecutive flights
+    double AlertGainM=.55; // extra warning distance per remembered flight
+    float PaceSpread=.09f,CostSpread=.12f; // fractions either side of neutral limb length
+    float Limb(uint8 Stride)const{return (int(Stride)-128)/128.f;}
+    float Cost(uint8 Stride)const{return Upkeep*(1.f+CostSpread*Limb(Stride));}
     int DangerQ=340; // dispersal worth after a flight, thousandths
 };
 inline constexpr FTrailLaw TrailLaw{};
@@ -287,7 +294,9 @@ struct FTrail
     TArray<FTrailAnimal> Small;
     TArray<FTrailMove> Moves; // small slots then wolf slots, stable for this interval only
     int Next=1,PackKills=0,OtherKills=0,Losses=0;
-    double Seconds=0,PackMeals=0;
+    double Seconds=0,PackMeals=0,Scavenged=0; // raw food consumed from abandoned kills
+    int Scavenges=0,Gifts=0,Returns=0;
+    void Experience(FArchive& Ar);
     void Settle(uint32 Key,int Step);
     void Begin(const struct FRangeLife& L,uint32 Key);
     void Pass(struct FRangeLife& L,uint32 Key,double To);
