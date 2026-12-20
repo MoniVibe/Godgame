@@ -47,6 +47,13 @@ bool FTrailCheck::RunTest(const FString& Params)
         const auto& C=Unwatched.Tracks[I];
         const auto& T=C.Life.Trail;
         const auto H=Map.Locate(P,I);
+        for(int Slot=0;Slot<T.Small.Num();Slot++){
+            FAnimal A{};
+            if(!Map.Tracks[I].TrailMember(P,H,Slot,A)||(!A.Hunter&&Rule(A.Zone).HareLengthM<=0)){
+                AddError(FString::Printf(TEXT("No visible body on range %d slot %d"),I,Slot));
+                return false;
+            }
+        }
         Sated+=Full.Tracks[I].Life.Trail.PackKills;
         Absent+=Removed.Tracks[I].Life.Trail.PackKills;
         Kills+=T.PackKills;
