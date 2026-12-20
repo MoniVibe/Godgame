@@ -124,19 +124,10 @@ bool FWolfLensCheck::RunTest(const FString& Params)
     };
     // Look ahead on the same Haven survey. Read the raw arrival and litter
     // records independently of the family browser, then replay with the camera.
-    // Require a second birth with the same number so Find must cycle matches.
     uint64 Father=0,Pup=0;
     int Born=0,Moved=0,LitterYear=0;
     {
         auto Preview=Control;
-        auto HasEarlierMatch=[&](const FNatalTrail& Arrival){
-            for(const auto& Other:Preview.Tracks){
-                if(Other.Key==Arrival.Home)break;
-                FWolfStory Match;
-                if(Preview.WolfStory((uint64(Other.Key)<<32)|uint32(Arrival.Native),Match))return true;
-            }
-            return false;
-        };
         for(int Y=1;Y<=12&&!Father;Y++){
             Preview.Graze(Preview.Epoch+Y*Preview.Year);
             for(const auto& C:Preview.Tracks){
@@ -147,7 +138,7 @@ bool FWolfLensCheck::RunTest(const FString& Params)
                     const int Child=L.Wolves.IndexOfByPredicate([&](const auto& W){
                         return W.Alive()&&W.Born==L.Step&&W.Sire==Arrival.Local;
                     });
-                    if(Child==INDEX_NONE||!HasEarlierMatch(Arrival))continue;
+                    if(Child==INDEX_NONE)continue;
                     Father=C.WolfKey(Slot);
                     Pup=C.WolfKey(Child);
                     Born=L.Wolves[Slot].Born;
@@ -159,7 +150,7 @@ bool FWolfLensCheck::RunTest(const FString& Params)
             }
         }
     }
-    if(!TestTrue(TEXT("A migrant with an ambiguous birth number sires a litter in twelve years"),Father&&Pup))return false;
+    if(!TestTrue(TEXT("A migrant sires a litter in twelve years"),Father&&Pup))return false;
     if(!TestTrue(TEXT("Enter from the migration view"),P.WatchWolf()&&P.WolfLens&&Following(P.WolfLens->Focus))||
        !Same())return false;
     while(Years*Pasture.StepsPerYear<Born)if(!StepYear())return false;
@@ -203,14 +194,28 @@ bool FWolfLensCheck::RunTest(const FString& Params)
         for(TCHAR Digit:FString::FromInt(Value))if(!Press(Digits[Digit-'0']))return false;
         return true;
     };
-    if(!Press(EKeys::Right)||!Press(EKeys::G)||!TypeNumber(Birth.LocalId)||!Press(EKeys::Enter))return false;
+    // A first-time sire need not share his number with an earlier birth.
+    // Exercise cycling on a real collision, then look up the migrant exactly.
+    TSet<uint32> First;
+    uint64 Match=0;
+    for(const auto& C:Map.Tracks){
+        for(int J=0;J<C.Life.Wolves.Num();J++){
+            const auto Key=C.WolfKey(J);
+            if(!Key||uint32(Key>>32)!=C.Key)continue;
+            if(First.Contains(uint32(Key))){Match=Key;break;}
+            First.Add(uint32(Key));
+        }
+        if(Match)break;
+    }
+    if(!TestTrue(TEXT("Living wolves have a duplicate birth number in distinct ranges"),Match!=0))return false;
+    if(!Press(EKeys::Right)||!Press(EKeys::G)||!TypeNumber(int(uint32(Match)))||!Press(EKeys::Enter))return false;
     int NextMatches=0;
-    while(P.WolfLens->Focus!=Father&&NextMatches<Map.Tracks.Num()){
-        if(!TestTrue(TEXT("Find matches the same number in another range"),uint32(P.WolfLens->Focus)==uint32(Father))||
+    while(P.WolfLens->Focus!=Match&&NextMatches<Map.Tracks.Num()){
+        if(!TestTrue(TEXT("Find matches the same number in another range"),uint32(P.WolfLens->Focus)==uint32(Match))||
            !Press(EKeys::N))return false;
         ++NextMatches;
     }
-    if(!TestTrue(TEXT("Find cycles to the correct birth range"),NextMatches>0&&Following(Father)))return false;
+    if(!TestTrue(TEXT("Find cycles to the correct birth range"),NextMatches>0&&Following(Match)))return false;
     if(!Press(EKeys::Left)||!Press(EKeys::G)||!TypeNumber(Birth.Home+1)||!Press(EKeys::Period)||
        !TypeNumber(Birth.LocalId)||!Press(EKeys::Enter))return false;
     if(!TestTrue(TEXT("Exact range and number resolve the migrant"),Following(Father)))return false;
