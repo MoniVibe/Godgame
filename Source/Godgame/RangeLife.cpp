@@ -478,7 +478,8 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year,con
         const int Width=RangeRules.PackSize;
         const int Existing=Wolves.Num();
         const double Provision=Width*R.PackRation;
-        const bool Expansion=Living()>Founders*TrailHabitat.DenHerdShare;
+        const bool Expansion=Living()>Founders*TrailHabitat.DenHerdShare*
+            (Living(true)+Width)/double(RangeRules.PackCount*Width);
         for(int Start=0;Start<Existing&&Expansion&&R.LitterSize&&LocalFood>=Provision;Start+=Width){
             int Adults[2]{},Leave[2]={INDEX_NONE,INDEX_NONE};
             bool Full=true;

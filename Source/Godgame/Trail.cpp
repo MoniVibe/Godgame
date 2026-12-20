@@ -400,7 +400,7 @@ void FTrail::Forage(FRangeLife& L,uint32 Key,double LocalSeason)
         const double Pressure=1.+H.Crowding*FMath::Max(0,Neighbours[Site]-int(Site==Patch[I]));
         // A full stomach can follow a single catch in an otherwise depleted
         // range. Local grazing signs also have to support the next generation.
-        const double Outlook=Parent.Hunter?FMath::Min(1.,FMath::Square(Signs/(H.DenPrey*Dens))):1.;
+        const double Outlook=Parent.Hunter?H.RearingShare*FMath::Min(1.,FMath::Square(Signs/(H.DenPrey*Dens))):1.;
         if(Dice.FRand()>=H.BirthChance*Outlook*Parent.Food/(Web.Reproduce*Pressure))continue;
         Dens+=Parent.Hunter;
         ++Neighbours[Site];

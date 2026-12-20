@@ -202,7 +202,7 @@ bool FTrailCheck::RunTest(const FString& Params)
                 FMath::IsNearlyEqual(Gained,Lost*Web.FoxEfficiency,1.e-5);
             for(int I=0;I<L.Trail.Small.Num();I++){
                 const auto& A=L.Trail.Small[I];
-                if(!A.Alive()||!A.Parent||!A.Hunter||Month-A.Born>TrailLaw.MatureSteps)continue;
+                if(!A.Alive()||!A.Parent||Month-A.Born>TrailLaw.MatureSteps)continue;
                 const int J=L.Trail.Small.IndexOfByPredicate([&](const auto& B){return B.Id==A.Parent;});
                 if(J<0)continue;
                 auto Care=L,Alone=L;
@@ -304,6 +304,14 @@ bool FTrailCheck::RunTest(const FString& Params)
             Reoccupied+=!Prior[I]&&HunterCount(C)>0;
             MaxWolves=FMath::Max(MaxWolves,C.WolvesAlive());
             MaxHunters=FMath::Max(MaxHunters,HunterCount(C));
+        }
+        if(Y%10==0){
+            int Total=0,Foxes=0,Occupied=0;
+            for(const auto& C:Families.Tracks){
+                for(const auto& A:C.Life.Trail.Small)Total+=A.Alive();
+                Foxes+=HunterCount(C);Occupied+=HunterCount(C)>0;
+            }
+            UE_LOG(LogTemp,Display,TEXT("Habitat year=%d grazers=%d hunters=%d occupied=%d"),Y,Total-Foxes,Foxes,Occupied);
         }
     }
     UE_LOG(LogTemp,Display,TEXT("Habitat century reoccupied=%d peakWolves=%d peakFoxes=%d"),Reoccupied,MaxWolves,MaxHunters);
