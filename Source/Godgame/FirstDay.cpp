@@ -80,6 +80,7 @@ void FFirstDay::Include(const FAnimal& Animal,int Index,V Point,V Forward)
     if(Count==Life.Num())Life.AddDefaulted();
     auto& A=Life[Count++];
     A=FSubject{};
+    A.Gut.Plant=A.Gut.Meat=255; // neutral yield until a persistent resident supplies its gut
     A.PlotSlot=Index;A.Slot=Animal.Id;
     A.At=A.Home=Point;A.Facing=Forward.GetSafeNormal();
     A.Focus=Animal.Focus;A.Food=Animal.Energy;A.Stride=Animal.Stride;
@@ -218,6 +219,7 @@ int FFirstDay::Admit(const FDayEntrant& E)
     const int Id=Count++;
     auto& A=Life[Id];
     A=FSubject{};
+    A.Gut.Plant=A.Gut.Meat=255;
     A.Slot=E.Slot;A.Pack=E.Hunter?E.Pack:-1;A.Soul=E.Soul;
     A.At=A.Home=E.At;A.Facing=E.Facing.GetSafeNormal();
     A.Scale=E.Scale;A.Food=E.Food;A.Stride=E.Stride;A.Crown=E.Crown;A.Thrift=E.Thrift;A.Body=E.Body;
@@ -737,12 +739,12 @@ void FFirstDay::Step(double Sun)
         auto& Prey=Life[W.Quarry];
         if(Distance(W,Prey)<R.ReachM&&Prey.Meat>0){
             Do(W,EAct::Feed,W.Quarry);
-            const bool Resident=W.Gut.Meat||W.Gut.Plant||W.Gut.Plastic;
-            const float Efficiency=Resident?DietLaw.Efficiency(W.Gut,true):1.f;
-            const double Bite=Efficiency>0?FMath::Max(0.,FMath::Min3(Prey.Meat,R.FeedRate*Dt*W.Jaw,(R.Full-W.Food)/(Web.FoxEfficiency*Efficiency))):0.;
+            const float Efficiency=DietLaw.Efficiency(W.Gut,true);
+            if(Efficiency<=0){W.Quarry=INDEX_NONE;continue;}
+            const double Bite=FMath::Max(0.,FMath::Min3(Prey.Meat,R.FeedRate*Dt*W.Jaw,(R.Full-W.Food)/(Web.FoxEfficiency*Efficiency)));
             if(PackMember(I)&&Prey.Local())SmallMeals+=Bite;
             Prey.Meat-=Bite;W.MeatEaten+=Bite;
-            W.Food+=(Resident?DietLaw.Eat(W.Gut,true,float(Bite)):Bite)*Web.FoxEfficiency;
+            W.Food+=DietLaw.Eat(W.Gut,true,float(Bite))*Web.FoxEfficiency;
             W.GenePoints+=Bite*R.GenePerFood;
             if(W.Food>=R.Full||Prey.Meat<=0)Do(W,EAct::Watch);
             continue;
@@ -862,7 +864,7 @@ void FFirstDay::Step(double Sun)
             A.Facing=(F.Point-A.At).GetSafeNormal();
             const double Bite=FMath::Min(F.Stock,R.BiteRate*Dt);
             F.Stock-=Bite;
-            A.Food+=((A.Gut.Plant||A.Gut.Meat||A.Gut.Plastic)?DietLaw.Eat(A.Gut,false,float(Bite)):Bite)*Web.Assimilation*F.Yield();
+            A.Food+=DietLaw.Eat(A.Gut,false,float(Bite),&F.Type->Tissue)*Web.Assimilation*F.Yield();
             if(A.Ward>=0){Grazed+=Bite;Minerals+=F.Type->Tissue.Minerals()*Bite;}
             else HerdGrazed+=Bite;
             if(F.Stock<=0)++Meals;

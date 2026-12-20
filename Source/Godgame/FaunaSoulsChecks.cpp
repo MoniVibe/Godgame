@@ -185,7 +185,7 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
             Living,Living?double(Males)/Living:0.,Young,Young?double(YoungMales)/Young:0.,int(sizeof(bool)));
         TestTrue(TEXT("Both sexes are born"),Young>0&&YoungMales>0&&YoungMales<Young);
         UE_LOG(LogTemp,Display,TEXT("FaunaSouls save bytesPerAnimal=%d (was %d) soulBytes=%d file=%lld animals=%lld"),
-            int(sizeof(int32)*5+sizeof(float)+sizeof(FSoul)+sizeof(bool)),int(sizeof(int32)*4+sizeof(float)),int(sizeof(FSoul)),
+            int(sizeof(int32)*5+sizeof(float)*9+sizeof(uint8)*3+sizeof(FSoul)+sizeof(bool)),int(sizeof(int32)*4+sizeof(float)),int(sizeof(FSoul)),
             IFileManager::Get().FileSize(*File),Animals);
         A.File.Reset();
     }
