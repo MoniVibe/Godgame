@@ -1,4 +1,5 @@
 #include "Ecology.h"
+#include "AirVision.h"
 #include "SurfStep.h"
 #include "HabitatSteps.h"
 #include "Genesis.h"
@@ -40,8 +41,12 @@ void FPlot::Start(const AGenesis& P)
     for(uint64 K:Keys){
         if(!(K&(1ull<<60)))continue;
         const auto& Tile=P.Tiles[K];
-        for(const auto& B:Tile.Blocks)
-            if(FVector::DistSquared(B.Center,Centre)<FMath::Square(RadiusM+2.))Blocks.Add(B);
+        const bool Woodland=!Tile.Deposits.IsEmpty()&&Tile.Deposits[0].Item->Source==Matter::ESource::Tree;
+        for(const auto& B:Tile.Blocks){
+            if(FVector::DistSquared(B.Center,Centre)>=FMath::Square(RadiusM+2.))continue;
+            const int Block=Blocks.Add(B);
+            if(Woodland)TreeBlocks.Add(Block);
+        }
         for(const auto& Deposit:Tile.Deposits){
             if(FVector::DistSquared(Deposit.Base,Centre)>FMath::Square(RadiusM))continue;
             Deposits.Add(Deposit);
@@ -448,14 +453,21 @@ void FPlot::Advance(const AGenesis& P)
         };
         const float DangerM=Web.FleeRangeM+Habit.NervousM*(1.f-2*A.Bold());
         double Best=A.Hunter?DBL_MAX:double(FMath::Square(DangerM));
+        const bool Scanning=Airborne&&A.Hunter;
+        const double Range2=FMath::Square(FMath::Lerp(SightLaw.NightM,SightLaw.OpenM,double(Sun)));
+        if(Scanning)Best=A.Rest<=0&&!A.Returning&&A.Energy<Web.Sated?Range2:0.;
+        int Rays=0;
         int Nearest=Grid.Nearest<false>(A.Position,Best,[&](int J)->const FVector*{
             const auto& Other=Animals[J];
+            if(J>=Adults||Other.Hunter==A.Hunter||Other.Energy<=0||
+               !(A.Hunter?CanReach(A,Other.DepthM):CanReach(Other,A.DepthM)))return nullptr;
             if(A.Hunter&&Other.Aquatic()&&S.Motion.FindRef(Other.Id).Owner!=MAX_uint32)return nullptr;
             if(A.Hunter&&!S.Gardens.IsEmpty()&&Sheltered(Other))return nullptr;
             if(Other.Mode==ELocomotion::Flyer&&A.Hunter&&!Airborne&&
                Other.Position.Size()-A.Position.Size()>Web.CatchRangeM+Reach)return nullptr;
-            return J<Adults&&Other.Hunter!=A.Hunter&&Other.Energy>0&&
-                (A.Hunter?CanReach(A,Other.DepthM):CanReach(Other,A.DepthM))?&Other.Position:nullptr;
+            if(Scanning&&(Best<=0.||FVector::DistSquared(A.Position,Other.Position)>Best||
+                !AirVision.Sees(*this,A,Other,Up,Rays,[&](FVector D){return P.Radius()+P.Sample(D).Height;})))return nullptr;
+            return &Other.Position;
         });
         const bool Covered=Sheltered(A);
         bool Flee=!A.Hunter&&Nearest>=0&&Best<FMath::Square(DangerM)&&!Covered;
@@ -519,6 +531,9 @@ void FPlot::Advance(const AGenesis& P)
                     if(Airborne){A.Returning=true;S.AirMeals++;}
                     Prey.Energy=0;S.Kills++;Hares--;A.Rest=Web.HuntDelayS;
                 }else{Move=Prey.Position-A.Position;A.Activity=EActivity::Hunt;}
+            }else if(Scanning){
+                A.Heading=A.Heading.RotateAngleAxis(AirVision.SearchDegreesPerS*Dt,Up);
+                A.Activity=EActivity::Watch;
             }else if(!A.Hunter){
                 Best=DBL_MAX;
                 Nearest=Grid.Nearest<true>(A.Position,Best,[&](int J)->const FVector*{
