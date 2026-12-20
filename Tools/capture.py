@@ -50,6 +50,7 @@ def main():
     parser.add_argument("--years", type=int, choices=range(1,51), help="Years to advance in year or before observing wolfkin")
     parser.add_argument("--wolf", type=int, nargs=2, metavar=("BIRTH_ROUTE_KEY","BIRTH_ID"), help="Select a recorded birth for wolfkin")
     parser.add_argument("--wolf-kin", type=int, help="Follow child N, or living descendant N for a negative index")
+    parser.add_argument("--observe", choices=("grazers","hunters"), help="Open the wolf view's local observatory")
     parser.add_argument("--wolf-daylight", action="store_true", help="Advance the planet to the brightest local hour for this wolf")
     parser.add_argument("--remove-wolves", action="store_true", help="Apply the live wolf removal at the start of the year view")
     parser.add_argument("--profile", action="store_true", help="Render without screenshot readback and write per-frame timings")
@@ -80,7 +81,7 @@ def main():
         parser.error("--years requires --watch year or wolfkin")
     if args.remove_wolves and args.watch!="year":
         parser.error("--remove-wolves requires --watch year")
-    if (args.wolf or args.wolf_kin is not None or args.wolf_daylight) and args.watch!="wolfkin":
+    if (args.wolf or args.wolf_kin is not None or args.wolf_daylight or args.observe) and args.watch!="wolfkin":
         parser.error("Wolf options require --watch wolfkin")
     if args.wolf and not (0 <= args.wolf[0] < 2**32 and 0 < args.wolf[1] < 2**31):
         parser.error("Expected a route key and positive birth ID")
@@ -159,6 +160,8 @@ def main():
                     cmd.append(f"-WolfKin={args.wolf_kin}")
                 if args.wolf_daylight:
                     cmd.append("-WolfDaylight")
+                if args.observe:
+                    cmd.append(f"-TrailScope={args.observe}")
                 if args.remove_wolves:
                     cmd.append("-RemoveWolves")
                 if args.watch in ("firstday","portrait","stalk","bloodline","homecoming"):

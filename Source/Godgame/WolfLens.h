@@ -3,9 +3,26 @@
 
 namespace Biosphere
 {
+struct FTrailCensus
+{
+    static constexpr int Bands=8; // equal intervals across the inherited byte
+    int Build[Bands]{},Stride[Bands]{},Count=0;
+    static int Band(uint8 Value){return int(Value)*Bands/256;}
+    void CountLiving(const FTrail& Trail,bool Hunter);
+};
+struct FTrailScope
+{
+    int Track=INDEX_NONE,Id=0,StartStep=0;
+    bool Hunter=false;
+    FTrailCensus Opening[2];
+    void Open(const FRangeMap& Map,int Range);
+    int Slot(const FTrail& Trail)const;
+    void Cycle(const FTrail& Trail,int Direction);
+};
 // Session navigation only. The range remains the sole owner of animals and ancestry.
 struct FWolfLens
 {
+    FTrailScope Scope;
     uint64 Focus=0;
     FWolfStory Wolf;
     TArray<uint64> Children,Living,Back;

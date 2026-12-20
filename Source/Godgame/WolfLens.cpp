@@ -65,6 +65,46 @@ FVector FWolfLens::ClearBoom(const AGenesis& P,FVector Target,FVector Boom)
     return Boom.RotateAngleAxis(DetourDeg,Target);
 }
 
+void FTrailCensus::CountLiving(const FTrail& Trail,bool Hunter)
+{
+    *this={};
+    for(const auto& A:Trail.Small)if(A.Alive()&&A.Hunter==Hunter){
+        ++Count;
+        ++Build[Band(A.Trait)];
+        ++Stride[Band(A.Stride)];
+    }
+}
+
+int FTrailScope::Slot(const FTrail& Trail)const
+{
+    return Trail.Small.IndexOfByPredicate([this](const auto& A){return A.Alive()&&A.Id==Id;});
+}
+
+void FTrailScope::Cycle(const FTrail& Trail,int Direction)
+{
+    const int N=Trail.Small.Num();
+    int Index=Slot(Trail);
+    if(Index<0)Index=Direction>0?-1:0;
+    for(int I=0;I<N;++I){
+        Index=(Index+Direction+N)%N;
+        const auto& A=Trail.Small[Index];
+        if(A.Alive()&&A.Hunter==Hunter){Id=A.Id;return;}
+    }
+    Id=0;
+}
+
+void FTrailScope::Open(const FRangeMap& Map,int Range)
+{
+    Track=Range;
+    const auto& Life=Map.Tracks[Range].Life;
+    StartStep=Life.Step;
+    Opening[0].CountLiving(Life.Trail,false);
+    Opening[1].CountLiving(Life.Trail,true);
+    Hunter=!Opening[0].Count;
+    Id=0;
+    Cycle(Life.Trail,1);
+}
+
 bool FWolfLens::Choose(const FRangeMap& Map,uint64 Key,bool Remember)
 {
     FWolfStory Next;
@@ -179,6 +219,26 @@ bool AGenesis::WolfAction(FKey Input)
     ResolveWolf();
     auto& Lens=*WolfLens;
     auto& Map=*Migration;
+    auto& Scope=Lens.Scope;
+    if(Scope.Track!=INDEX_NONE){
+        const auto& Trail=Map.Tracks[Scope.Track].Life.Trail;
+        if(Input==EKeys::Escape||Input==EKeys::E){Scope={};return true;}
+        if(Input==EKeys::Tab){Scope.Hunter=!Scope.Hunter;Scope.Id=0;Scope.Cycle(Trail,1);return true;}
+        if(Input==EKeys::Left||Input==EKeys::Right){Scope.Cycle(Trail,Input==EKeys::Left?-1:1);return true;}
+        if(Input==EKeys::One||Input==EKeys::Two){
+            const int Slot=Scope.Slot(Trail);
+            if(Slot<0)return false;
+            for(const auto& A:Trail.Small)if(A.Alive()&&
+                (Input==EKeys::One?A.Id==Trail.Small[Slot].Parent:A.Parent==Scope.Id)){
+                Scope.Id=A.Id;return true;
+            }
+            return false;
+        }
+        if(Input!=EKeys::SpaceBar&&Input!=EKeys::F&&Input!=EKeys::P&&Input!=EKeys::L)return false;
+    }else if(!Lens.Finding&&Input==EKeys::E){
+        Scope.Open(Map,Follow);
+        return true;
+    }
     if(Lens.Finding&&Input==EKeys::Escape){
         Lens.Finding=false;Lens.Message.Reset();return true;
     }
@@ -286,11 +346,12 @@ void AGenesis::TickWolf(APlayerController& PC,float Dt)
     using namespace Biosphere;
     if(!Migration||!Migration->Tracks.IsValidIndex(Follow)){WolfLens.Reset();return;}
     const auto Press=[&](FKey K){return UIPressed(PC,K);};
-    for(const auto& K:{EKeys::Escape,EKeys::L,EKeys::G,EKeys::Enter,EKeys::BackSpace,EKeys::Period,
+    for(const auto& K:{EKeys::Escape,EKeys::L,EKeys::E,EKeys::G,EKeys::Enter,EKeys::BackSpace,EKeys::Period,
          EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine,EKeys::Zero,
          EKeys::Left,EKeys::Right,EKeys::X,EKeys::M,EKeys::B,EKeys::N,EKeys::Up,EKeys::Down,EKeys::Tab,EKeys::U,EKeys::T,EKeys::F,EKeys::P,EKeys::SpaceBar})
         if(Press(K)){WolfAction(K);return;}
     const TPair<FKey,FKey> Pad[]={
+        {EKeys::Gamepad_LeftThumbstick,EKeys::E},
         {EKeys::Gamepad_DPad_Left,EKeys::Left},{EKeys::Gamepad_DPad_Right,EKeys::Right},
         {EKeys::Gamepad_DPad_Up,EKeys::Up},{EKeys::Gamepad_DPad_Down,EKeys::Down},
         {EKeys::Gamepad_FaceButton_Bottom,EKeys::Enter},{EKeys::Gamepad_FaceButton_Right,EKeys::Escape},

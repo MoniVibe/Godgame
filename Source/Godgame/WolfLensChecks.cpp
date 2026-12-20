@@ -153,6 +153,31 @@ bool FWolfLensCheck::RunTest(const FString& Params)
     if(!TestTrue(TEXT("A migrant sires a litter in twelve years"),Father&&Pup))return false;
     if(!TestTrue(TEXT("Enter from the migration view"),P.WatchWolf()&&P.WolfLens&&Following(P.WolfLens->Focus))||
        !Same())return false;
+    {
+        const uint64 WolfId=P.WolfLens->Focus;
+        if(!Press(EKeys::E))return false;
+        const auto& Scope=P.WolfLens->Scope;
+        const auto& Trail=Map.Tracks[P.Follow].Life.Trail;
+        const int Original=Scope.Id;
+        if(!TestTrue(TEXT("Observatory selects a living grazer in this range"),
+            Scope.Track==P.Follow&&!Scope.Hunter&&Scope.Slot(Trail)>=0))return false;
+        for(const auto& Census:Scope.Opening){
+            int Builds=0,Strides=0;
+            for(int I=0;I<FTrailCensus::Bands;++I){
+                Builds+=Census.Build[I];Strides+=Census.Stride[I];
+            }
+            if(!TestTrue(TEXT("Each resident contributes once to each distribution"),
+                Census.Count>0&&Builds==Census.Count&&Strides==Census.Count))return false;
+        }
+        if(!Press(EKeys::Right)||!TestTrue(TEXT("Browse another grazer"),Scope.Id!=Original)||
+           !Press(EKeys::Left)||!TestTrue(TEXT("Reverse selection"),Scope.Id==Original)||
+           !Press(EKeys::Tab)||!TestTrue(TEXT("Inspect predators"),Scope.Hunter&&Scope.Slot(Trail)>=0&&
+           Trail.Small[Scope.Slot(Trail)].Hunter))return false;
+        auto Replacement=Trail;
+        Replacement.Small[Scope.Slot(Trail)].Id=Replacement.Next++;
+        if(!TestTrue(TEXT("Reused place cannot inherit selection"),Scope.Slot(Replacement)==INDEX_NONE)||
+           !Press(EKeys::Escape)||!TestTrue(TEXT("Back to the same wolf"),Scope.Track==INDEX_NONE&&Following(WolfId))||!Same())return false;
+    }
     while(Years*Pasture.StepsPerYear<Born)if(!StepYear())return false;
     if(!TestTrue(TEXT("Choose the newborn before dispersal"),P.WatchWolf(Father)&&Following(Father)))return false;
     const auto Birth=P.WolfLens->Wolf;
@@ -178,9 +203,35 @@ bool FWolfLensCheck::RunTest(const FString& Params)
         Born,Newborns,int(HuntLaw.FirstHuntSteps),TooSoon,EligibleHunters);
     if(!TestTrue(TEXT("Hungry pups cannot hunt until hunting age, when some do"),
         Birth.Born==P.WolfLens->Step&&Newborns>0&&TooSoon==0&&EligibleHunters>0))return false;
+    if(!Press(EKeys::E))return false;
+    const int ObservedRange=P.WolfLens->Scope.Track,ObservedId=P.WolfLens->Scope.Id;
     while(Years<LitterYear){
         if(!StepYear()||!TestTrue(TEXT("Camera follows the birth identity across ranges"),Following(Father)))return false;
     }
+    if(!TestTrue(TEXT("Dispersal keeps the original observation range and resident"),
+        P.WolfLens->Scope.Track==ObservedRange&&P.WolfLens->Scope.Id==ObservedId&&
+        P.WolfLens->Scope.StartStep==Birth.Born))return false;
+    {
+        const auto& Scope=P.WolfLens->Scope;
+        const auto& Trail=Map.Tracks[ObservedRange].Life.Trail;
+        // Only a living pair is navigable. A depleted range can have none.
+        bool Visited=false;
+        for(int Group=0;Group<2&&!Visited;++Group){
+            if(Group&&!Press(EKeys::Tab))return false;
+            for(int I=0;I<Trail.Small.Num();++I){
+                if(!Press(EKeys::Right))return false;
+                if(!Scope.Id)break;
+                const int ParentId=Scope.Id;
+                if(!Trail.Small.ContainsByPredicate([&](const auto& A){return A.Alive()&&A.Parent==ParentId;}))continue;
+                if(!Press(EKeys::Two)||!TestTrue(TEXT("Follow a living child"),Scope.Slot(Trail)>=0&&
+                    Trail.Small[Scope.Slot(Trail)].Parent==ParentId)||!Press(EKeys::One)||
+                    !TestTrue(TEXT("Return to its parent"),Scope.Id==ParentId))return false;
+                Visited=true;break;
+            }
+        }
+        UE_LOG(LogTemp,Display,TEXT("WolfLens trail kin visited=%d"),int(Visited));
+    }
+    if(!Press(EKeys::E)||!Same())return false;
     const auto Adult=P.WolfLens->Wolf;
     if(!TestTrue(TEXT("Arrival inherited the same parents, soul and birth identity"),
         Birth.Home==Adult.Home&&Adult.Track!=Adult.Home&&Adult.Born==Born&&Adult.Moved==Moved&&

@@ -50,6 +50,94 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
         UI.Text(Label,X+Offset,Y,Theme.Body,Color,0,Span-Offset);
     };
 
+    const auto& Scope=Lens.Scope;
+    if(Migration->Tracks.IsValidIndex(Scope.Track)){
+        const auto& Ground=Migration->Tracks[Scope.Track];
+        const auto& Life=Ground.Life;
+        const auto& Trail=Life.Trail;
+        const int Slot=Scope.Slot(Trail);
+        const auto& Initial=Scope.Opening[Scope.Hunter];
+        FTrailCensus Now;
+        Now.CountLiving(Trail,Scope.Hunter);
+        const float X=Right+Inset;
+        UI.Card(Pad,Pad,Width,344,Aqua);
+        UI.Icon(EGlyph::Eye,Left+14,Pad+28,24,Aqua);
+        UI.Text(FString::Printf(TEXT("TRAIL   /   RANGE %02d"),Scope.Track+1),Left+36,Pad+28,Theme.Caption,Aqua);
+        UI.Text(ClockPaused?TEXT("PAUSED"):TEXT("LIVE"),Left+TextW,Pad+28,Theme.Caption,Gold,1);
+        const FString Kind=Scope.Hunter?TEXT("Fox"):TEXT("Hare");
+        UI.Text(Scope.Id?Kind+TEXT(" ")+WolfNumber(Scope.Id):Kind,Left,Pad+71,Theme.Head,Ivory);
+        if(Slot>=0){
+            const auto& A=Trail.Small[Slot];
+            UI.Text(FString::Printf(TEXT("%.2f yr"),double(Life.Step-A.Born)/Pasture.StepsPerYear),Left+TextW,Pad+71,Theme.Body,Slate,1);
+            UI.Text(FString::Printf(TEXT("Adult build %.0f%%    /    Stride %d of 255"),100.*RelativeBuild(A.Trait),int(A.Stride)),Left,Pad+113,Theme.Body,Ivory,0,TextW);
+            UI.Text(FString::Printf(TEXT("Food %.2f    /    Alarm %d"),A.Food,int(A.Alarm)),Left,Pad+144,Theme.Body,Aqua,0,TextW);
+            UI.Text(A.FedStep<0?FString(TEXT("No feeding site remembered")):
+                FString::Printf(TEXT("Last fed %d intervals ago"),Life.Step-A.FedStep),Left,Pad+174,Theme.Small,Slate,0,TextW);
+            bool Parent=false;
+            int Young=0;
+            for(const auto& Other:Trail.Small)if(Other.Alive()){
+                Parent|=Other.Id==A.Parent;
+                Young+=Other.Parent==A.Id;
+            }
+            UI.Line(Left,Pad+198,Left+TextW,Pad+198,Slate.CopyWithNewOpacity(.4f));
+            Button(EKeys::One,Left,Pad+226,TextW,TEXT("1"),A.Parent?TEXT("Parent ")+WolfNumber(A.Parent)+(Parent?TEXT(""):TEXT("  /  gone")):FString(TEXT("Founder")),Parent);
+            Button(EKeys::Two,Left,Pad+267,TextW,TEXT("2"),FString::Printf(TEXT("Living young  %d"),Young),Young>0);
+            UI.Text(A.Mentor?TEXT("Last caregiver ")+WolfNumber(A.Mentor):FString(TEXT("No recorded caregiver")),Left,Pad+311,Theme.Small,Slate,0,TextW);
+            if(Scope.Track==Follow&&!AnnualView){
+                const auto Hike=Migration->Locate(*this,Follow);
+                FAnimal Subject{};
+                if(Ground.TrailMember(*this,Hike,Slot,Subject)&&Subject.Id==uint32(A.Id)){
+                    const auto V=Camera->GetActorQuat().UnrotateVector(Subject.Position-EyeMetres);
+                    if(V.X>0&&V.SizeSquared()<=FMath::Square(RangeRules.DetailM)){
+                        const double Scale=.5*UI.W/(V.X*FMath::Tan(FMath::DegreesToRadians(Camera->GetCameraComponent()->FieldOfView*.5)));
+                        const float CX=float(.5*UI.W+Scale*V.Y),CY=float(.5*UI.H-Scale*V.Z);
+                        if(CX>Pad+Width+40&&CX<Right-40&&CY>68&&CY<UI.H-112){
+                            UI.Arc(CX,CY,22,20,160,Ink,6);UI.Arc(CX,CY,22,20,160,Aqua,3);
+                            UI.Plate(CX-38,CY-60,76,28,10,Ink,Ink);
+                            UI.Text(WolfNumber(A.Id),CX,CY-46,Theme.Body,Aqua,.5f,70);
+                        }
+                    }
+                }
+            }
+        }else{
+            UI.Text(Scope.Id?TEXT("No longer alive"):TEXT("No survivors"),Left,Pad+124,Theme.Body,Rose);
+            UI.Text(TEXT("Use arrows or Tab to browse"),Left,Pad+165,Theme.Body,Slate);
+        }
+        UI.Card(Right,Pad,Width,386,Gold);
+        UI.Text(TEXT("EVOLUTION   /   ")+Kind.ToUpper(),X,Pad+28,Theme.Caption,Gold);
+        UI.Text(FString::Printf(TEXT("Y %.2f    /    %d alive now"),double(Life.Step)/Pasture.StepsPerYear,Now.Count),X,Pad+62,Theme.Body,Aqua,0,TextW);
+        UI.Text(FString::Printf(TEXT("Y %.2f    /    %d at opening"),double(Scope.StartStep)/Pasture.StepsPerYear,Initial.Count),X,Pad+90,Theme.Small,Gold,0,TextW);
+        auto Chart=[&](float Y,const TCHAR* Label,const int* Original,const int* Current,int Selected){
+            constexpr int N=FTrailCensus::Bands;
+            const float Pitch=TextW/N;
+            int Peak=1;
+            for(int I=0;I<N;++I)Peak=FMath::Max3(Peak,Original[I],Current[I]);
+            UI.Text(Label,X,Y,Theme.Small,Ivory,0,TextW*.72f);
+            UI.Text(FString::Printf(TEXT("peak %d"),Peak),X+TextW,Y,Theme.Small,Slate,1);
+            const float Base=Y+84;
+            for(int I=0;I<N;++I){
+                const float At=X+I*Pitch;
+                if(I==Selected)UI.Rect(At,Y+16,Pitch,68,Ivory.CopyWithNewOpacity(.16f));
+                const float Height=60.f*Current[I]/Peak;
+                if(Current[I])UI.Rect(At+5,Base-Height,Pitch-10,Height,Aqua);
+                const float TickY=Base-60.f*Original[I]/Peak;
+                if(Original[I])UI.Line(At+2,TickY,At+Pitch-2,TickY,Gold,3);
+            }
+            UI.Line(X,Base,X+TextW,Base,Slate);
+        };
+        Chart(Pad+129,TEXT("Build    /    light to heavy"),Initial.Build,Now.Build,Slot<0?-1:FTrailCensus::Band(Trail.Small[Slot].Trait));
+        Chart(Pad+248,TEXT("Stride    /    short to long"),Initial.Stride,Now.Stride,Slot<0?-1:FTrailCensus::Band(Trail.Small[Slot].Stride));
+        UI.Text(TEXT("Bars now   /   ticks at opening"),X,Pad+359,Theme.Small,Slate,0,TextW);
+        const float Y=Pad+386+Law.Gap;
+        UI.Card(Right,Y,Width,166,Aqua);
+        UI.Text(TEXT("RANGE TOTALS"),X,Y+25,Theme.Caption,Aqua);
+        UI.Text(FString::Printf(TEXT("%d gifts    /    %d returns"),Trail.Gifts,Trail.Returns),X,Y+59,Theme.Body,Ivory,0,TextW);
+        UI.Text(FString::Printf(TEXT("%d scavenges    /    %.2f food"),Trail.Scavenges,Trail.Scavenged),X,Y+96,Theme.Body,Ivory,0,TextW);
+        UI.Text(FString::Printf(TEXT("Kills    /    pack %d    others %d"),Trail.PackKills,Trail.OtherKills),X,Y+133,Theme.Small,Slate,0,TextW);
+        UI.Dock({{TEXT("Left"),TEXT("Prev")},{TEXT("Right"),TEXT("Next")},{TEXT("Tab"),Scope.Hunter?TEXT("Hares"):TEXT("Foxes")},
+            {TEXT("F"),TEXT("Interval")},{TEXT("Space"),TEXT("Year")},{TEXT("P"),ClockPaused?TEXT("Resume"):TEXT("Pause")},{TEXT("Esc"),TEXT("Wolf")}});
+        return;
+    }
     FString HuntStatus;
     if(Animal&&!AnnualView){
         const auto Hike=Migration->Locate(*this,Follow);
@@ -223,6 +311,8 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
             UI.Card(Right,Top+114,Width,50,Aqua);
             UI.Text(Notice,Right+Inset,Top+139,Theme.Body,Ivory,0,TextW);UI.Action(Right,Top+114,Width,50,EKeys::N);
         }
+        UI.Card(Right,UI.H-194,Width,56,Aqua);
+        Button(EKeys::E,Right+Inset,UI.H-166,TextW,TEXT("E"),TEXT("Evolution   /   trail life"));
         if(Animal&&!AnnualView){
             UI.Plate(Right+Width-256,UI.H-122,256,32,12,Ink,Ink);
             UI.Text(TEXT("A / D   Orbit      Wheel   Zoom"),Right+Width-128,UI.H-106,Theme.Small,Ivory,.5f,240);
