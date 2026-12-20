@@ -55,7 +55,7 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
     FRandomStream Dice(Key^uint32(L.Step)*0x9e3779b9u^0x4af891d3u);
     Moves.Reset();Moves.AddDefaulted(Count+L.Wolves.Num());
     TArray<double,TInlineAllocator<96>> Size;Size.SetNumUninitialized(Count);
-    struct FShelter{double Sight2,Screen;};
+    struct FShelter{double Sight2,Screen,Alert;};
     TArray<FShelter,TInlineAllocator<96>> Shelter;
     Shelter.SetNumUninitialized(Count);
     for(int I=0;I<Count;I++){
@@ -66,7 +66,7 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
         Size[I]=TrailSize(A,L.Step);
         const double Edge=FMath::Max(0.,-TrailHabitat.Exposure(TrailHabitat.Patch(M.Start)));
         const double Screen=TrailHabitat.EdgeScreen*Edge;
-        Shelter[I]={FMath::Square(N.WatchM*(1.-Screen)),Screen};
+        Shelter[I]={FMath::Square(N.WatchM*(1.-Screen)),Screen,SmallAlert(A.Soul,A.Alarm)};
     }
     TArray<int,TInlineAllocator<16>> Order,Followers;
     for(int J=0;J<L.Wolves.Num();J++)if(L.Wolves[J].Alive())
@@ -95,26 +95,27 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
     };
     auto Search=[&](int I,double Body,double Food,double Pace){
         auto& M=Moves[I];
+        const double Reach=I<Count?N.WatchM:TrailLaw.SearchM;
+        const double SightScale=FMath::Square(Reach/N.WatchM);
         double Best=-DBL_MAX;
         for(int J=0;J<Count;J++){
             auto& B=Moves[J];
             if(!B.Id||I==J)continue;
             const auto Ray=B.Start-M.Start;
             const double Distance2=Ray.SizeSquared();
-            const double Reach=I<Count?N.WatchM:TrailLaw.SearchM;
             if(Distance2>Reach*Reach)continue;
             if(I<Count&&Small[J].Parent==M.Id&&L.Step-Small[J].Born<TrailLaw.MatureSteps)continue;
             const double Jaw=Small[J].Hunter?Foraging.FoxJaw:0.;
             if(!CanTake(Body,Size[J],Jaw))continue;
             const double D=FMath::Sqrt(Distance2);
-            if(D<SmallAlert(Small[J].Soul,Small[J].Alarm)&&
+            if(D<Shelter[J].Alert&&
                 (D<=HearingDistance(Pace)||InSightArc(D,-Ray.X,Foraging.SmallArc))&&
                 (!B.Fleeing||D<B.Until)){
                 Flight(J,Ray,0.);B.Until=D;
             }
             // The listener hears the quarry, not the marching herd. A still
             // animal under cover gives away no footsteps until it bolts.
-            if((Distance2>Shelter[J].Sight2*FMath::Square(Reach/N.WatchM)||!InSightArc(D,Ray.X,N.WolfArc))&&
+            if((Distance2>Shelter[J].Sight2*SightScale||!InSightArc(D,Ray.X,N.WolfArc))&&
                 (!B.Fleeing||D>HearingDistance(B.Velocity.Size(),Shelter[J].Screen)))continue;
             const double Score=MealScore(Food,N.Meat*Size[J]+Small[J].Food,D,Size[J],Jaw,1.-Small[J].Damage);
             if(Score>Best){Best=Score;M.Target=J;}
@@ -143,7 +144,7 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
         if(B.Fleeing&&B.StartS==0)continue;
         const auto Ray=B.Start-Moves[I].Start;
         const double D=Ray.Size();
-        const double Alert=SmallAlert(Small[J].Soul,Small[J].Alarm);
+        const double Alert=Shelter[J].Alert;
         const double Radius=InSightArc(D,-Ray.X,Foraging.SmallArc)?Alert:FMath::Min(Alert,HearingDistance(Speed(I)));
         const double When=FMath::Max(0.,(D-Radius)/Speed(I));
         if(When<(B.Fleeing?B.StartS:N.WindS))Flight(J,Ray,When);
@@ -406,10 +407,11 @@ void FTrail::Forage(FRangeLife& L,uint32 Key,double LocalSeason)
         L.Grass-=Meal;L.Rations+=Meal;
         const float Gain=DietLaw.Eat(A.Gut,false,float(Meal/Need))*Web.HareStart;
         Litter+=FMath::Max(0.,Meal-Gain/Web.HareStart*Need)*DietLaw.Reclaim;
-        if(Gain>=Cost(A)&&A.Food<Web.Reproduce+Cost(A)){
+        const auto Upkeep=Cost(A);
+        if(Gain>=Upkeep&&A.Food<Web.Reproduce+Upkeep){
             A.FedStep=L.Step;A.Feeding=Ground(Position(I));
         }
-        A.Food=FMath::Min(Web.Reproduce+Cost(A),A.Food+Gain);
+        A.Food=FMath::Min(Web.Reproduce+Upkeep,A.Food+Gain);
     }
     auto CanRaise=[&](const FTrailAnimal& A){
         return DietLaw.Weakest(A.Gut)>DietLaw.MinimumStore&&

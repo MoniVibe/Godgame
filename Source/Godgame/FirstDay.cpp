@@ -61,11 +61,6 @@ FDayCell FFirstDay::Cell(V At) const
     if(const auto* Found=Fringe.Find(Key))return *Found;
     return SampleTerrain?Fringe.Add(Key,SampleTerrain(Key.X,Key.Y)):FDayCell{};
 }
-static double DistanceToRay(V P,V Start,V Ray)
-{
-    const double T=FMath::Clamp(((P-Start)|Ray)/FMath::Max(UE_SMALL_NUMBER,Ray.SizeSquared()),0.,1.);
-    return (P-Start-Ray*T).Size();
-}
 double FFirstDay::CoverAt(V Point) const
 {
     double Score=0;
@@ -108,15 +103,17 @@ bool FFirstDay::Visible(const FSubject& A,const FSubject& B,double Range) const
     };
     const double Start=Cell(A.At).Z+Eye(A),End=Cell(B.At).Z+Eye(B);
     if(!SightLaw.Clear(Start,End,D,[&](double T){return Cell(A.At+Ray*T).Z;},R.CellM))return false;
+    const double Len2=FMath::Max(UE_SMALL_NUMBER,Ray.SizeSquared());
+    auto Fraction=[&](V Point){return FMath::Clamp(((Point-A.At)|Ray)/Len2,0.,1.);};
     for(const auto& Rock:Blocks){
-        if(DistanceToRay(Rock.Point,A.At,Ray)>Rock.Radius)continue;
-        const double T=FMath::Clamp(((Rock.Point-A.At)|Ray)/FMath::Max(UE_SMALL_NUMBER,D*D),0.,1.);
+        const double T=Fraction(Rock.Point);
+        if((Rock.Point-A.At-Ray*T).SizeSquared()>FMath::Square(Rock.Radius))continue;
         if(Cell(Rock.Point).Z+Rock.Radius*R.BlockHeight>FMath::Lerp(Start,End,T))return false;
     }
     if(D>(LiveRange?R.ContactM:R.CoverBreakM))for(const auto& Plant:Forage){
-        if(Plant.Stock<=0||DistanceToRay(Plant.Point,A.At,Ray)>=R.Shade)continue;
-        // The mother can see over low grain at her feet. The calf may be hidden in it.
-        const double T=FMath::Clamp(((Plant.Point-A.At)|Ray)/(D*D),0.,1.);
+        if(Plant.Stock<=0)continue;
+        const double T=Fraction(Plant.Point);
+        if((Plant.Point-A.At-Ray*T).SizeSquared()>=FMath::Square(R.Shade))continue;
         if(Cell(Plant.Point).Z+Plant.Height>FMath::Lerp(Start,End,T))return false;
     }
     return true;
@@ -269,22 +266,20 @@ int FFirstDay::PickPrey(int Id,double Range) const
     const auto& R=NurseryLaw;
     int Best=-1;
     double Highest=-DBL_MAX;
-    TArray<bool,TInlineAllocator<128>> Detected;
-    Detected.SetNumUninitialized(Count);
+    TArray<int,TInlineAllocator<32>> Detected;
     const int Ally=Partner(Id);
     const auto& Mate=Life[Ally];
     const bool Escort=Ally!=Id&&Mate.Grip>=0&&V::Distance(W.At,Mate.At)<R.CallM;
     for(int J=0;J<Count;J++)
-        Detected[J]=J!=Ally&&Edible(Id,W,Life[J])&&
+        if(J!=Ally&&Edible(Id,W,Life[J])&&
             (!LiveRange||J==W.Quarry||(StepIndex+Id+J)%SightLaw.DistantScanSteps==0||
              V::DistSquared(W.At,Life[J].At)<=FMath::Square(R.WatchM))&&
-            (Visible(W,Life[J],Range)||Audible(W,Life[J]));
-    for(int J=0;J<Count;J++){
-        if(!Detected[J])continue;
+            (Visible(W,Life[J],Range)||Audible(W,Life[J])))Detected.Add(J);
+    for(int J:Detected){
         const auto& B=Life[J];
         int Company=0;
-        for(int K=0;K<Count;K++)
-            if(K!=J&&Detected[K]&&Life[K].Scale>=Foraging.CrowdScale&&Life[K].Act!=EAct::Dead&&V::Distance(B.At,Life[K].At)<R.GroupM)++Company;
+        for(int K:Detected)
+            if(K!=J&&Life[K].Scale>=Foraging.CrowdScale&&Life[K].Act!=EAct::Dead&&V::Distance(B.At,Life[K].At)<R.GroupM)++Company;
         const bool Screen=Escort&&B.Act==EAct::Rescue&&V::Distance(B.At,Mate.At)<GripLaw.ScreenM;
         const double Gap=V::Distance(W.At,B.At);
         // A quick meal can outrank a more valuable but distant or guarded one.
@@ -1520,7 +1515,8 @@ void AGenesis::DrawFirstDay(AHearthHUD& Hud,int W,int H)
                 continue;
             }
             if(Animal.Act!=EAct::Rest&&Animal.Act!=EAct::Dead){
-                const double Reach=(Light|D.Up)<R.Dark?R.NightM:R.WatchM;
+                const bool Night=(Light|D.Up)<R.Dark;
+                const double Reach=Day.LiveRange?(Night?SightLaw.NightM:SightLaw.OpenM):(Night?R.NightM:R.WatchM);
                 for(int Ray=0;Ray<=24;Ray++){
                     const auto Beam=Animal.Facing.GetRotated((Ray/24.-.5)*Animal.Arc);
                     auto SampleTarget=Day.Life[FFirstDay::Calf];
