@@ -210,9 +210,25 @@ void FTrail::Forage(FRangeLife& L,uint32 Key)
     FRandomStream Dice(Key^uint32(L.Step)*0x85ebca6bu);
     const auto& Souls=FFaunaSouls::Shared();
     auto Cost=[](const FTrailAnimal& A){return TrailLaw.Upkeep*RelativeBuild(A.Trait);};
-    for(auto& A:Small)if(A.Alive()&&!A.Hunter){
+    // Grazers sharing a patch divide its browse. Count once before
+    // feeding so siblings cannot each eat the whole patch.
+    constexpr double Length=TrailLaw.FrontM+TrailLaw.RearM,Width=RangeRules.TrailWidthM;
+    constexpr int Across=int(Width/TrailLaw.RoamM)+1,Along=int(Length/TrailLaw.RoamM)+1;
+    int Patch[TrailLaw.Places]{},Mouths[Across*Along]{};
+    for(int I=0;I<Small.Num();I++){
+        const auto& A=Small[I];
+        if(!A.Alive()||A.Hunter)continue;
+        const auto At=Moves.IsValidIndex(I)?Ground(Moves[I].At(Seconds)):A.Home;
+        const int X=FMath::Clamp(int(Along*(At.X+TrailLaw.RearM)/Length),0,Along-1);
+        const int Y=FMath::Clamp(int(Across*(At.Y+Width*.5)/Width),0,Across-1);
+        Patch[I]=X*Across+Y;
+        ++Mouths[Patch[I]];
+    }
+    for(int I=0;I<Small.Num();I++){
+        auto& A=Small[I];
+        if(!A.Alive()||A.Hunter)continue;
         const double Need=TrailLaw.Browse*RelativeBuild(A.Trait);
-        const double Meal=FMath::Min(L.Grass,Need);
+        const double Meal=FMath::Min(L.Grass,FMath::Min(Need,TrailLaw.Browse/Mouths[Patch[I]]));
         L.Grass-=Meal;L.Rations+=Meal;
         A.Food=FMath::Min(Web.Reproduce+Cost(A),A.Food+float(Meal/Need)*Web.HareStart);
     }

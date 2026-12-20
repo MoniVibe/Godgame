@@ -152,8 +152,10 @@ bool FTrailCheck::RunTest(const FString& Params)
                 }
                 const auto& Fed=Care.Trail.Small;
                 const auto& Solo=Alone.Trail.Small;
-                if(Care.Trail.Next!=L.Trail.Next||Alone.Trail.Next!=L.Trail.Next||
-                    Fed[I].Id!=A.Id||Solo[I].Id!=A.Id||Fed[J].Id!=A.Parent||Solo[J].Id!=A.Parent)continue;
+                // Unrelated births do not change the two food balances.
+                auto Bred=[&](const auto& B){return B.Parent==A.Parent&&B.Born==Month;};
+                if(Fed.ContainsByPredicate(Bred)||Solo.ContainsByPredicate(Bred)||Fed[I].Id!=A.Id||
+                    Solo[I].Id!=A.Id||Fed[J].Id!=A.Parent||Solo[J].Id!=A.Parent)continue;
                 const double Gain=Fed[I].Food-Solo[I].Food;
                 if(Gain<=0)continue;
                 ++Gifts;
