@@ -392,18 +392,15 @@ bool FCrossing::TrailMember(const AGenesis& P,const FPassage& H,int Slot,FAnimal
     const auto At=Path.At(T.Seconds);
     const FVector Side=H.D^H.Forward;
     const auto D=(H.D*P.Radius()+H.Forward*(H.RearM+At.X)+Side*At.Y).GetSafeNormal();
-    // Height-only samples have no habitat and therefore no body length.
-    // An animal crossing ground with no resident morph keeps a body from
-    // the trail's distribution of habitable clearings.
+    // Sample the coat once per family pattern from the terrestrial morphs.
+    // Crossing a habitat boundary must not change colour or body length.
     const auto Site=P.Sample(D);
     auto Coat=Site.Zone;
-    if(!Site.Habitat().Animal){
-        FRandomStream Dice(Key^uint32(Path.Id)*0x9e3779b9u);
-        float Total=0;
-        for(const auto& Habitat:Table)if(Habitat.Animal){
-            Total+=Habitat.HareRate;
-            if(Dice.FRand()*Total<Habitat.HareRate)Coat=Habitat.Id;
-        }
+    FRandomStream Dice(Key^uint32(A.Marks>>2)*0x9e3779b9u);
+    float Total=0;
+    for(const auto& Habitat:Table)if(Habitat.Animal){
+        Total+=Habitat.HareRate;
+        if(Dice.FRand()*Total<Habitat.HareRate)Coat=Habitat.Id;
     }
     const auto Move=T.Seconds>=Path.StartS&&T.Seconds<Path.Until?Path.Velocity:FVector2D::ZeroVector;
     const auto Facing=Move.IsNearlyZero()?H.Forward:H.Forward*Move.X+Side*Move.Y;

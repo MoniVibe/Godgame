@@ -42,7 +42,7 @@ bool FTrailCheck::RunTest(const FString& Params)
     Unwatched.Graze(End);Removed.Graze(End);Full.Graze(End);
     int Kills=0,Escaped=0,Warned=0,Sated=0,Absent=0,Named=0,Films=0,Contested=0;
     bool Balanced=true,Contact=true,Handled=false;
-    int Rivals=0;
+    int Rivals=0,Late=0;
     for(int I=0;I<Map.Tracks.Num();I++){
         const auto& C=Unwatched.Tracks[I];
         const auto& T=C.Life.Trail;
@@ -62,6 +62,10 @@ bool FTrailCheck::RunTest(const FString& Params)
         for(int J=0;J<T.Moves.Num();J++){
             const auto& M=T.Moves[J];
             Warned+=M.Fleeing;
+            if(M.StartS>0){
+                ++Late;
+                Contact&=M.At(M.StartS)==M.Start&&M.At(M.Until)!=M.Start&&M.Fleeing;
+            }
             if(M.Target<0)continue;
             if(Targets.Contains(M.Target))++Contested;
             Targets.Add(M.Target);
@@ -96,6 +100,7 @@ bool FTrailCheck::RunTest(const FString& Params)
     TestTrue(TEXT("Food is only available after handling a real carcass"),Handled);
     UE_LOG(LogTemp,Display,TEXT("Biosphere pack prey grazers=%d smallHunters=%d"),Named-Rivals,Rivals);
     TestTrue(TEXT("Both small grazers and smaller predators are taken"),Rivals>0&&Rivals<Named);
+    TestTrue(TEXT("Approaches trigger real flight after the opening survey"),Late>0&&Contact);
     const auto File=FPaths::ProjectSavedDir()/TEXT("Automation")/FGuid::NewGuid().ToString()/TEXT("Trail.bin");
     auto Revisit=Fresh;
     Map.File=Revisit.File=File;
@@ -111,7 +116,8 @@ bool FTrailCheck::RunTest(const FString& Params)
             FAnimal A{};
             const bool Found=Route.TrailMember(P,H,I,A);
             const auto& B=Route.Life.Trail.Small[I];
-            if(Found!=(B.Alive()||B.Food>0)||(Found&&((B.Alive()&&A.Id!=uint32(B.Id))||A.Hunter!=B.Hunter||A.Energy!=B.Food)))return false;
+            if(Found!=(B.Alive()||B.Food>0)||(Found&&((B.Alive()&&A.Id!=uint32(B.Id))||
+                A.Hunter!=B.Hunter||A.Energy!=B.Food||A.Trait!=B.Trait||A.Marks!=B.Marks)))return false;
         }
     }
     TestTrue(TEXT("Watching, jumping and resuming yield identical deaths and meals"),
@@ -125,6 +131,61 @@ bool FTrailCheck::RunTest(const FString& Params)
     }
     UE_LOG(LogTemp,Display,TEXT("Biosphere year one living=%d hunters=%d offspring=%d"),Living,Hunters,Born);
     TestTrue(TEXT("Small families persist by descent"),Born>0&&Hunters>0);
+    // Walk the real population one interval at a time. For each eligible
+    // juvenile try the same forage with just that relationship removed.
+    auto Families=Fresh;
+    int Gifts=0,Shifts=0,Kept=0,Inherited=0,Changed=0;
+    bool Conserved=true,Related=true;
+    for(int Month=1;Month<=Pasture.StepsPerYear;Month++){
+        for(auto& C:Families.Tracks){
+            auto& L=C.Life;
+            L.Trail.Pass(L,C.Key,NurseryLaw.WindS+Web.FeedDelayS);
+            for(int I=0;I<L.Trail.Small.Num();I++){
+                const auto& A=L.Trail.Small[I];
+                if(!A.Alive()||!A.Parent||!A.Hunter||Month-A.Born>TrailLaw.MatureSteps)continue;
+                const int J=L.Trail.Small.IndexOfByPredicate([&](const auto& B){return B.Id==A.Parent;});
+                if(J<0)continue;
+                auto Care=L,Alone=L;
+                Alone.Trail.Small[I].Parent=0;
+                for(auto* Arm:{&Care,&Alone}){
+                    ++Arm->Step;Arm->Trail.Forage(*Arm,C.Key);
+                }
+                const auto& Fed=Care.Trail.Small;
+                const auto& Solo=Alone.Trail.Small;
+                if(Care.Trail.Next!=L.Trail.Next||Alone.Trail.Next!=L.Trail.Next||
+                    Fed[I].Id!=A.Id||Solo[I].Id!=A.Id||Fed[J].Id!=A.Parent||Solo[J].Id!=A.Parent)continue;
+                const double Gain=Fed[I].Food-Solo[I].Food;
+                if(Gain<=0)continue;
+                ++Gifts;
+                Conserved&=FMath::IsNearlyEqual(Gain,double(Solo[J].Food-Fed[J].Food),1.e-6)&&Fed[J].Food>0;
+            }
+        }
+        const auto Before=Families;
+        Families.Graze(Families.Epoch+Families.Year*Month/Pasture.StepsPerYear);
+        for(int T=0;T<Families.Tracks.Num();T++){
+            const auto& Now=Families.Tracks[T].Life.Trail;
+            const auto& Past=Before.Tracks[T].Life.Trail;
+            for(int I=0;I<Now.Small.Num();I++){
+                const auto& A=Now.Small[I];
+                if(!A.Alive())continue;
+                if(A.Id==Past.Small[I].Id){
+                    ++(A.Home==Past.Small[I].Home?Kept:Shifts);
+                    Related&=A.Trait==Past.Small[I].Trait&&A.Marks==Past.Small[I].Marks;
+                    continue;
+                }
+                const auto* Parent=Now.Small.FindByPredicate([&](const auto& B){return B.Id==A.Parent;});
+                if(!Parent||!A.Parent)return false;
+                ++Inherited;Changed+=A.Trait!=Parent->Trait;
+                Related&=Parent->Home==A.Home&&(Parent->Marks>>2)==(A.Marks>>2)&&
+                    FMath::Abs(int(A.Trait)-Parent->Trait)<=FlightLaw.MutationSteps;
+            }
+        }
+    }
+    UE_LOG(LogTemp,Display,TEXT("Biosphere late=%d births=%d changed=%d gifts=%d shifted=%d kept=%d"),
+        Late,Inherited,Changed,Gifts,Shifts,Kept);
+    TestTrue(TEXT("A living parent pays for the extra food of its own young"),Gifts>0&&Conserved);
+    TestTrue(TEXT("Bodies persist, young inherit their site and build with variation"),Related&&
+        Inherited&&Changed&&Kept&&Shifts&&Bytes(Families)==Bytes(Map));
     Map=Fresh;
     if(!TestTrue(TEXT("Live encounter opens"),P.BeginFirstDay()))return false;
     const auto& Route=Map.Tracks[P.Follow];
@@ -134,6 +195,8 @@ bool FTrailCheck::RunTest(const FString& Params)
         const auto& A=D.Life[I];
         if(A.Local()){
             if(!Route.Life.Trail.Small.IsValidIndex(A.PlotSlot)||A.Slot!=Route.Life.Trail.Small[A.PlotSlot].Id)return false;
+            const auto& Small=Route.Life.Trail.Small[A.PlotSlot];
+            if(!FMath::IsNearlyEqual(A.Scale,SmallScale(Small.Hunter)*RelativeBuild(Small.Trait)))return false;
             ++Residents;
         }
     }

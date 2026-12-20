@@ -67,19 +67,60 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
     {
         auto Long=Fresh;
         FString Century;
+        int Killed=0,Dependent=0,FirstMiss=0,LostOnMiss=0,Other=0,Newborn=0,Initial=0,Last=0;
         for(int Y=0;Y<=100;Y++){
-            if(Y)Long.Graze(Long.Epoch+Long.Year*Y);
+            // Count a predation only at a recorded strike. Other losses
+            // include both upkeep and background mortality.
+            if(Y)for(int M=1;M<=Pasture.StepsPerYear;M++){
+                struct FAtRisk{int Track,Slot,Id,Age;bool FirstUnfed;};
+                TArray<FAtRisk> Survivors;
+                int Track=0;
+                for(auto& C:Long.Tracks){
+                    auto& L=C.Life;
+                    L.Trail.Pass(L,C.Key,NurseryLaw.WindS+Web.FeedDelayS);
+                    for(const auto& Move:L.Trail.Moves)
+                        if(Move.Meal&&Move.Target>=0&&L.Trail.Small[Move.Target].Hunter)++Killed;
+                    for(int I=0;I<L.Trail.Small.Num();I++){
+                        const auto& A=L.Trail.Small[I];
+                        if(!A.Alive()||!A.Hunter)continue;
+                        const int Age=L.Step-A.Born;
+                        Survivors.Add({Track,I,A.Id,Age,A.Parent&&Age==TrailLaw.MatureSteps&&!L.Trail.Moves[I].Meal});
+                    }
+                    ++Track;
+                }
+                Long.Graze(Long.Epoch+Long.Year*(Y-1.+double(M)/Pasture.StepsPerYear));
+                for(const auto& C:Long.Tracks)for(const auto& A:C.Life.Trail.Small)
+                    Newborn+=A.Hunter&&A.Alive()&&A.Born==C.Life.Step;
+                for(const auto& A:Survivors){
+                    const bool Lost=A.Id!=Long.Tracks[A.Track].Life.Trail.Small[A.Slot].Id;
+                    Other+=Lost;
+                    Dependent+=Lost&&A.Age<TrailLaw.MatureSteps;
+                    if(A.FirstUnfed){++FirstMiss;LostOnMiss+=Lost;}
+                }
+            }
             if(Y%10)continue;
             int Packs=0;
             for(const auto& C:Long.Tracks)Packs+=C.WolvesAlive()>0;
             Century+=FString::Printf(TEXT(" y%d=%d/%d/%d"),Y,Count(Long,false),Count(Long,true),Packs);
-            int Browsers=0,Hunters=0,Caught=0;
+            int Browsers=0,Hunters=0,Caught=0,Occupied=0;
+            double Build[2]{};
             for(const auto& C:Long.Tracks){
                 Caught+=C.Life.Trail.PackKills;
-                for(const auto& A:C.Life.Trail.Small)if(A.Alive())++(A.Hunter?Hunters:Browsers);
+                bool Present=false;
+                for(const auto& A:C.Life.Trail.Small)if(A.Alive()){
+                    ++(A.Hunter?Hunters:Browsers);
+                    Build[A.Hunter]+=RelativeBuild(A.Trait);Present|=A.Hunter;
+                }
+                Occupied+=Present;
             }
-            UE_LOG(LogTemp,Display,TEXT("FaunaCost trail y%d grazers=%d hunters=%d packKills=%d"),Y,Browsers,Hunters,Caught);
+            if(!Y)Initial=Hunters;
+            Last=Hunters;
+            UE_LOG(LogTemp,Display,TEXT("FaunaCost trail y%d grazers=%d hunters=%d packKills=%d occupied=%d meanBuild=%.3f/%.3f"),
+                Y,Browsers,Hunters,Caught,Occupied,Build[0]/FMath::Max(Browsers,1),Build[1]/FMath::Max(Hunters,1));
         }
+        UE_LOG(LogTemp,Display,TEXT("Trail hunter births=%d killed=%d other=%d dependentOther=%d firstUnfed=%d lostFirstUnfed=%d"),
+            Newborn,Killed,Other,Dependent,FirstMiss,LostOnMiss);
+        TestTrue(TEXT("Every small hunter is accounted for over the century"),Initial+Newborn-Killed-Other==Last);
         UE_LOG(LogTemp,Display,TEXT("FaunaCost century elk/wolves/rangesWithWolves%s"),*Century);
     }
     UE_LOG(LogTemp,Display,TEXT("FaunaCost ranges=%d elk=%d wolves=%d years=%d bestMs=%.2f msPerRangeYear=%.4f usPerAnimalYear=%.3f"),
@@ -161,15 +202,25 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
             int64(StartingWolves)+Pups-Natural-Starved-Wounds==Count(Sim,true));
         UE_LOG(LogTemp,Display,TEXT("PackLab arm=%s seed=%u removed=%d move=%d transfers=%d returns=%d elkStarved=%d calves=%.2f litter=%d bank=%.3f ration=%.2f ranges=%d lateElk=%.1f lateWolves=%.1f pups=%d natural=%lld starved=%lld wounds=%lld kills=%d peak=%d low=%d decades%s"),
             Arm,Salt,Cull,R.Disperse,Moves,Return,ElkStarved,R.AnnualCalves,R.LitterSize,R.SeedBank,R.PackRation,Occupied,LateElk/25.,LateWolves/25.,Pups,Natural,Starved,Wounds,Hunted,Peak,Low,*Curve);
+        if(R.Disperse&&R.LitterSize&&R.CacheMeat){
+            int Foxes=0,Places=0,Hares=0;
+            for(const auto& C:Sim.Tracks){
+                const int Before=Foxes;
+                for(const auto& A:C.Life.Trail.Small)if(A.Alive())++(A.Hunter?Foxes:Hares);
+                Places+=Before!=Foxes;
+            }
+            UE_LOG(LogTemp,Display,TEXT("Trail century seed=%u removeWolves=%d grazers=%d hunters=%d occupied=%d"),Salt,Cull,Hares,Foxes,Places);
+        }
         if(!Salt&&!Cull&&R.Disperse&&R.LitterSize&&R.CacheMeat){
             for(int Y=101;Y<=300;Y++){
                 Sim.Graze(Sim.Epoch+Sim.Year*Y,R);
                 if(Y%100)continue;
-                int Surviving=0;
+                int Surviving=0,Foxes=0;
                 bool Balanced=true;
                 for(const auto& C:Sim.Tracks){Surviving+=C.WolvesAlive()>0;Balanced&=C.Life.Valid();}
-                UE_LOG(LogTemp,Display,TEXT("PackLab extension year=%d elk=%d wolves=%d ranges=%d balanced=%d"),
-                    Y,Count(Sim,false),Count(Sim,true),Surviving,Balanced);
+                for(const auto& C:Sim.Tracks)for(const auto& A:C.Life.Trail.Small)Foxes+=A.Hunter&&A.Alive();
+                UE_LOG(LogTemp,Display,TEXT("PackLab extension year=%d elk=%d wolves=%d ranges=%d balanced=%d smallHunters=%d"),
+                    Y,Count(Sim,false),Count(Sim,true),Surviving,Balanced,Foxes);
                 TestTrue(TEXT("Extended observation conserves animals"),Balanced);
             }
         }
