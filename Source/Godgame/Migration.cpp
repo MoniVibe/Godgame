@@ -757,8 +757,9 @@ void AGenesis::DrawAtlas(AHearthHUD& Hud,int W,int H)
     if(Atlas==EAtlas::Routes&&Follow>=0&&Altitude>32&&Altitude<275&&!(Migration->Winter&&Migration->Winter->River)){
         const auto Herd=Migration->Locate(*this,Follow);
         const auto& Route=Routes[Follow];
-        for(int Pack=0;Pack<R.PackCount;Pack++){
-            const int Live=Migration->Winter?Migration->Winter->At(Follow).Wolves:R.PackSize*R.PackCount;
+        const int Live=Migration->Winter?Migration->Winter->At(Follow).Wolves:
+            Route.Life.Active()?Route.Life.Wolves.Num():R.PackSize*R.PackCount;
+        for(int Pack=0;Pack*R.PackSize<Live;Pack++){
             int First=INDEX_NONE,Present=0;
             for(int K=Pack*R.PackSize;K<(Pack+1)*R.PackSize&&K<Live;K++){
                 if(!Migration->Winter&&!Route.Present(Route.Members+K))continue;
@@ -894,7 +895,7 @@ void AGenesis::DrawAtlas(AHearthHUD& Hud,int W,int H)
         const auto A=Migration->Locate(*this,Selected);
         const double Travelled=A.Sign>0?A.Distance:C.Length()-A.Distance;
         Progress=Travelled/FMath::Max(1.,C.Length());
-        Summary=FString::Printf(TEXT("%s   %02d      %d elk      %d wolf packs"),Grazers[C.Kind].Name,Selected+1,C.Members,R.PackCount);
+        Summary=FString::Printf(TEXT("%s   %02d      %d elk      %d wolves"),Grazers[C.Kind].Name,Selected+1,C.GrazersAlive(),C.WolvesAlive());
         Detail=FString::Printf(TEXT("%s    /    %.0f of %.0f km    /    %.1f km per day"),
             A.Speed<10?TEXT("Grazing"):A.Sign>0?TEXT("Summer range"):TEXT("Winter range"),
             Travelled*.001,C.Length()*.001,A.Speed*.001);

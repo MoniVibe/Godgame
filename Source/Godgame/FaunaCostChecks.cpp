@@ -101,7 +101,14 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
                 for(const auto& C:Long.Tracks)for(const auto& A:C.Life.Trail.Small)
                     Newborn+=A.Hunter&&A.Alive()&&A.Born==C.Life.Step;
                 for(const auto& A:Survivors){
-                    const bool Lost=A.Id!=Long.Tracks[A.Track].Life.Trail.Small[A.Slot].Id;
+                    bool Lost=A.Id!=Long.Tracks[A.Track].Life.Trail.Small[A.Slot].Id;
+                    if(Lost&&M==Pasture.StepsPerYear){
+                        const uint32 Home=Long.Tracks[A.Track].Key;
+                        for(const auto& C:Long.Tracks)if(C.Life.Trail.Small.ContainsByPredicate(
+                            [&](const auto& B){return B.Alive()&&B.BirthRoute==Home&&B.BirthId==A.Id;})){
+                            Lost=false;break;
+                        }
+                    }
                     Other+=Lost;
                     Dependent+=Lost&&A.Age<TrailLaw.MatureSteps;
                     if(A.FirstUnfed){++FirstMiss;LostOnMiss+=Lost;}
