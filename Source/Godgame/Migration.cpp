@@ -471,7 +471,8 @@ bool FCrossing::TrailMember(const AGenesis& P,const FPassage& H,int Slot,FAnimal
         float(FMath::Fmod(H.Distance*H.Sign-Lag+TrailDistance(Path,T.Seconds),2.*UE_DOUBLE_PI)),uint32(Path.Id)};
     Out.Soul=A.Soul;Out.Trait=A.Trait;Out.Marks=A.Marks;
     Out.Activity=!A.Alive()?EActivity::Rest:Move.IsNearlyZero()?(Lag>0?EActivity::Watch:EActivity::Explore):
-        T.Seconds>TrailEndS?EActivity::Forage:Path.Fleeing?EActivity::Flee:Path.StartS==HuntEndS?EActivity::Scavenge:
+        Path.Fleeing&&(T.Seconds<=TrailEndS||Path.Until==0)?EActivity::Flee:
+        T.Seconds>TrailEndS?EActivity::Forage:Path.StartS==HuntEndS?EActivity::Scavenge:
         Path.Returning?EActivity::Home:Path.Target<0?EActivity::Forage:EActivity::Hunt;
     if(A.Alive())Planet::FTreeSites(P).Pass(Out.Position,Out.Heading,EncounterScale(Out));
     return true;
