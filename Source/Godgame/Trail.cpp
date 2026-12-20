@@ -268,8 +268,20 @@ void FTrail::Forage(FRangeLife& L,uint32 Key)
                         {EFaunaAct::Stay,Souls.Worth(EFaunaAct::Stay,0)},
                         {EFaunaAct::Disperse,Souls.Worth(EFaunaAct::Disperse,Need+(Path.Fleeing?TrailLaw.DangerQ:0))}};
                     if(Souls.Choose(A.Soul,Move)==EFaunaAct::Disperse){
-                        // Remember where the quarry fed, even if it got away.
-                        const auto Goal=Path.Fleeing?Path.At(Seconds):Path.Target>=0?Moves[Path.Target].Start:Path.Start;
+                        // A hungry hunter can follow local grazing signs.
+                        // Only the spent browse is known, never the next
+                        // position or identity of an animal that fed here.
+                        auto Goal=Path.Fleeing?Path.At(Seconds):Path.Start;
+                        if(A.Hunter&&!Path.Fleeing&&!Young){
+                            const auto Here=Path.At(Seconds);
+                            double Best=0;
+                            for(int P=0;P<Across*Along;P++)if(Mouths[P]){
+                                const FVector2D Centre{(P/Across+.5)*Length/Along-TrailLaw.RearM,
+                                    (P%Across+.5)*Width/Across-Width*.5};
+                                const double Signal=Mouths[P]*(1.-FVector2D::DistSquared(Here,Centre)/FMath::Square(NurseryLaw.WatchM));
+                                if(Signal>Best){Best=Signal;Goal=Centre;}
+                            }
+                        }
                         A.Home=Ground(A.Home+(Goal-A.Home).GetClampedToMaxSize(TrailLaw.ShiftM));
                     }
                 }
