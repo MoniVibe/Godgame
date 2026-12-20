@@ -1023,19 +1023,19 @@ static void DrawSmall(Planet::FChunk& Life,const Biosphere::FAnimal& A,FVector O
         return;
     }
     const double Size=Scale*(A.Hunter?Foraging.HunterMesh:Foraging.GrazerMesh);
+    auto Appearance=Rule(A.Zone);
+    Appearance.Fur=Planet::Blend(Appearance.Fur,AnimalSkin::CoastArt.Ink,.30*double(A.Marks)/255.);
     const double Chew=A.Activity==EActivity::Feed?.5+.5*FMath::Cos(Seconds*12.+A.Id):0.;
     const double Listen=FMath::Sin(Seconds*4.+A.Id)*(A.Activity==EActivity::Watch?.95:.38);
     const bool Still=A.Activity==EActivity::Watch||A.Activity==EActivity::Rest||A.Activity==EActivity::Feed;
     const double Hop=Still?.09*(1.+Listen):FMath::Abs(FMath::Sin(A.Stride*4.2));
     const FVector Base=A.Position-Origin+Ground*(Down?.09:(A.Hunter?.03:.116)*Hop-.048)*Size;
     if(!A.Hunter){
-        auto Appearance=Rule(A.Zone);
         Appearance.HareLengthM*=Size;
-        Appearance.Fur=Planet::Blend(Appearance.Fur,AnimalSkin::CoastArt.Colours[A.Marks>>5].Back,.30);
         Life.Hare(Base,Ahead,Up,Appearance,Listen,Chew,Still?0.:FMath::Sin(A.Stride*5.));
         return;
     }
-    const FColor Russet=Planet::Blend({209,52,8},AnimalSkin::CoastArt.Colours[A.Marks>>5].Back,.43),Ivory(252,217,154),Socks(24,11,16);
+    const FColor Russet=Planet::Blend({209,52,8},Appearance.Fur,.43),Ivory(252,217,154),Socks(24,11,16);
     auto Part=[&](double X,double Y,double Z,FVector Extent,FColor C){
         Life.Bud(Base+(Ahead*X+Side*(Y+(X<-.65?Listen*.22:0.))+Up*(Z-(X>.37?.14*Chew:0.)))*Size,Ahead,Up,Extent*Size,C);
     };

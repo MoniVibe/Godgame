@@ -82,6 +82,7 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
         }
         Mark(S.Slot,true);
         const auto Wolf=Route.Member(*this,Hike,Route.Members+S.Slot);
+        FString Quarry,Response,Lineage,Build;
         const auto& Trail=L.Trail;
         const auto& Moves=Trail.Moves.IsEmpty()?Hike.Opening:Trail.Moves;
         const int Index=Trail.Small.Num()+S.Slot;
@@ -94,6 +95,12 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
                 const bool Pursuit=Trail.Seconds<Move.Until&&Prey.Alive()&&Moves[Move.Target].Id==Prey.Id;
                 FAnimal A{};
                 if((Feeding||Pursuit)&&Route.TrailMember(*this,Hike,Move.Target,A)){
+                    const auto& Path=Moves[Move.Target];
+                    Quarry=FString::Printf(TEXT("%s #%u"),Prey.Hunter?TEXT("Fox"):TEXT("Hare"),A.Id);
+                    Response=Feeding?TEXT("Caught"):A.Activity==EActivity::Flee?TEXT("Fleeing"):
+                        Path.Target>=0&&Trail.Seconds<Path.Until?TEXT("Hunting"):TEXT("No flight");
+                    Lineage=Prey.Parent?FString::Printf(TEXT("Parent #%d"),Prey.Parent):FString(TEXT("Founder"));
+                    Build=FString::Printf(TEXT("Adult build  %.0f%%"),100.*A.BuildScale());
                     HuntStatus=FString::Printf(TEXT("%s %s #%u"),Feeding?TEXT("Eating"):TEXT("Chasing"),Prey.Hunter?TEXT("fox"):TEXT("hare"),A.Id);
                     const auto V=Cam.UnrotateVector(A.Position+A.Position.GetSafeNormal()*EncounterScale(A)-EyeMetres);
                     if(V.X>0){
@@ -129,6 +136,14 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
             UI.Text(FString::Printf(TEXT("%d warned nearby    /    %d fleeing"),Relayed,Moving),Right+Inset,Y+86,Theme.Small,Slate,0,TextW);
             Button(EKeys::T,Right+Inset,Y+130,TextW,TEXT("T"),TEXT("Advance to daylight"));
             Button(EKeys::F,Right+Inset,Y+174,TextW,TEXT("F"),TEXT("Next feeding ground"));
+            if(!Quarry.IsEmpty()){
+                const float At=Y+205+Law.Gap;
+                UI.Card(Right,At,Width,80,Aqua);
+                UI.Text(Quarry,Right+Inset,At+24,Theme.Body,Ivory,0,TextW*.5f);
+                UI.Text(Response,Right+Width-Inset,At+24,Theme.Body,Aqua,1,TextW*.5f);
+                UI.Text(Lineage,Right+Inset,At+55,Theme.Small,Slate,0,TextW*.45f);
+                UI.Text(Build,Right+Width-Inset,At+55,Theme.Small,Ivory,1,TextW*.55f);
+            }
         }
     }
 
