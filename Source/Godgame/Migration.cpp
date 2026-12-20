@@ -288,6 +288,12 @@ static double FeedingLag(const AGenesis& P,const FPassage& H,const FRangeLife& L
     const double Return=FMath::Max(0.,Elapsed-Bout)*NurseryLaw.Walk;
     return FMath::Max(0.,H.Speed*Bout/TrailLaw.SecondsPerDay-Return);
 }
+static double TrailDistance(const FTrailMove& Path,double Seconds)
+{
+    const double Burst=Path.Velocity.Size()*Path.MovingS(Seconds);
+    if(!Path.TravelMps||Seconds<=Path.DepartS)return Burst;
+    return Burst+FVector2D::Distance(Path.At(Path.DepartS),Path.At(Seconds));
+}
 // Reconstruct this instant from the live roster. Positions are shared with
 // village reach, encounters and the observer, regardless of camera or frame rate.
 void FCrossing::SpaceHerd(const AGenesis& P,const FPassage& H) const
@@ -339,14 +345,14 @@ void FCrossing::SpaceHerd(const AGenesis& P,const FPassage& H) const
         if(Eating)Move=Paths[Path.Target].At(Life.Trail.Seconds)-At;
         const auto Facing=Move.IsNearlyZero()?H.Forward:H.Forward*Move.X+Side*Move.Y;
         Place(W,H.D*P.Radius()+H.Forward*(H.RearM+At.X)+Side*At.Y,Facing);
-        const double Travel=Path.Velocity.Size()*Path.MovingS(Life.Trail.Seconds);
+        const double Travel=TrailDistance(Path,Life.Trail.Seconds);
         W.Stride+=(Travel-Lag)*2.*UE_DOUBLE_PI/(WolfStrideM*W.Scale);
         Sites.Pass(W.Position,W.Forward,W.Scale);
     }
     if(Pack.IsEmpty()||Rear==DBL_MAX)return;
     // The watch radius follows actual daylight, never the atlas display light.
     const double Watch=(P.Poses[P.ActiveWorld].LocalSun|H.D)<N.Dark?SightLaw.NightM:SightLaw.OpenM;
-    const double MarchSpeed=FMath::Min(R.WalkMps,H.Speed*R.GroundRate(H.Speed));
+    const double MarchSpeed=H.Speed/TrailLaw.SecondsPerDay;
     // Cache terrain on the tangent plane for this passage only. Interpolate
     // the ground, but test each actual trunk against the ray independently.
     TMap<FIntPoint,double> Heights;
@@ -462,7 +468,7 @@ bool FCrossing::TrailMember(const AGenesis& P,const FPassage& H,int Slot,FAnimal
     const double Lag=FeedingLag(P,H,Life);
     Out={D*(P.Radius()+Site.SurfaceHeight()),FVector::VectorPlaneProject(Facing,D).GetSafeNormal(),Coat,A.Hunter,
         A.Food,0,Web.MatureSeconds*FMath::Clamp(float(Life.Step-A.Born)/TrailLaw.MatureSteps,0.f,1.f),
-        float(FMath::Fmod(H.Distance*H.Sign-Lag+Path.Velocity.Size()*Path.MovingS(T.Seconds),2.*UE_DOUBLE_PI)),uint32(Path.Id)};
+        float(FMath::Fmod(H.Distance*H.Sign-Lag+TrailDistance(Path,T.Seconds),2.*UE_DOUBLE_PI)),uint32(Path.Id)};
     Out.Soul=A.Soul;Out.Trait=A.Trait;Out.Marks=A.Marks;
     Out.Activity=!A.Alive()?EActivity::Rest:Move.IsNearlyZero()?(Lag>0?EActivity::Watch:EActivity::Explore):
         T.Seconds>TrailEndS?EActivity::Forage:Path.Fleeing?EActivity::Flee:Path.StartS==HuntEndS?EActivity::Scavenge:

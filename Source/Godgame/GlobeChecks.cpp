@@ -1978,9 +1978,15 @@ bool FGenesisCheck::RunTest(const FString& Params)
                     Timid.Life[Small].Soul[ESoulAxis::Bold]=-1000;
                     Curious.Life[Small].Soul[ESoulAxis::Bold]=1000;
                     Timid.Step(1.);Curious.Step(1.);
-                    TestTrue(TEXT("A cautious grazer bolts while a bold peer watches the identical approach"),
-                        Timid.Life[Small].Act==EAct::Run&&Timid.Life[Small].Speed>0&&
+                    const auto& Fleeing=Timid.Life[Small];
+                    TestTrue(TEXT("A cautious grazer turns to flee while a bold peer watches the identical approach"),
+                        Fleeing.Act==EAct::Run&&Fleeing.Speed==0&&Fleeing.Facing.X>Quiet.Life[Small].Facing.X&&
                         Curious.Life[Small].Act==EAct::Watch&&Curious.Life[Small].Alarm>0);
+                    // Facing the threat at rest, it must pivot before it can accelerate away.
+                    const int TurnSteps=FMath::CeilToInt(UE_DOUBLE_PI/(DayRule.TurnRadiansPerS*DayRule.Step));
+                    for(int K=1;K<TurnSteps;K++)Timid.Step(1.);
+                    TestTrue(TEXT("The turn produces a real escape away from the hunter"),
+                        Timid.Life[Small].Speed>0&&Timid.Life[Small].At.X>Quiet.Life[Small].At.X);
                     auto Hidden=Quiet;
                     Hidden.Forage.Add({{.5,.64},&Matter::Bramble,1.,1.5,0});
                     for(int K=0;K<FMath::CeilToInt(Foraging.FadeS/DayRule.Step);K++){
