@@ -318,8 +318,10 @@ void FTrail::Forage(FRangeLife& L,uint32 Key,double LocalSeason)
     for(int I=0;I<Small.Num();I++){
         auto& A=Small[I];
         if(!A.Alive()||A.Hunter)continue;
-        const double Need=TrailLaw.Browse*RelativeBuild(A.Trait)/H.Fit(A,Patch[I]);
-        const double Meal=FMath::Min(L.Grass,FMath::Min(Need,TrailLaw.Browse*H.Yield(Patch[I],Season)/Mouths[Patch[I]]));
+        const int Crowd=Mouths[Patch[I]];
+        const double Need=TrailLaw.Browse/H.Fit(A,Patch[I]);
+        const double Share=H.Yield(Patch[I],Season)/(Crowd*(1.+H.Trampling*(Crowd-1)));
+        const double Meal=FMath::Min(L.Grass,FMath::Min(Need,TrailLaw.Browse*Share));
         L.Grass-=Meal;L.Rations+=Meal;
         if(Meal>0&&float(Meal/Need)*Web.HareStart>=Cost(A)&&A.Food<Web.Reproduce+Cost(A)){
             A.FedStep=L.Step;A.Feeding=Ground(Position(I));
