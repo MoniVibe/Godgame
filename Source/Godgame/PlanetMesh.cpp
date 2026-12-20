@@ -1739,7 +1739,7 @@ void AGenesis::RenderMigration()
                     const double Gap2=FVector::DistSquared(Small.Position,EyeMetres);
                     if(Gap2>FMath::Square(R.DetailM))continue;
                     Solid.CompactBuds=Gap2>FMath::Square(R.DetailM*.5);
-                    DrawSmall(Solid,Small,Foot,EncounterScale(Small),false,0.,ReducedMotion?0.:Trail.Seconds);
+                    DrawSmall(Solid,Small,Foot,EncounterScale(Small),!Trail.Small[Slot].Alive(),0.,ReducedMotion?0.:Trail.Seconds);
                 }
             }
         }
