@@ -122,10 +122,9 @@ bool FTrailCheck::RunTest(const FString& Params)
                 Handled=Down&&U.Small[M.Target].Food==0&&U.PackMeals>PaidBefore&&Copy.Valid();
                 if(Handled)PendingS=Hit+Web.FeedDelayS*.5;
             }
-            const double Rate=RangeRules.GroundRate(H.Speed)*TrailLaw.SecondsPerDay;
-            if((H.D|P.Poses[P.ActiveWorld].LocalSun)>NurseryLaw.Dark&&Hit/Rate>.65&&Hit/Rate<9&&Films++<8)
+            if((H.D|P.Poses[P.ActiveWorld].LocalSun)>NurseryLaw.Dark&&Hit>.65&&Hit<9&&Films++<8)
                 UE_LOG(LogTemp,Display,TEXT("Biosphere film birth=%u/%d target=%d hunter=%d hit=%.3fs daylight=%.2f"),
-                    C.Key,M.Id,M.Meal,T.Small[M.Target].Hunter,Hit/Rate,H.D|P.Poses[P.ActiveWorld].LocalSun);
+                    C.Key,M.Id,M.Meal,T.Small[M.Target].Hunter,Hit,H.D|P.Poses[P.ActiveWorld].LocalSun);
         }
     }
     UE_LOG(LogTemp,Display,TEXT("Biosphere pack=%d full=%d absent=%d escapes=%d warned=%d contested=%d"),

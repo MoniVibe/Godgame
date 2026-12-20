@@ -295,12 +295,12 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
             UE_LOG(LogTemp,Display,TEXT("Trail century seed=%u removeWolves=%d grazers=%d hunters=%d occupied=%d smallKills=%d"),Salt,Cull,Hares,Foxes,Places,Meals);
         }
         if(!Salt&&!Cull&&R.Disperse&&R.LitterSize&&R.CacheMeat){
-            for(int Y=101;Y<=300;Y++){
+            for(int Y=101;Y<=1000;Y++){
                 Sim.Graze(Sim.Epoch+Sim.Year*Y,R);
                 if(Y%100)continue;
                 int Surviving=0,Foxes=0;
                 bool Balanced=true;
-                for(const auto& C:Sim.Tracks){Surviving+=C.WolvesAlive()>0;Balanced&=C.Life.Valid();}
+                for(const auto& C:Sim.Tracks){Surviving+=C.WolvesAlive()>0;Balanced&=C.Life.Valid()&&C.Life.Step==Y*R.StepsPerYear;}
                 for(const auto& C:Sim.Tracks)for(const auto& A:C.Life.Trail.Small)Foxes+=A.Hunter&&A.Alive();
                 UE_LOG(LogTemp,Display,TEXT("PackLab extension year=%d elk=%d wolves=%d ranges=%d balanced=%d smallHunters=%d"),
                     Y,Count(Sim,false),Count(Sim,true),Surviving,Balanced,Foxes);
