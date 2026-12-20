@@ -213,19 +213,41 @@ void FTrail::Pass(FRangeLife& L,uint32 Key,double To)
             // Resolve the next foraging leg once. Evaluate it analytically at any
             // clock rate. No second search or redraw when the camera changes.
             FRandomStream Sites(Key^uint32(L.Step)*0xc4afb43du);
+            // A feeding mark belongs to a patch. Its author can move or die
+            // without revealing its new location to a tracker.
+            int Signs[FTrailHabitat::Patches]{};
+            for(const auto& A:Small)if(!A.Hunter&&A.FedStep>=0&&L.Step-A.FedStep<TrailLaw.MemorySteps)
+                ++Signs[TrailHabitat.Patch(A.Feeding)];
             for(int I=0;I<Moves.Num();I++){
                 auto& M=Moves[I];
                 const bool Pack=I>=Small.Num();
                 const auto& A=Pack?L.Wolves[I-Small.Num()]:static_cast<const FRangeAnimal&>(Small[I]);
                 if(!A.Alive()||A.Id!=M.Id)continue;
                 const auto Here=M.At(Seconds);
-                M.DepartS=Seconds;
+                const double Reserve=Pack?1.-L.Hunger(A):Small[I].Food;
+                // Rest time after effort depends on remaining reserves. An empty
+                // animal cannot afford to wait an hour before searching again.
+                const double Spent=FMath::Clamp(M.MovingS(Seconds)/NurseryLaw.WindS,0.,1.);
+                M.DepartS=Seconds+TrailLaw.PassHours*(TrailLaw.SecondsPerDay/24.)*
+                    FMath::Clamp(Reserve,0.,1.)*Spent;
                 if(Pack){
                     const auto& W=L.Wolves[I-Small.Num()];
                     const bool Seek=L.WillHunt(W);
                     const double Spread=TrailLaw.PackSpreadM;
-                    const double Forward=Seek?-Sites.FRandRange(0.,TrailLaw.RearM):-TrailLaw.PackReachM;
-                    M.Destination={Forward,Sites.FRandRange(-Spread,Spread)};
+                    const FVector2D Rest(-TrailLaw.PackReachM,Sites.FRandRange(-Spread,Spread));
+                    M.Destination=Rest;
+                    if(Seek){
+                        // Compare reachable approaches by signs, cover and travel cost.
+                        // No live prey position is used, even by a hungry pack.
+                        double Best=-DBL_MAX;
+                        for(const auto& Spot:{Clearing(Sites),Clearing(Sites),Ground(Here)}){
+                            const int Patch=TrailHabitat.Patch(Spot);
+                            const double Cover=FMath::Max(0.,-TrailHabitat.Exposure(Patch));
+                            const double Score=Signs[Patch]+Cover*Caution(W.Soul)-
+                                FVector2D::Distance(Spot,Here)/TrailLaw.PackReachM;
+                            if(Score>Best){Best=Score;M.Destination=Spot;}
+                        }
+                    }
                     M.TravelMps=TrailLaw.StalkMps*(1.-W.Damage);
                 }else{
                     const auto& B=Small[I];
@@ -520,7 +542,7 @@ bool FTrail::Valid(const FRangeLife& L)const
         const bool Trip=M.StartS==HuntEndS;
         if(Trip&&(I>=Small.Num()||M.Target<0||M.Fleeing||M.Meal||Seconds<HuntEndS))return false;
         if(M.Destination.ContainsNaN()||!FMath::IsFinite(M.TravelMps)||M.TravelMps<0||
-           !FMath::IsFinite(M.DepartS)||M.DepartS<0||M.DepartS>Seconds||
+           !FMath::IsFinite(M.DepartS)||M.DepartS<0||M.DepartS>TrailEndS+TrailLaw.PassHours*TrailLaw.SecondsPerDay/24.||
            M.Start.ContainsNaN()||M.Velocity.ContainsNaN()||M.Target<INDEX_NONE||
            M.Target>=Small.Num()||M.Target==I||!FMath::IsFinite(M.Until)||M.Until<0||M.Until>(Trip?TrailEndS:NurseryLaw.WindS)||
            !FMath::IsFinite(M.StartS)||M.StartS<0||M.StartS>M.Until||(M.StartS>0&&!M.Fleeing&&!Trip)||
