@@ -1,6 +1,7 @@
 #include "Genesis.h"
 #include "SmallGame.h"
 #include "TrailHabitat.h"
+#include "Diet.h"
 #include "WolfLens.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -188,19 +189,23 @@ bool FTrailCheck::RunTest(const FString& Params)
                 if(!TestTrue(TEXT("A restored trip pays exactly once"),ResumedTrip))return false;
             }
             Trail.Pass(L,C.Key,TrailEndS);
-            double Lost=0,Gained=0;
+            double Lost=0,Gained=0,ExpectedGain=0,Consumed=0;
             for(int I=0;I<Trail.Small.Num();I++){
                 const auto& A=Trail.Small[I];
                 if(!A.Alive()){Lost+=BeforeTrip[I].Food-A.Food;continue;}
                 const double Gain=A.Food-BeforeTrip[I].Food;
                 if(Gain<=0)continue;
                 ++Trips;Gained+=Gain;
+                const auto& Previous=BeforeTrip[I].Gut;
+                const double Taken=A.Gut.Eaten-Previous.Eaten;
+                Consumed+=Taken;
+                ExpectedGain+=Taken*Web.FoxEfficiency*DietLaw.Efficiency(Previous,true);
                 const auto& M=Trail.Moves[I];
                 Conserved&=M.StartS==HuntEndS&&M.Target>=0&&!Trail.Small[M.Target].Alive()&&
                     FVector2D::Distance(M.At(M.Until),Trail.Moves[M.Target].At(M.Until))<UE_KINDA_SMALL_NUMBER;
             }
             Conserved&=FMath::IsNearlyEqual(Lost,Trail.Scavenged-FoodBefore,1.e-5)&&
-                FMath::IsNearlyEqual(Gained,Lost*Web.FoxEfficiency,1.e-5);
+                FMath::IsNearlyEqual(Consumed,Lost,1.e-5)&&FMath::IsNearlyEqual(Gained,ExpectedGain,1.e-5);
             for(int I=0;I<L.Trail.Small.Num();I++){
                 const auto& A=L.Trail.Small[I];
                 if(!A.Alive()||!A.Parent||Month-A.Born>TrailLaw.MatureSteps)continue;
@@ -258,6 +263,10 @@ bool FTrailCheck::RunTest(const FString& Params)
                 if(!Parent||!A.Parent)return false;
                 ++Inherited;Changed+=A.Trait!=Parent->Trait;
                 Limbs+=A.Stride!=Parent->Stride;
+                Related&=FMath::Abs(int(A.Gut.Plant)-Parent->Gut.Plant)<=FlightLaw.MutationSteps&&
+                    FMath::Abs(int(A.Gut.Meat)-Parent->Gut.Meat)<=FlightLaw.MutationSteps&&
+                    FMath::Abs(int(A.Gut.Plastic)-Parent->Gut.Plastic)<=FlightLaw.MutationSteps&&
+                    A.Gut.PlantPractice==0&&A.Gut.MeatPractice==0;
                 Related&=FMath::Abs(int(A.Stride)-Parent->Stride)<=FlightLaw.MutationSteps&&
                     A.FedStep==INDEX_NONE&&A.Mentor==0&&A.Alarm==0;
                 Related&=Parent->Home==A.Home&&(Parent->Marks>>2)==(A.Marks>>2)&&
@@ -272,6 +281,28 @@ bool FTrailCheck::RunTest(const FString& Params)
     UE_LOG(LogTemp,Display,TEXT("Habitat firstYear crossings=%d peakResidents=%d seasonalRange=%.4f/%.4f"),
         Crossed,Peak,Winter,Summer);
     TestTrue(TEXT("Actual crossings preserve the individual and spend reserves"),Crossed>0&&Intact);
+    int Browsers=0,Scavengers=0;
+    double Returned=0;
+    for(const auto& C:Families.Tracks){
+        Returned+=C.Life.Trail.Recycled;
+        for(const auto& A:C.Life.Trail.Small)if(A.Alive()){
+            Browsers+=A.Hunter&&A.Gut.Browse>0;
+            Scavengers+=!A.Hunter&&A.Gut.Eaten>0;
+        }
+    }
+    UE_LOG(LogTemp,Display,TEXT("Diet year one browsingHunters=%d scavengingGrazers=%d recycled=%.5f"),Browsers,Scavengers,Returned);
+    TestTrue(TEXT("Alternative food reaches residents and litter returns to grass"),Browsers>0&&Scavengers>0&&Returned>0);
+    auto Flexible=DietLaw.Founder(1,false);
+    Flexible.Plastic=255;
+    auto Fixed=Flexible;
+    Fixed.Plastic=0;
+    const float First=DietLaw.Eat(Flexible,true,1);
+    const float Rigid=DietLaw.Eat(Fixed,true,1);
+    const float Learned=DietLaw.Efficiency(Flexible,true);
+    DietLaw.Spend(Flexible);
+    TestTrue(TEXT("Exposure improves later digestion at a cost and fades without use"),
+        First==Rigid&&Learned>DietLaw.Efficiency(Flexible,true)&&DietLaw.Efficiency(Flexible,true)>First&&
+        DietLaw.Efficiency(Fixed,true)==Rigid&&DietLaw.Load(Flexible)>DietLaw.Load(Fixed));
     bool Followed=false;
     for(int To=0;To<Families.Tracks.Num()&&!Followed;++To){
         const auto& Trail=Families.Tracks[To].Life.Trail;

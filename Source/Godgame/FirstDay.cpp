@@ -1,4 +1,5 @@
 #include "FirstDay.h"
+#include "Diet.h"
 #include "SmallGame.h"
 #include "HabitatSteps.h"
 #include "Genesis.h"
@@ -736,9 +737,12 @@ void FFirstDay::Step(double Sun)
         auto& Prey=Life[W.Quarry];
         if(Distance(W,Prey)<R.ReachM&&Prey.Meat>0){
             Do(W,EAct::Feed,W.Quarry);
-            const double Bite=FMath::Max(0.,FMath::Min3(Prey.Meat,R.FeedRate*Dt*W.Jaw,(R.Full-W.Food)/Web.FoxEfficiency));
+            const bool Resident=W.Gut.Meat||W.Gut.Plant||W.Gut.Plastic;
+            const float Efficiency=Resident?DietLaw.Efficiency(W.Gut,true):1.f;
+            const double Bite=Efficiency>0?FMath::Max(0.,FMath::Min3(Prey.Meat,R.FeedRate*Dt*W.Jaw,(R.Full-W.Food)/(Web.FoxEfficiency*Efficiency))):0.;
             if(PackMember(I)&&Prey.Local())SmallMeals+=Bite;
-            Prey.Meat-=Bite;W.MeatEaten+=Bite;W.Food+=Bite*Web.FoxEfficiency;
+            Prey.Meat-=Bite;W.MeatEaten+=Bite;
+            W.Food+=(Resident?DietLaw.Eat(W.Gut,true,float(Bite)):Bite)*Web.FoxEfficiency;
             W.GenePoints+=Bite*R.GenePerFood;
             if(W.Food>=R.Full||Prey.Meat<=0)Do(W,EAct::Watch);
             continue;
@@ -857,7 +861,8 @@ void FFirstDay::Step(double Sun)
         }else{
             A.Facing=(F.Point-A.At).GetSafeNormal();
             const double Bite=FMath::Min(F.Stock,R.BiteRate*Dt);
-            F.Stock-=Bite;A.Food+=Bite*Web.Assimilation*F.Yield();
+            F.Stock-=Bite;
+            A.Food+=((A.Gut.Plant||A.Gut.Meat||A.Gut.Plastic)?DietLaw.Eat(A.Gut,false,float(Bite)):Bite)*Web.Assimilation*F.Yield();
             if(A.Ward>=0){Grazed+=Bite;Minerals+=F.Type->Tissue.Minerals()*Bite;}
             else HerdGrazed+=Bite;
             if(F.Stock<=0)++Meals;
@@ -1181,6 +1186,10 @@ bool AGenesis::BeginFirstDay()
             if(!D.Now.Life[*M].Young)A.Mother=*M;
     }
     if(Live){
+        for(int J=0;J<D.Now.Count;++J){
+            auto& Body=D.Now.Life[J];
+            Body.Gut=D.Now.Hunter(J)?Residents.Wolves[Body.Slot-Route.Members].Gut:Residents.Elk[Body.Slot].Gut;
+        }
         for(int I=0;I<Residents.Trail.Small.Num();I++){
             FAnimal A{};
             if(!Route.TrailMember(*this,H,I,A))continue;
@@ -1190,6 +1199,7 @@ bool AGenesis::BeginFirstDay()
             Local.Trauma.Blood=1.-Residents.Trail.Small[I].Damage;
             Local.LimbLength=Residents.Trail.Small[I].Stride;
             Local.TrailAlarm=Residents.Trail.Small[I].Alarm;
+            Local.Gut=Residents.Trail.Small[I].Gut;
             if(A.Hunter)D.Now.Life[D.Now.Count-1].Young=A.Age<Web.MatureSeconds;
             if(!Residents.Trail.Small[I].Alive()){
                 auto& Remains=D.Now.Life[D.Now.Count-1];

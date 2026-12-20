@@ -63,6 +63,57 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
     }
     FString Line;
     for(int Y=0;Y<=Years;Y++)Line+=FString::Printf(TEXT(" y%d=%d/%d"),Y,Control[Y],Removed[Y]);
+    // Same survey, same first hunter and starting patch. Only the founder's gut differs.
+    for(const TCHAR* Arm:{TEXT("empty"),TEXT("native"),TEXT("generalist")}){
+        auto Run=Fresh;
+        const bool Empty=FCString::Strcmp(Arm,TEXT("empty"))==0;
+        bool Introduced=false;
+        for(auto& C:Run.Tracks){
+            C.Life.RemovePack();
+            auto& Trail=C.Life.Trail;
+            for(auto& A:Trail.Small)if(A.Alive()&&A.Hunter){
+                if(Empty||Introduced){
+                    A=FTrailAnimal{};
+                    ++Trail.Losses;
+                    continue;
+                }
+                Introduced=true;
+                if(FCString::Strcmp(Arm,TEXT("generalist"))==0){
+                    A.Gut.Plant=A.Gut.Meat=192;
+                    A.Gut.Plastic=255;
+                }
+                UE_LOG(LogTemp,Display,TEXT("Introduction arm=%s route=%u id=%d plant=%d meat=%d plastic=%d"),
+                    Arm,C.Key,A.Id,A.Gut.Plant,A.Gut.Meat,A.Gut.Plastic);
+            }
+        }
+        int HunterGone=INDEX_NONE,GrazerGone=INDEX_NONE;
+        for(int Y=0;Y<=100;Y++){
+            if(Y)Run.Graze(Run.Epoch+Run.Year*Y);
+            int Hunters=0,Descendants=0,Grazers=0,Kills=0,Occupied=0,In=0,Out=0;
+            bool Valid=true;
+            for(const auto& C:Run.Tracks){
+                const auto& Trail=C.Life.Trail;
+                Valid&=C.Life.Valid()&&C.WolvesAlive()==0;
+                Kills+=Trail.OtherKills;
+                In+=Trail.Arrivals;
+                Out+=Trail.Departures;
+                const int Before=Hunters;
+                for(const auto& A:Trail.Small)if(A.Alive()){
+                    if(!A.Hunter){++Grazers;continue;}
+                    ++Hunters;
+                    // Hunter status and birth step survive dispersal, local parent IDs do not.
+                    Descendants+=A.Born>=0;
+                }
+                Occupied+=Hunters>Before;
+            }
+            if(!Hunters&&!Empty&&HunterGone==INDEX_NONE)HunterGone=Y;
+            if(!Grazers&&GrazerGone==INDEX_NONE)GrazerGone=Y;
+            TestTrue(FString::Printf(TEXT("Introduction %s year %d conserves residents"),Arm,Y),
+                Valid&&In==Out&&(Y||Hunters==int(!Empty))&&(!Empty||(!Hunters&&!Kills)));
+            UE_LOG(LogTemp,Display,TEXT("Introduction arm=%s year=%d hunters=%d livingDescendants=%d occupied=%d grazers=%d kills=%d smallTransfers=%d hunterExtinctionYear=%d grazerExtinctionYear=%d"),
+                Arm,Y,Hunters,Descendants,Occupied,Grazers,Kills,In,HunterGone,GrazerGone);
+        }
+    }
     // A century of the same ranges: elk and wolves alive per decade, and ranges with wolves left.
     {
         auto Long=Fresh;
