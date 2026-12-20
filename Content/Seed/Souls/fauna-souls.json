@@ -18,7 +18,9 @@
     { "id": "wolf-hunt", "label": "Go hunting", "obeysOrder": true, "tagsQ": { "bold": 600, "war": 500 }, "act": "hunt" },
     { "id": "wolf-rest", "label": "Rest and wait", "obeysOrder": true, "tagsQ": { "bold": -300, "war": -500 }, "act": "rest" },
     { "id": "wolf-press", "label": "Press the attack", "obeysOrder": true, "tagsQ": { "bold": 1000 }, "act": "press" },
-    { "id": "wolf-withdraw", "label": "Back off from the defenders", "obeysOrder": true, "tagsQ": { "bold": -1000 }, "act": "withdraw" }
+    { "id": "wolf-withdraw", "label": "Back off from the defenders", "obeysOrder": true, "tagsQ": { "bold": -1000 }, "act": "withdraw" },
+    { "id": "wolf-stay", "label": "Stay with the pack", "obeysOrder": true, "tagsQ": { "bold": -600, "law": 500 }, "act": "stay" },
+    { "id": "wolf-disperse", "label": "Follow a new trail", "obeysOrder": true, "tagsQ": { "bold": 900, "law": -500 }, "act": "disperse" }
   ],
   "situations": [
     {
@@ -50,6 +52,15 @@
       "options": [
         { "id": "wolf-press", "worthQ": 0 },
         { "id": "wolf-withdraw", "worthQ": 0 }
+      ]
+    },
+    {
+      "id": "wolf-trail",
+      "label": "A young wolf reaches a shared trail",
+      "description": "Less competition and hunger favour following the new trail.",
+      "options": [
+        { "id": "wolf-stay", "worthQ": 500 },
+        { "id": "wolf-disperse", "worthQ": 380 }
       ]
     }
   ]

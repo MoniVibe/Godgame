@@ -157,6 +157,61 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
         A.File.Reset();
     }
 
+    // A single large seek and monthly grazing meet the same junctions, once each.
+    // Include a save after dispersal and reject a natal identity from the wrong route.
+    {
+        const auto& Rules=Pasture;
+        auto Jump=Fresh,Monthly=Fresh,Restored=Fresh;
+        constexpr int ReplayYears=8;
+        Jump.Graze(Jump.Epoch+Jump.Year*ReplayYears,Rules);
+        bool Moved=false,Loaded=false,CheckedId=false;
+        int Visits=0,Leaves=0;
+        const auto File=FPaths::ProjectSavedDir()/TEXT("Automation")/FGuid::NewGuid().ToString()/TEXT("Wolves.bin");
+        for(int Tick=1;Tick<=ReplayYears*Rules.StepsPerYear;Tick++){
+            const double Date=Fresh.Epoch+Tick*Fresh.Year/Rules.StepsPerYear;
+            FRangeMap Before;
+            if(!Loaded&&Tick%Rules.StepsPerYear==0){
+                Before=Monthly;
+                auto Still=Rules;
+                Still.Disperse=false;
+                Before.Graze(Date,Still);
+            }
+            Monthly.Graze(Date,Rules);
+            if(Loaded){Restored.Graze(Date,Rules);continue;}
+            if(Tick%Rules.StepsPerYear)continue;
+            for(const auto& C:Monthly.Tracks)Moved|=!C.Life.Abroad.IsEmpty();
+            if(!Moved)continue;
+            bool Same=true;
+            for(const auto& C:Monthly.Tracks)for(const auto& A:C.Life.Abroad){
+                const auto* Source=Before.Tracks.FindByPredicate([&](const auto& Home){return Home.Key==A.Home;});
+                const int From=Source?Source->Life.Index(true,A.Native):INDEX_NONE;
+                const int To=C.Life.Index(true,A.Local);
+                if(From<0||To<0){Same=false;continue;}
+                const auto& Native=Source->Life.Wolves[From];
+                const auto& Arrival=C.Life.Wolves[To];
+                Same&=Native.Parent==Arrival.Parent&&Native.Sire==Arrival.Sire&&Native.Born==Arrival.Born&&
+                    Native.Male==Arrival.Male&&Native.Lean==Arrival.Lean&&Native.Damage==Arrival.Damage&&
+                    !FMemory::Memcmp(&Native.Soul,&Arrival.Soul,sizeof(FSoul));
+            }
+            TestTrue(TEXT("Wolves keep their sex, body, parents and soul on a new trail"),Same);
+            Monthly.File=Restored.File=File;
+            Loaded=Monthly.Save()&&Restored.Restore();
+            if(!TestTrue(TEXT("A dispersed wolf can be saved and restored"),Loaded))return false;
+            auto Corrupt=Monthly;
+            for(auto& C:Corrupt.Tracks)if(!C.Life.Abroad.IsEmpty()){
+                C.Life.Abroad[0].Home=C.Key;
+                CheckedId=!Corrupt.Save();
+                break;
+            }
+        }
+        for(const auto& C:Monthly.Tracks){Visits+=C.Life.Arrived;Leaves+=C.Life.Departed;}
+        UE_LOG(LogTemp,Display,TEXT("FaunaSouls dispersal arrivals=%d departures=%d loaded=%d"),Visits,Leaves,Loaded);
+        TestTrue(TEXT("Every immigration consumes an emigrant"),Visits>0&&Visits==Leaves);
+        TestTrue(TEXT("An arrival cannot name its current route as its birthplace"),CheckedId);
+        TestTrue(TEXT("Batched and monthly histories agree across dispersal"),Archive(Jump)==Archive(Monthly));
+        TestTrue(TEXT("Resumed movement preserves all records"),Loaded&&Archive(Monthly)==Archive(Restored));
+    }
+
     // b and d. Twenty years of the far-away range with every hunt noted.
     constexpr int Years=20;
     TArray<FHuntNote> Notes;
@@ -300,6 +355,12 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
                 Per(T->ElkDeaths[int(ELoss::Natural)][K],T->ElkSteps[K]),T->ElkSteps[K]);
             UE_LOG(LogTemp,Display,TEXT("FaunaSouls century elkDeathsPer1000 %s%s"),T==&WithT?TEXT("withWolves"):TEXT("withoutWolves"),*Line);
         }
+        int Occupied=0;
+        for(const auto& C:With.Tracks)Occupied+=C.WolvesAlive()>0;
+        UE_LOG(LogTemp,Display,TEXT("FaunaSouls century occupied=%d/%d wolves=%d removed=%d"),
+            Occupied,With.Tracks.Num(),Count(With,true),Count(Without,true));
+        TestTrue(TEXT("Packs survive on most Haven ranges for a century"),2*Occupied>With.Tracks.Num());
+        TestEqual(TEXT("Removing all the wolves leaves no hidden source of replacements"),Count(Without,true),0);
         // 2. Wolves by soul third.
         {
             FString Line;
@@ -492,7 +553,7 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
     {
         FRandomStream Dice(0x63686f73);
         const EFaunaAct Pool[]={EFaunaAct::Flee,EFaunaAct::Leave,EFaunaAct::Guard,EFaunaAct::Charge,EFaunaAct::Hide,EFaunaAct::Bolt,
-            EFaunaAct::Hunt,EFaunaAct::Rest,EFaunaAct::Press,EFaunaAct::Withdraw};
+            EFaunaAct::Hunt,EFaunaAct::Rest,EFaunaAct::Press,EFaunaAct::Withdraw,EFaunaAct::Stay,EFaunaAct::Disperse};
         const int PoolN=UE_ARRAY_COUNT(Pool);
         int Cases=0,Same=0;
         for(int T=0;T<20000;T++){
@@ -501,7 +562,7 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
             TArray<FFaunaOffer,TInlineAllocator<4>> Offers;
             const int N=Dice.RandRange(2,4);
             int First=Dice.RandRange(0,PoolN-1);
-            for(int K=0;K<N;K++)Offers.Add({Pool[(First+K*3)%PoolN],Dice.RandRange(0,1000)});
+            for(int K=0;K<N;K++)Offers.Add({Pool[(First+K*5)%PoolN],Dice.RandRange(0,1000)});
             if(T%7==0)Offers[1].Worth=Offers[0].Worth; // ties
             const EFaunaAct Held=Dice.FRand()<.4f?Offers[Dice.RandRange(0,N-1)].Act:EFaunaAct::Count;
             TArray<FSoulChoice,TInlineAllocator<4>> Choices;
@@ -525,7 +586,8 @@ bool FFaunaSoulsCheck::RunTest(const FString& Params)
             {TEXT("\"act\": \"hide\""),TEXT("\"act\": \"hid\""),TEXT("fauna-souls.json: options[4] (elk-hide): act: unknown act hid")},
             {TEXT("\"soulQ\": { \"bold\": -150"),TEXT("\"soulQ\": { \"boldd\": -150"),TEXT("fauna-souls.json: kinds[0] (elk): soulQ.boldd: unknown axis")},
             {TEXT("\"founderSpreadQ\": 1000, \"inheritSpreadQ\": 700 },\n    { \"id\": \"wolf\""),TEXT("\"founderSpreadQ\": 1000, \"inheritSpreadQ\": 7000 },\n    { \"id\": \"wolf\""),TEXT("fauna-souls.json: kinds[0] (elk): inheritSpreadQ:")},
-            {TEXT("\"worthQ\": 500"),TEXT("\"worthQ\": 1500"),TEXT("fauna-souls.json: situations[0] (elk-alarm) options[0]: worthQ:")},
+            {TEXT("\"id\": \"elk-flee\", \"worthQ\": 500"),TEXT("\"id\": \"elk-flee\", \"worthQ\": 1500"),TEXT("fauna-souls.json: situations[0] (elk-alarm) options[0]: worthQ:")},
+            {TEXT("\"id\": \"wolf-stay\", \"worthQ\": 500"),TEXT("\"id\": \"wolf-stay\", \"worthQ\": 1500"),TEXT("fauna-souls.json: situations[3] (wolf-trail) options[0]: worthQ:")},
         };
         for(const auto& Case:Cases){
             FString Broken=Text;

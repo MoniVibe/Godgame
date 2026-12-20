@@ -20,6 +20,8 @@ struct FRangeDraft
     FRandomStream Random;
     FCrossing Route;
     int Attempt=0,Cell=0,Finish=-1;
+    int Source=0,Target=1; // next pair of finished corridors to test
+    TArray<TArray<TPair<double,int>>> Gaps;
     explicit FRangeDraft(uint32 Seed):Random(Seed^0x98254421u){}
 };
 float FRangeCensus::Resolve(int Rank) const
@@ -182,6 +184,34 @@ void FRangeMap::Build(const AGenesis& P,bool Incremental)
         }
         Route=FCrossing{};
         ++Draft->Attempt;
+    }
+    // Wolves can leave a surveyed trail by the shortest gap between sampled
+    // nodes only if the same ground checks that admitted the herd let them cross.
+    Draft->Gaps.SetNum(Tracks.Num());
+    for(int& I=Draft->Source;I<Tracks.Num();I++){
+        for(int& J=Draft->Target;J<Tracks.Num();J++){
+            if(Incremental&&Probes>=R.ProbesPerFrame)return;
+            double Best=-DBL_MAX;
+            FVector From{},To{};
+            for(const auto& U:Tracks[I].Nodes)for(const auto& V:Tracks[J].Nodes){
+                const double Dot=U|V;
+                if(Dot>Best){Best=Dot;From=U;To=V;}
+            }
+            const double Km=FMath::Acos(Best)*P.RadiusKm;
+            if(Km>R.DispersalKm||!ClearLeg(P,From,To,Km,Probes))continue;
+            Draft->Gaps[I].Emplace(Km,J);
+            Draft->Gaps[J].Emplace(Km,I);
+        }
+        Draft->Target=I+2;
+    }
+    Junctions.SetNum(Tracks.Num());
+    for(int I=0;I<Tracks.Num();I++){
+        auto& Legs=Draft->Gaps[I];
+        Legs.StableSort([](const auto& A,const auto& B){return A.Key<B.Key;});
+        auto& Neighbours=Junctions[I];
+        Neighbours.Reset();
+        Neighbours.Add(I); // prefer the home range, then the shorter walk on a tie
+        for(const auto& Leg:Legs)Neighbours.Add(Leg.Value);
     }
     UE_LOG(LogTemp,Display,TEXT("Ranges seed=%d sectors=%d corridors=%d"),Seed,Grid.Num(),Tracks.Num());
     Draft.Reset();

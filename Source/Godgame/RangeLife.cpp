@@ -57,6 +57,8 @@ static void Bury(FRangeLife& L,FCrossing& Route,bool Wolf,int Slot,ELoss Cause,i
     if(L.Tally)++(Wolf?L.Tally->WolfDeaths:L.Tally->ElkDeaths)[int(Cause)][FHuntTally::Third(A.Soul)];
     L.Dead.Add({A.Id,By,L.Step,Cause,Wolf});
     if(L.Dead.Num()>HuntLaw.LedgerSize)L.Dead.RemoveAt(0,L.Dead.Num()-HuntLaw.LedgerSize,EAllowShrinking::No);
+    if(Wolf&&!L.Abroad.IsEmpty()&&L.Abroad.RemoveAll([&](const auto& Entry){return Entry.Local==A.Id;}))
+        A.Parent=A.Sire=0; // these parent IDs belonged to the natal route
     A.Id=0;
     if(Wolf){
         if(Cause==ELoss::Taken)++L.PackTaken;else ++L.PackLost;
@@ -76,9 +78,9 @@ void FRangeLife::RemovePack()
     FCrossing None;
     for(int I=0;I<Wolves.Num();I++)if(Wolves[I].Alive())Bury(*this,None,true,I,ELoss::Removed,0,0);
 }
-static double HungerOf(const FRangeAnimal& W,int Pack,double Food)
+static double HungerOf(const FRangeAnimal& W,int Pack,double Food,const FPastureLaw& R)
 {
-    const double Fed=Pack?FMath::Min(1.,Food/Pack/Pasture.PackRation):0.;
+    const double Fed=Pack?FMath::Min(1.,Food/Pack/R.PackRation):0.;
     return FMath::Clamp(1.-Fed+W.Lean*HuntLaw.HungerPerLean,0.,1.);
 }
 static bool Hunts(const FRangeAnimal& W,double Hunger)
@@ -89,7 +91,7 @@ static bool Hunts(const FRangeAnimal& W,double Hunger)
         {EFaunaAct::Rest,S.Worth(EFaunaAct::Rest,FMath::RoundToInt(FaunaLaw.HungerQ*(1.-Hunger)))}};
     return S.Choose(W.Soul,Offers)==EFaunaAct::Hunt;
 }
-double FRangeLife::Hunger(const FRangeAnimal& W)const{return HungerOf(W,Living(true),LocalFood);}
+double FRangeLife::Hunger(const FRangeAnimal& W)const{return HungerOf(W,Living(true),LocalFood,Pasture);}
 bool FRangeLife::WillHunt(const FRangeAnimal& W)const{return W.Alive()&&Hunts(W,Hunger(W));}
 // How easy an elk is to bring down, as its hunters judge it from its body
 // (age, wounds, lameness, hunger) and its soul (the cautious notice sooner).
@@ -104,11 +106,10 @@ static double Exposure(const FCrossing& Route,const FRangeAnimal& B,int Slot,int
     const double Lean=FMath::Min(1.,double(B.Lean)/Pasture.LeanSteps);
     return (1.+L.YoungExposure*Young+L.OldExposure*Old+L.WoundExposure*Lame+L.LeanExposure*Lean)/(1.+L.CautionCover*Caution(B.Soul));
 }
-void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
+void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year,const FPastureLaw& R)
 {
     const uint32 Key=Route.Key;
     const float Dry=Route.Dryness;
-    const auto& R=Pasture;
     const auto& H=HuntLaw;
     const auto& Souls=FFaunaSouls::Shared();
     TArray<int> Herd; // living elk this step, in a shuffled order
@@ -148,7 +149,7 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
         for(int I=0;I<Wolves.Num();I++){
             const auto& W=Wolves[I];
             if(!W.Alive())continue;
-            const double Hunger=HungerOf(W,Pack,LocalFood);
+            const double Hunger=HungerOf(W,Pack,LocalFood,R);
             const bool Go=Hunts(W,float(Hunger));
             if(Go)Hunters.Add(I);
             if(Go&&Tally)++Tally->Hunts[FHuntTally::Third(W.Soul)];
@@ -164,7 +165,7 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
             auto& W=Wolves[Lead];
             if(!W.Alive())continue;
             FHuntNote N;N.Step=Step;N.Hunter=W.Id;N.Hunted=true;N.HunterSoul=W.Soul;
-            N.Hunger=float(HungerOf(W,Pack,LocalFood));
+            N.Hunger=float(HungerOf(W,Pack,LocalFood,R));
             if(Tally)++Tally->Led[FHuntTally::Third(W.Soul)];
             int Helper=INDEX_NONE;
             for(int J=1;J<Hunters.Num()&&H.AssistMax>0;J++){
@@ -218,7 +219,7 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
                 if(N.Lead==EFaunaAct::Withdraw){if(Notes)Notes->Add(N);continue;}
                 if(Helper>=0){
                     const auto& Mate=Wolves[Helper];
-                    N.Help=PressOrWithdraw(Mate.Soul,NurseryLaw.Jaw*(1.+NurseryLaw.Backup),Defence,HungerOf(Mate,Pack,LocalFood));
+                    N.Help=PressOrWithdraw(Mate.Soul,NurseryLaw.Jaw*(1.+NurseryLaw.Backup),Defence,HungerOf(Mate,Pack,LocalFood,R));
                     if(Tally)++(N.Help==EFaunaAct::Press?Tally->Pressed:Tally->Withdrew)[FHuntTally::Third(Mate.Soul)];
                     if(N.Help==EFaunaAct::Press)Strength+=H.AssistShare*(1.-Mate.Damage);
                 }
@@ -256,6 +257,7 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
             }
             if(Notes)Notes->Add(N);
         }
+        const int Fallen=Lost,Famished=Starved;
         auto Feed=[&](bool Wolf,int Slot,bool Fed){
             auto& A=(Wolf?Wolves:Elk)[Slot];
             A.Lean=Fed?FMath::Max(0,A.Lean-1):A.Lean+1;
@@ -282,13 +284,15 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
             Feed(false,I,Meal>=Need);
         }
         // A kill is divided across the pack. Fractional leftovers carry to the next hunt.
-        LocalFood=FMath::Min(double(Pack),LocalFood+Kills);
+        const double Carrion=R.FallenShare*(Lost-Fallen)+R.StarvedShare*(Starved-Famished);
+        LocalFood=FMath::Min(double(Pack),LocalFood+Kills+Carrion);
         for(int I=0;I<Wolves.Num();I++){
             const int Slot=(I+Step)%Wolves.Num();
             if(!Wolves[Slot].Alive())continue;
-            const double Meal=FMath::Min(LocalFood,R.PackRation);
-            LocalFood-=Meal;
-            Feed(true,Slot,Meal>=R.PackRation);
+            const double Need=R.PackRation*(Step-Wolves[Slot].Born<R.AdultSteps?R.PupRation:1.);
+            const bool Fed=LocalFood>=Need;
+            if(Fed||!R.CacheMeat)LocalFood-=FMath::Min(LocalFood,Need);
+            Feed(true,Slot,Fed);
         }
         for(auto& P:Route.Patients)if(P.DeathDay==DBL_MAX&&Elk.IsValidIndex(P.Slot)){
             if(Elk[P.Slot].Alive()&&P.At(Date,Year).Expired)Bury(*this,Route,false,P.Slot,ELoss::Natural,0,Date);
@@ -298,9 +302,9 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
         if(Step%R.StepsPerYear)continue;
         // A fed adult female and a fed adult male of the group make a young;
         // it inherits both parents' souls, and its sex is its own draw.
-        auto Breed=[&](TArray<FRangeAnimal>& Group,EFaunaKind Kind,int& Births,double Chance,int Limit){
+        auto Breed=[&](TArray<FRangeAnimal>& Group,EFaunaKind Kind,int& Births,double Chance,int Limit,int Begin,int End,int Litter){
             TArray<int> Mothers,Sires,Vacant;
-            for(int I=0;I<Group.Num();I++){
+            for(int I=Begin;I<End;I++){
                 const auto& A=Group[I];
                 if(!A.Alive()){
                     if(&Group==&Elk&&Route.Patients.ContainsByPredicate([I](const auto& P){return P.Slot==I;}))continue;
@@ -309,9 +313,13 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
                 else if(!A.Lean&&Step-A.Born>=R.AdultSteps)(A.Male?Sires:Mothers).Add(I);
             }
             if(Mothers.IsEmpty()||Sires.IsEmpty())return;
-            for(int K=0;K<Mothers.Num();K++)if(Dice.FRand()<Chance){
+            // One fed pair breeds per pack, chosen among real adults. One vacancy per pup.
+            const int Pair=Litter?Dice.RandRange(0,Mothers.Num()-1):INDEX_NONE;
+            const int Mate=Litter?Sires[Dice.RandRange(0,Sires.Num()-1)]:INDEX_NONE;
+            for(int I=0;I<(Litter?Litter:Mothers.Num());I++)if(Dice.FRand()<Chance){
                 if(Vacant.IsEmpty()&&Group.Num()>=Limit)break;
-                const int Sire=Sires[Dice.RandRange(0,Sires.Num()-1)];
+                const int K=Litter?Pair:I;
+                const int Sire=Litter?Mate:Sires[Dice.RandRange(0,Sires.Num()-1)];
                 FRangeAnimal Child{Next++,Group[Mothers[K]].Id,Group[Sire].Id,Step};
                 Child.Soul=Souls.Child(Kind,Group[Mothers[K]].Soul,Group[Sire].Soul,Dice);
                 Child.Male=BornMale(Key,Child.Id);
@@ -324,8 +332,10 @@ void FRangeLife::Advance(int Goal,FCrossing& Route,double Origin,double Year)
                 ++Births;
             }
         };
-        Breed(Elk,EFaunaKind::Elk,Calves,R.AnnualCalves,R.MaxSlots);
-        Breed(Wolves,EFaunaKind::Wolf,Pups,R.AnnualPups,RangeRules.PackSize*RangeRules.PackCount);
+        Breed(Elk,EFaunaKind::Elk,Calves,R.AnnualCalves,R.MaxSlots,0,Elk.Num(),0);
+        const int Size=R.LitterSize?RangeRules.PackSize:Wolves.Num();
+        for(int I=0;I<Wolves.Num();I+=Size)
+            Breed(Wolves,EFaunaKind::Wolf,Pups,R.LitterSize?R.PupChance:R.AnnualPups,Wolves.Num(),I,I+Size,R.LitterSize);
     }
 }
 bool FRangeLife::Valid()const
@@ -334,10 +344,16 @@ bool FRangeLife::Valid()const
        !FMath::IsFinite(Rations)||!FMath::IsFinite(LocalFood)||Rations<0||LocalFood<0)return false;
     if(Elk.Num()<Founders||Wolves.Num()!=RangeRules.PackCount*RangeRules.PackSize||
        Calves<0||Pups<0||Hunted<0||Starved<0||Lost<0||PackLost<0||Taken<0||PackTaken<0||
-       int64(Founders)+Wolves.Num()+Calves+Pups+1!=Next||Dead.Num()>HuntLaw.LedgerSize)return false;
-    TSet<int> Seen;
+       Arrived<0||Departed<0||Arrived<Abroad.Num()||
+       int64(Founders)+Wolves.Num()+Calves+Pups+Arrived+1!=Next||Dead.Num()>HuntLaw.LedgerSize)return false;
+    TSet<int> Seen,Visitors;
+    for(const auto& A:Abroad){
+        if(A.Native<=0||Index(true,A.Local)<0||Visitors.Contains(A.Local))return false;
+        Visitors.Add(A.Local);
+    }
     for(auto* Group:{&Elk,&Wolves})for(const auto& A:*Group){
-        if(A.Id<0||A.Id>=Next||A.Parent<0||A.Parent>=Next||A.Sire<0||A.Sire>=Next||A.Born>Step||A.Lean<0||
+        if(A.Id<0||A.Id>=Next||A.Parent<0||A.Sire<0||A.Born>Step||A.Born<-Pasture.AdultSteps||A.Lean<0||A.Lean>Pasture.LeanSteps||
+           ((A.Parent>=Next||A.Sire>=Next)&&!Visitors.Contains(A.Id))||
            !FMath::IsFinite(A.Damage)||A.Damage<0||A.Damage>1)return false;
         for(int Q:A.Soul.Q)if(Q<-1000||Q>1000)return false;
         if(A.Alive()){if(Seen.Contains(A.Id))return false;Seen.Add(A.Id);}
@@ -345,12 +361,19 @@ bool FRangeLife::Valid()const
     for(const auto& D:Dead)
         if(D.Id<=0||D.Id>=Next||Seen.Contains(D.Id)||D.Step<0||D.Step>Step||D.Cause<=ELoss::None||D.Cause>=ELoss::Count)return false;
     return int64(Founders)+Calves-Hunted-Starved-Lost-Taken==Living()&&
-        int64(RangeRules.PackCount*RangeRules.PackSize)+Pups-PackLost-PackTaken==Living(true);
+        int64(RangeRules.PackCount*RangeRules.PackSize)+Pups+Arrived-Departed-PackLost-PackTaken==Living(true);
 }
-FArchive& operator<<(FArchive& Ar,FRangeLife& L)
+static FArchive& RangeRecord(FArchive& Ar,FRangeLife& L,bool Origins)
 {
     Ar<<L.Founders<<L.Step<<L.Next<<L.Calves<<L.Pups<<L.Hunted<<L.Starved<<L.Lost<<L.PackLost<<L.Taken<<L.PackTaken
       <<L.Grass<<L.Rations<<L.LocalFood;
+    if(Origins){
+        Ar<<L.Arrived<<L.Departed;
+        int Visitors=L.Abroad.Num();Ar<<Visitors;
+        if(Visitors<0||Visitors>RangeRules.PackCount*RangeRules.PackSize){Ar.SetError();return Ar;}
+        if(Ar.IsLoading())L.Abroad.SetNum(Visitors);
+        for(auto& Entry:L.Abroad)Ar<<Entry;
+    }
     for(auto* Group:{&L.Elk,&L.Wolves}){
         int N=Group->Num();Ar<<N;
         if(N<0||N>Pasture.MaxSlots){Ar.SetError();return Ar;}
@@ -363,6 +386,7 @@ FArchive& operator<<(FArchive& Ar,FRangeLife& L)
     for(auto& D:L.Dead)Ar<<D;
     return Ar;
 }
+FArchive& operator<<(FArchive& Ar,FRangeLife& L){return RangeRecord(Ar,L,true);}
 void FRangeMap::Settle(double Day,double YearDays)
 {
     if(Year>0||Tracks.IsEmpty()||YearDays<=0)return;
@@ -370,18 +394,96 @@ void FRangeMap::Settle(double Day,double YearDays)
     for(auto& C:Tracks)C.Life.Start(C.Members,C.Key);
     Dirty=true;
 }
-void FRangeMap::Graze(double Day)
+// A young adult may leave its range once, at its first yearly crossing.
+// Older wolves lacking a mate can still join the other pack on their own route.
+// Finish the whole year's grazing everywhere before moving a single wolf.
+static void Disperse(FRangeMap& Map,const FPastureLaw& R)
+{
+    const auto& Souls=FFaunaSouls::Shared();
+    const int Size=RangeRules.PackSize;
+    const int Trails=Map.Tracks.Num();
+    if(Map.Junctions.Num()!=Trails)return; // a survey must have finished
+    struct FBand{int Count=0,Male=0,Female=0;};
+    auto Adults=[&](const FRangeLife& L,int First){
+        FBand N;
+        for(int I=First;I<First+Size;I++){
+            const auto& A=L.Wolves[I];
+            if(!A.Alive())continue;
+            ++N.Count;
+            if(L.Step-A.Born>=R.AdultSteps)(A.Male?N.Male:N.Female)++;
+        }
+        return N;
+    };
+    TBitArray<> Herds(false,Trails);
+    for(int J=0;J<Trails;J++)Herds[J]=Map.Tracks[J].Life.Living()>0;
+
+    // Recheck each opening after the previous move. A pup can move just once
+    // this season, even when its new pack comes later in trail order.
+    for(int I=0;I<Trails;I++){
+        auto& Home=Map.Tracks[I].Life;
+        TBitArray<> Settled(false,Home.Wolves.Num());
+        for(int K=0;K<Home.Wolves.Num();K++){
+            auto& W=Home.Wolves[K];
+            const int Age=Home.Step-W.Born;
+            if(Settled[K]||!W.Alive()||Age<R.AdultSteps)continue;
+            const auto Own=Adults(Home,K/Size*Size);
+            const bool Paired=Own.Female&&Own.Male;
+            const bool NewAdult=Age<R.AdultSteps+R.StepsPerYear;
+            if(!NewAdult&&Paired)continue;
+            if(NewAdult&&Home.Abroad.ContainsByPredicate([&](const auto& A){return A.Local==W.Id;}))continue;
+            if(Paired&&(W.Male?Own.Male:Own.Female)==1)continue;
+            int Search=0,To=INDEX_NONE,Band=INDEX_NONE;
+            for(int J:Map.Junctions[I]){
+                const auto& Other=Map.Tracks[J].Life;
+                if(!Herds[J])continue;
+                if(J!=I&&!NewAdult)continue;
+                for(int B=0;B<Other.Wolves.Num();B+=Size){
+                    if(J==I&&B==K/Size*Size)continue;
+                    const auto Target=Adults(Other,B);
+                    if(Target.Count==Size)continue;
+                    const bool Pair=W.Male?Target.Female&&!Target.Male:Target.Male&&!Target.Female;
+                    if(!NewAdult&&!Pair)continue;
+                    const int Score=R.SpaceQ*(Own.Count-Target.Count-1)/Size+R.TrailHungerQ*W.Lean/R.LeanSteps+(Pair?R.MateQ:0);
+                    if(Score>Search){Search=Score;To=J;Band=B;}
+                }
+            }
+            if(To==INDEX_NONE)continue;
+            const FFaunaOffer Choices[]={
+                {EFaunaAct::Stay,Souls.Worth(EFaunaAct::Stay,0)},
+                {EFaunaAct::Disperse,Souls.Worth(EFaunaAct::Disperse,Search)}};
+            if(Souls.Choose(W.Soul,Choices)!=EFaunaAct::Disperse)continue;
+            auto& There=Map.Tracks[To].Life;
+            int Empty=Band;
+            while(There.Wolves[Empty].Alive())++Empty;
+            auto& New=There.Wolves[Empty];
+            New=W;
+            if(To!=I){
+                New.Id=There.Next++;
+                There.Abroad.Add({New.Id,W.Id,Map.Tracks[I].Key});
+                ++There.Arrived;++Home.Departed;
+            }
+            else Settled[Empty]=true;
+            W=FRangeAnimal{};
+        }
+    }
+}
+void FRangeMap::Graze(double Day,const FPastureLaw& R)
 {
     if(Tracks.IsEmpty()||Year<=0||Day<=Through||Winter||!FMath::IsFinite(Day))return;
     // Geological jumps can span millions of years. Retain the backlog, bound one frame.
-    const double Target=(Day-Epoch)*Pasture.StepsPerYear/Year;
+    const double Target=(Day-Epoch)*R.StepsPerYear/Year;
     const int Limit=Tracks[0].Life.Step+RangeRules.MaxGenerations;
     const int Goal=FMath::FloorToInt32(FMath::Clamp(Target+1.e-8,0.,double(Limit)));
-    Through=Target>Limit?Epoch+Goal*Year/Pasture.StepsPerYear:Day;
+    Through=Target>Limit?Epoch+Goal*Year/R.StepsPerYear:Day;
     if(Goal<=Tracks[0].Life.Step)return;
-    for(auto& C:Tracks){
-        C.Life.Advance(Goal,C,Epoch,Year);
-        C.Members=C.Life.Elk.Num();
+    while(Tracks[0].Life.Step<Goal){
+        const int From=Tracks[0].Life.Step;
+        const int Stop=R.Disperse?FMath::Min(Goal,From+R.StepsPerYear-From%R.StepsPerYear):Goal;
+        for(auto& C:Tracks){
+            C.Life.Advance(Stop,C,Epoch,Year,R);
+            C.Members=C.Life.Elk.Num();
+        }
+        if(R.Disperse&&Stop%R.StepsPerYear==0)Disperse(*this,R);
     }
     Dirty=true;
 }
@@ -412,19 +514,46 @@ static bool FamilyRecord(FArchive& Ar,FCrossing& C)
     }
     return !Ar.IsError();
 }
-// Version 3: stored souls, sires and the death ledger. Older records are refused and kept.
-static constexpr uint32 Format=0x47524134;
+// Routes without any transfers keep the existing GRA4 layout. GRA5 carries
+// dispersal counters and IDs in both namespaces. Refuse unknown formats intact.
+static constexpr uint32 LocalFormat=0x47524134,TravelFormat=0x47524135;
+static bool TravelValid(const TArray<FCrossing>& Routes)
+{
+    int64 In=0,Out=0;
+    TSet<uint64> Seen;
+    TMap<uint32,int> Abroad;
+    for(const auto& C:Routes){
+        In+=C.Life.Arrived;
+        Out+=C.Life.Departed;
+        for(const auto& A:C.Life.Abroad){
+            const auto* Home=Routes.FindByPredicate([&](const auto& Route){return Route.Key==A.Home;});
+            const int I=C.Life.Index(true,A.Local);
+            if(!Home||Home==&C||I<0||A.Native>=Home->Life.Next||A.Native<=Home->Life.Founders+Home->Life.Wolves.Num()||
+               ++Abroad.FindOrAdd(A.Home)>Home->Life.Departed||
+               Home->Life.Index(true,A.Native)>=0||Home->Life.Index(false,A.Native)>=0||
+               Home->Life.Dead.ContainsByPredicate([&](const auto& D){return D.Id==A.Native;}))return false;
+            const auto& Wolf=C.Life.Wolves[I];
+            const uint64 Birth=(uint64(A.Home)<<32)|uint32(A.Native);
+            if(Seen.Contains(Birth)||Wolf.Born<=0||Wolf.Parent<=0||Wolf.Parent>=A.Native||Wolf.Sire<=0||Wolf.Sire>=A.Native||
+               Wolf.Parent==Wolf.Sire||BornMale(A.Home,A.Native)!=Wolf.Male)return false;
+            Seen.Add(Birth);
+        }
+    }
+    return In==Out;
+}
 bool FRangeMap::Save()
 {
     if(File.IsEmpty()||Year<=0||Protected)return false;
     TArray<uint8> Bytes;
     FMemoryWriter Out(Bytes);
-    uint32 Tag=Format;
+    if(!TravelValid(Tracks))return false;
+    uint32 Tag=Tracks.ContainsByPredicate([](const auto& C){return C.Life.Arrived!=0;})?TravelFormat:LocalFormat;
     int Count=Tracks.Num();
     Out<<Tag<<Seed<<Age<<Star<<Epoch<<Through<<Year<<Count;
     for(auto& C:Tracks){
         if(!C.Life.Valid())return false;
-        Out<<C.Key<<C.Life;
+        Out<<C.Key;
+        RangeRecord(Out,C.Life,Tag==TravelFormat);
         if(!FamilyRecord(Out,C))return false;
     }
     uint32 Sum=FCrc::MemCrc32(Bytes.GetData(),Bytes.Num());Out<<Sum;
@@ -443,15 +572,17 @@ bool FRangeMap::Restore()
     uint32 Tag=0,Sum=0;int WorldSeed=0,N=0;
     double Myr=0,Light=0,Start=0,Day=0,Period=0;
     In<<Tag<<WorldSeed<<Myr<<Light<<Start<<Day<<Period<<N;
-    if(Tag!=Format||WorldSeed!=Seed||Myr!=Age||Light!=Star||N!=Tracks.Num()||Period!=Year||
+    if((Tag!=LocalFormat&&Tag!=TravelFormat)||WorldSeed!=Seed||Myr!=Age||Light!=Star||N!=Tracks.Num()||Period!=Year||
         !FMath::IsFinite(Start)||!FMath::IsFinite(Day)||Day<Start)return false;
     TArray<FCrossing> Loaded;
     for(const auto& C:Tracks){
-        uint32 Key=0;auto& NewRoute=Loaded.AddDefaulted_GetRef();auto& L=NewRoute.Life;In<<Key<<L;
+        uint32 Key=0;auto& NewRoute=Loaded.AddDefaulted_GetRef();auto& L=NewRoute.Life;In<<Key;
+        NewRoute.Key=Key;
+        RangeRecord(In,L,Tag==TravelFormat);
         if(In.IsError()||Key!=C.Key||L.Founders!=C.Life.Founders||!L.Valid()||!FamilyRecord(In,NewRoute))return false;
     }
     In<<Sum;
-    if(In.IsError()||!In.AtEnd()||Sum!=FCrc::MemCrc32(Bytes.GetData(),Bytes.Num()-4))return false;
+    if(In.IsError()||!In.AtEnd()||!TravelValid(Loaded)||Sum!=FCrc::MemCrc32(Bytes.GetData(),Bytes.Num()-4))return false;
     Epoch=Start;Through=Day;
     for(int I=0;I<N;I++){
         auto& C=Tracks[I];

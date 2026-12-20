@@ -70,7 +70,34 @@ Written for the next builder. The code is in `Source/Godgame`: the range step is
 
 **5. Honest costs: done.** Both timings are best of five, in the gate and in `FaunaCost`; the table above.
 
-**What I would do next.** First find out why the wolves die out (run `FaunaCost`'s century on `4963eab` and on this commit with breeding by any two adults), then decide with the owner whether packs need immigration between ranges or a breeding pair. After that the elk balance point under lasting wolf pressure. Careful: the range carrying capacity sits near 1,300 elk for the 32 ranges in the long run, so every century run spends 90 years in a small starving herd; staged Surface checks read the live family, so changing who is born where can move them.
+### Wolves across the ranges (2026-12-20)
+
+In the original Haven century the elk fell to roughly 1,300 from 6,958 founders. A wolf searching at that density could find prey at most about one time in five on a typical range, and a successful encounter could still end in escape. The old ration took 0.42 elk per wolf each month. The run recorded 9,409 kills across 24,881 wolf-months, 185 pups and 569 deaths. Once a pack lost all its mates there was no way in from another range.
+
+The existing pasture law in `Migration.h` now lets more grass grow back after close grazing. Its seed bank term rises from 0.025 to 0.115. An adult wolf eats 0.28 elk per month and the young need 60% of that. The range keeps meat left over after full portions, including half the food value of elk that died naturally while grazing and a quarter from elk that starved. The two local packs share this stock. No meat arrives from outside the range.
+
+Each pack of up to six can breed once a year if it has a fed adult of each sex and room. One pair takes up to four chances at a pup, 75% each, with both parents recorded. Young adults can follow a clear overland path of up to 1,200 km between the closest surveyed trail points. Older unpaired adults can change packs locally. Hunger, space and a possible mate affect the offer. Boldness and lawfulness weigh staying against leaving through `wolf-trail` in `Content/Seed/Souls/fauna-souls.json`. Losing the last wolf everywhere ends the population, including in an older world where that has already happened.
+
+At the annual boundary all ranges finish grazing and breeding before dispersal. A wolf carries its birth route and birth ID as well as the new local ID. Its parents refer to the birth route. A save with transfers uses GRA5. Worlds without transfers keep GRA4. Use `Godgame.Genesis.FaunaSouls` on Genesis for the monthly, batched, save and resume, identity and removal checks. Add `Godgame.Genesis.FaunaCost` for the matched century runs. The controls use the same range code with different law values. Draws 3 through 6 change the route random streams on the same geography.
+
+Haven, seed 48217, 32 ranges. Each cell shows wolves / ranges with at least one wolf after 100 years. The survey found 20 clear connections linking 21 ranges. A lone wolf counts as present.
+
+| Rules | Original draw | 3 | 4 | 5 | 6 |
+|---|---:|---:|---:|---:|---:|
+| Original pasture and food, with or without either change | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Revised pasture and food | 2 / 2 | 8 / 1 | 8 / 2 | 6 / 1 | 1 / 1 |
+| Also allow movement | 37 / 8 | 23 / 2 | 13 / 4 | 42 / 10 | 10 / 8 |
+| Instead allow pair litters | 13 / 4 | 15 / 4 | 6 / 1 | 1 / 1 | 27 / 6 |
+| Both movement and pair litters | 204 / 23 | 246 / 24 | 192 / 21 | 203 / 21 | 234 / 22 |
+| All wolves removed, either food setting | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+In the original draw, 788 crossings in a century included seven year-to-year returns to empty ranges. Male 233 from trail 89064948 (parents 180 and 179, bold +854) was born in year one. In year three he moved to 82883510 as local wolf 490. In year four he sired pup 587 with wolf 491. Years 200 and 300 ended with 211 and 217 wolves, each on 21 ranges. This does not establish indefinite survival.
+
+With both changes, 5,428 elk lived at year 100. They averaged 5,675 in years 76–100, against 5,932 without wolves. Elk starvation deaths over the century fell from 80,686 without wolves to 37,062 with them. Removing wolves still led to a boom and crash from 6,958 elk to 12,927 at year four and 5,925 at year six. The paired counts with wolves were 6,958, 8,983 and 10,324.
+
+In `Saved/Automation/wolf-final.log`, FaunaCost measured 24.65 ms for ten years across the 32 already surveyed ranges, 0.0770 ms per range-year and 0.275 µs per animal-year. The older run in `review-fauna2-genesis.log` measured 17.80 ms and 0.253 µs per animal-year. These are best-of-five headless Development results on the i7-13700KF. They include different numbers of living animals and machine load can vary. They exclude survey and rendering.
+
+The independent count in `codex-wolf-account.log` reproduced all 50 histories and measured 0.279 µs per animal-year. In every run the starting wolves plus pups minus natural deaths, starvation and fatal wounds exactly equalled the final count. Under the combined rules, draws 3 and 6 each had one wolf die of wounds. The other three had none. With the original draw the count was 384 + 3,934 − 3,323 − 791 = 204. Transfers cancel across ranges.
 
 ## Folk up close
 

@@ -76,6 +76,112 @@ bool FFaunaCostCheck::RunTest(const FString& Params)
     UE_LOG(LogTemp,Display,TEXT("FaunaCost ranges=%d elk=%d wolves=%d years=%d bestMs=%.2f msPerRangeYear=%.4f usPerAnimalYear=%.3f"),
         Fresh.Tracks.Num(),Count(Fresh,false),Count(Fresh,true),Years,Best*1000.,Best*1000./(Years*Fresh.Tracks.Num()),Best*1.e6/FMath::Max<int64>(1,AnimalYears));
     UE_LOG(LogTemp,Display,TEXT("FaunaCost experiment control/removed%s"),*Line);
+    int Connections=0,Linked=0;
+    for(const auto& Neighbours:Fresh.Junctions){
+        Connections+=Neighbours.Num()-1;
+        Linked+=Neighbours.Num()>1;
+    }
+    UE_LOG(LogTemp,Display,TEXT("PackLab corridors radiusKm=%.0f pairs=%d ranges=%d"),RangeRules.DispersalKm,Connections/2,Linked);
+    // Paired counterfactuals. Only the route keys change across replicates,
+    // so terrain, founding herd sizes, sex streams within each pair and timing match.
+    auto Trial=[&](const TCHAR* Arm,FPastureLaw R,uint32 Salt,bool Cull=false){
+        auto Sim=Fresh;
+        FHuntTally Stats;
+        for(auto& C:Sim.Tracks){
+            if(Salt){C.Key^=Salt;C.Life=FRangeLife{};C.Life.Start(C.Members,C.Key);}
+            if(Cull)C.Life.RemovePack();
+            C.Life.Tally=&Stats;
+        }
+        const int StartingWolves=Count(Sim,true);
+        int Peak=0,Low=MAX_int32;
+        int64 LateElk=0,LateWolves=0;
+        FString Curve;
+        int Occupied=0,Return=0;
+        TBitArray<> Gone(false,Sim.Tracks.Num());
+        TMap<uint64,int> Arrivals;
+        bool Follow=!Salt&&!Cull&&R.Disperse&&R.LitterSize&&R.CacheMeat;
+        for(int Y=1;Y<=100;Y++){
+            Sim.Graze(Sim.Epoch+Sim.Year*Y,R);
+            const int Elk=Count(Sim,false),Wolves=Count(Sim,true);
+            if(Y<=10){
+                if(Elk>Peak){Peak=Elk;Low=Elk;}
+                Low=FMath::Min(Elk,Low);
+            }
+            if(Y>75){LateElk+=Elk;LateWolves+=Wolves;}
+            Occupied=0;
+            for(int I=0;I<Sim.Tracks.Num();I++){
+                const auto& C=Sim.Tracks[I];
+                const bool Alive=C.WolvesAlive()>0;
+                if(Follow)for(const auto& A:C.Life.Abroad){
+                    const uint64 Id=(uint64(A.Home)<<32)|uint32(A.Native);
+                    const int Left=Arrivals.FindOrAdd(Id,Y);
+                    const auto* Pup=C.Life.Wolves.FindByPredicate([&](const auto& W){
+                        return W.Alive()&&W.Born==C.Life.Step&&(W.Parent==A.Local||W.Sire==A.Local);
+                    });
+                    if(!Pup)continue;
+                    const int Slot=C.Life.Index(true,A.Local);
+                    if(!TestTrue(TEXT("Tracked migrant has a living local ID"),Slot>=0))continue;
+                    const auto& Parent=C.Life.Wolves[Slot];
+                    UE_LOG(LogTemp,Display,TEXT("PackLab migrant origin=%u birthId=%d parents=%d/%d birthYear=%d movedYear=%d destination=%u localId=%d male=%d bold=%d pupYear=%d pupId=%d pupParents=%d/%d"),
+                        A.Home,A.Native,Parent.Parent,Parent.Sire,Parent.Born/R.StepsPerYear,Left,C.Key,A.Local,Parent.Male,Parent.Soul[ESoulAxis::Bold],Y,Pup->Id,Pup->Parent,Pup->Sire);
+                    Follow=false;
+                    break;
+                }
+                Return+=Gone[I]&&Alive;
+                Gone[I]=!Alive;
+                Occupied+=Alive;
+            }
+            if(Y%10)continue;
+            Curve+=FString::Printf(TEXT(" %d/%d/%d"),Elk,Wolves,Occupied);
+        }
+        int Pups=0,Hunted=0,Moves=0,ElkStarved=0;
+        bool Valid=true;
+        for(const auto& C:Sim.Tracks){
+            Pups+=C.Life.Pups;Hunted+=C.Life.Hunted;Moves+=C.Life.Arrived;ElkStarved+=C.Life.Starved;
+            Valid&=C.Life.Valid();
+        }
+        TestTrue(TEXT("Every arm conserves animals"),Valid);
+        if(Cull)TestTrue(TEXT("No wolf returns after complete removal"),Count(Sim,true)==0&&Moves==0);
+        auto Deaths=[&](ELoss Which){
+            int64 Total=0;for(auto N:Stats.WolfDeaths[int(Which)])Total+=N;return Total;
+        };
+        const int64 Natural=Deaths(ELoss::Natural),Starved=Deaths(ELoss::Starved),Wounds=Deaths(ELoss::Wounds);
+        TestTrue(TEXT("All wolves accounted for across ranges, including hunt injuries"),
+            int64(StartingWolves)+Pups-Natural-Starved-Wounds==Count(Sim,true));
+        UE_LOG(LogTemp,Display,TEXT("PackLab arm=%s seed=%u removed=%d move=%d transfers=%d returns=%d elkStarved=%d calves=%.2f litter=%d bank=%.3f ration=%.2f ranges=%d lateElk=%.1f lateWolves=%.1f pups=%d natural=%lld starved=%lld wounds=%lld kills=%d peak=%d low=%d decades%s"),
+            Arm,Salt,Cull,R.Disperse,Moves,Return,ElkStarved,R.AnnualCalves,R.LitterSize,R.SeedBank,R.PackRation,Occupied,LateElk/25.,LateWolves/25.,Pups,Natural,Starved,Wounds,Hunted,Peak,Low,*Curve);
+        if(!Salt&&!Cull&&R.Disperse&&R.LitterSize&&R.CacheMeat){
+            for(int Y=101;Y<=300;Y++){
+                Sim.Graze(Sim.Epoch+Sim.Year*Y,R);
+                if(Y%100)continue;
+                int Surviving=0;
+                bool Balanced=true;
+                for(const auto& C:Sim.Tracks){Surviving+=C.WolvesAlive()>0;Balanced&=C.Life.Valid();}
+                UE_LOG(LogTemp,Display,TEXT("PackLab extension year=%d elk=%d wolves=%d ranges=%d balanced=%d"),
+                    Y,Count(Sim,false),Count(Sim,true),Surviving,Balanced);
+                TestTrue(TEXT("Extended observation conserves animals"),Balanced);
+            }
+        }
+    };
+    for(uint32 Salt:{0u,3u,4u,5u,6u}){
+        auto Old=Pasture;
+        Old.SeedBank=.025;Old.PackRation=.42;
+        Old.PupRation=1.;Old.CacheMeat=false;Old.FallenShare=Old.StarvedShare=0.;
+        Old.LitterSize=0;Old.Disperse=false;
+        Trial(TEXT("legacy"),Old,Salt);
+        Trial(TEXT("legacy-removed"),Old,Salt,true);
+        Old.Disperse=true;Trial(TEXT("legacy-movement"),Old,Salt);
+        Old.LitterSize=Pasture.LitterSize;
+        Old.Disperse=false;Trial(TEXT("legacy-pair"),Old,Salt);
+        Old.Disperse=true;Trial(TEXT("legacy-both"),Old,Salt);
+        auto Food=Pasture;
+        Food.LitterSize=0;Food.Disperse=false;Trial(TEXT("food"),Food,Salt);
+        Food.Disperse=true;Trial(TEXT("movement"),Food,Salt);
+        Food.LitterSize=Pasture.LitterSize;
+        Food.Disperse=false;Trial(TEXT("pair"),Food,Salt);
+        Trial(TEXT("both"),Pasture,Salt);
+        Trial(TEXT("removed"),Pasture,Salt,true);
+    }
     if(!TestTrue(TEXT("Resident family opens"),P.BeginFirstDay()))return false;
     const int Subjects=P.DayWatch->Now.Count;
     int Elk=0,Wolves=0;

@@ -20,6 +20,7 @@ struct FRangeRules
     // Approach work per frame. Finish a whole leg before yielding.
     int SurveyRowsPerFrame=9,ProbesPerFrame=1200;
     double MinSeparationKm=490,MinLengthKm=720,CheckSpacingKm=2,MinElevM=38,PassM=2400;
+    double DispersalKm=1200.; // longest direct overland leg a new adult may travel in one year
     double TrailWidthM=48,SpacingM=4.3,PackDistanceM=17,PackLagDays=.002;
     int Columns=11,MinMembers=150,MaxMembers=296,PackSize=6,PackCount=2;
     double CrownSize=.79; // minimum adult scale; a smaller herd member reads as young
@@ -85,8 +86,18 @@ struct FPastureLaw
     int StepsPerYear=12,LeanSteps=3,AdultSteps=18;
     // Young per breeding female per year. Only females bear; a male of the
     // group sires. (Twice the old per-adult rates, so an even herd breeds as before.)
-    double StorageSteps=5.,SeedBank=.025,Regrowth=.97,AnnualCalves=.68;
-    double CalfRation=.6,PackRation=.42,AnnualPups=.36;
+    double StorageSteps=5.,SeedBank=.115,Regrowth=.97,AnnualCalves=.68;
+    double CalfRation=.6,PackRation=.28,AnnualPups=.36;
+    // Fraction of a fresh elk carcass still edible after natural death or famine.
+    double FallenShare=.5,StarvedShare=.25;
+    double PupRation=.6; // fraction of an adult wolf ration
+    bool CacheMeat=true; // keep leftovers smaller than a full portion
+    int LitterSize=4; // attempts per breeding pair per year, zero keeps the old one pup per female rule
+    double PupChance=.75; // chance per attempt
+    int MateQ=750; // worth of an available mate at the destination, thousandths
+    int SpaceQ=750; // worth of an entire pack's worth of free territory, thousandths
+    int TrailHungerQ=250; // worth of seeking new ground at full hunger, thousandths
+    bool Disperse=true; // young adult wolves may follow a less crowded feeding trail at a junction
     double MaleShare=.5; // chance a newborn or founder is male, from the seeded stream
     double AdultMortality=.045,PackMortality=.14,CalfLoss=.1;
     int MaxSlots=8192;
@@ -198,8 +209,18 @@ struct FHuntTally
     int64 WolfSteps[3]{},Hunts[3]{},Led[3]{},Kills[3]{},Pressed[3]{},Withdrew[3]{},Wounded[3]{},WolfDeaths[int(ELoss::Count)][3]{};
     static int Third(const FSoul& S){const int B=S[ESoulAxis::Bold];return B< -333?0:B>333?2:1;}
 };
+// IDs are local to a route. An immigrant carries the original route key and ID
+// alongside its new local ID. Its Parent and Sire still refer to its birthplace.
+struct FNatalTrail
+{
+    int Local=0,Native=0;
+    uint32 Home=0;
+    friend FArchive& operator<<(FArchive& Ar,FNatalTrail& A){return Ar<<A.Local<<A.Native<<A.Home;}
+};
 struct FRangeLife
 {
+    int Arrived=0,Departed=0;
+    TArray<FNatalTrail> Abroad; // living wolves from other trails only
     TArray<FRangeAnimal> Elk,Wolves;
     int Founders=0,Step=0,Next=1,Calves=0,Pups=0,Hunted=0,Starved=0,Lost=0,PackLost=0,Taken=0,PackTaken=0;
     double Grass=0,Rations=0,LocalFood=0;
@@ -211,7 +232,7 @@ struct FRangeLife
     int Living(bool Pack=false)const;
     // Founders' souls come from the kind rows on a stream keyed by the route.
     void Start(int Count,uint32 Key);
-    void Advance(int Goal,struct FCrossing& Route,double Origin,double Year);
+    void Advance(int Goal,struct FCrossing& Route,double Origin,double Year,const FPastureLaw& R);
     void RemovePack();
     bool Valid()const;
     // How hungry a wolf is, 0..1: the share of its ration the pack's food
@@ -287,6 +308,7 @@ struct FRangeMap
     static bool Passable(const FSurfaceSample& S);
     static bool ClearLeg(const AGenesis& P,FVector A,FVector B,double Km,int& Probes);
     TArray<FCrossing> Tracks;
+    TArray<TArray<int>> Junctions; // traversable wolf trails, derived by the survey, never saved
     TSharedPtr<struct FWinter> Winter;
     int Seed=0;
     double Age=0,Star=0;
@@ -295,7 +317,7 @@ struct FRangeMap
     FString File;
     bool Dirty=false,WriteFailed=false,Protected=false;
     void Settle(double Day,double YearDays);
-    void Graze(double Day);
+    void Graze(double Day,const FPastureLaw& R=Pasture);
     bool Restore();
     bool Save();
     TSharedPtr<struct FRangeDraft> Draft;
