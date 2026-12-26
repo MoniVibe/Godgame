@@ -54,15 +54,15 @@
     {"id":"silence","when":"secret","target":"self","goal":"hidden"},
     {"id":"profit","when":"poor","target":"self","goal":"rich"}
   ],
-  "deeds": {"accept":45,"refuse":-75,"lie":-210,"threaten":-220,"abduct":-500,"expose":-360,"steal":-300,"attack":-400,"deliver":240,"release":230,"aid":180,"levy":-190,"share":110},
+  "deeds": {"accept":65,"refuse":-95,"lie":-210,"threaten":-265,"abduct":-510,"expose":-360,"steal":-300,"attack":-400,"deliver":260,"release":230,"aid":180,"levy":-190,"share":110,"tell":90},
   "choiceTrials": 12000,
   "floorPerMillion": 100,
   "ceilingPerMillion": 975000,
   "whyCount": 4,
-  "priceWorthQ": 285,
+  "priceWorthQ": 260,
   "needWorthQ": 100,
   "trustStepQ": 200,
-  "noticeMoveDC": 4,
+  "noticeMoveDC": 8,
   "seatFeeCoins": 1,
   "pressureQ": 85,
   "persuade": [
@@ -70,5 +70,6 @@
     "agree",
     "tell",
     "obey"
-  ]
+  ],
+  "timingRuns": 20
 }

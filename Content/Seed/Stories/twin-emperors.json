@@ -9,8 +9,8 @@
   ],
   "cast": [
     {"id":"elder","label":"The ailing emperor","village":"court","adult":true,"sex":0,"soulQ":{"war":80,"bold":250,"good":100,"law":80},"spreadQ":820,"tags":["ailing"],"purse":28,"regard":{"twin":100,"magister":220}},
-    {"id":"twin","label":"His brother","village":"court","adult":true,"sex":0,"twin":"elder","soulQ":{"war":100,"good":-220,"law":-120,"auth":480,"bold":100},"spreadQ":950,"purse":22,"regard":{"elder":60}},
-    {"id":"magister","label":"The magister","village":"court","adult":true,"stat":"wits","soulQ":{"good":-100,"law":0,"pure":-300,"auth":320,"spirit":100},"spreadQ":950,"crafts":["heartwright"],"purse":10,"regard":{"twin":280,"smith":10,"scout":100}},
+    {"id":"twin","label":"His brother","village":"court","adult":true,"sex":0,"twin":"elder","soulQ":{"war":100,"good":-220,"law":-120,"auth":480,"bold":100},"spreadQ":950,"purse":22,"regard":{"elder":60,"magister":100}},
+    {"id":"magister","label":"The magister","village":"court","adult":true,"stat":"wits","soulQ":{"good":-100,"law":0,"pure":-300,"auth":320,"spirit":100},"spreadQ":950,"crafts":["heartwright"],"purse":10,"regard":{"twin":280,"smith":5,"scout":100}},
     {"id":"smith","label":"The smith","village":"vale","adult":true,"sex":0,"parent":true,"soulQ":{"good":180,"law":200},"spreadQ":800,"crafts":["forge"],"tags":["outlaw"],"purse":5,"regard":{"scout":340}},
     {"id":"child","label":"The smith’s child","village":"vale","childOf":"smith","adult":false},
     {"id":"scout","label":"The scout","village":"vale","adult":true,"stat":"might","soulQ":{"bold":600},"spreadQ":500,"purse":3}
@@ -43,7 +43,7 @@
     {"id":"forged","label":"A spring but no cure","all":["dead:elder","did:smith:deliver:magister"]},
     {"id":"retrieved","label":"Hammer recovered, patient lost","all":["dead:elder","did:smith:raid:smith"]},
     {"id":"lost","label":"Expedition attempted, patient lost","all":["dead:elder","did:smith:go:smith"]},
-    {"id":"secret","label":"The magister never got the name","all":["dead:elder","did:twin:withhold:magister","!knows:magister:craft:smith:forge"]},
+    {"id":"secret","label":"The magister lacks the smith’s name","all":["dead:elder","did:twin:withhold:magister","!knows:magister:craft:smith:forge"]},
     {"id":"death","label":"Death without a cure","all":["dead:elder"]},
     {"id":"waiting","label":"Unresolved","all":[]}
   ],
@@ -52,7 +52,7 @@
     {"id":"honest","label":"An honest magister","set":{"cast.2.soulQ.good":1000}},
     {"id":"unknown","label":"No one knows the smith","set":{"knows.1.who.0":"-"}},
     {"id":"public","label":"Everyone knows the smith","set":{"knows.1.who.0":"*"}},
-    {"id":"equipped","label":"The smith has the hammer","set":{"things.2.where":"smith"}},
+    {"id":"equipped","label":"The smith starts with the hammer","set":{"things.2.where":"smith"}},
     {"id":"deadly","label":"A deadly ruin","set":{"places.0.dc":24}},
     {"id":"hostile","label":"The brother hates his twin","set":{"cast.1.regard.elder":-1000}},
     {"id":"hungry","label":"The valley is hungry","set":{"villages.1.granary":0}},

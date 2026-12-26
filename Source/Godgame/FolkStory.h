@@ -49,18 +49,25 @@ struct FStoryPerson
     TMap<FString,FStoryBelief> Beliefs;
     TMap<FString,int> Tags; // source of the effect, for control
     TMap<FString,int> Progress,Attempts,Wear;
-    TSet<FString> Exposed;
+    TSet<FString> Exposed,Confidences;
+    TMap<FString,int> Blocked; // failed commission -> beat, until a new lead or delivery
+    int Standing=-1;
     int HarmCause=-1;
     bool Adult=false;
     TSet<FString> Tried;
     bool Alive() const{return Slot>=0;}
 };
-struct FStoryItem { int Owner=-1,Maker=-1; FString Place,Nature;
-    int Cause=-1; };
+struct FStoryItem
+{
+    int Owner=-1,Maker=-1;
+    FString Place,Nature;
+    int Cause=-1;
+};
 struct FStoryDeal
 {
     int Client,Worker,For,Price,Cause;
     FString Item,Goal,Hold,End;
+    int Asked=-1,Named=0;
 };
 struct FStoryWork
 {
@@ -71,6 +78,7 @@ struct FStoryWork
 struct FStoryPick : FSoulVerdict
 {
     FString Axis,Pole;
+    int Cause=-1;
 };
 struct FFolkStory
 {
@@ -85,7 +93,7 @@ struct FFolkStory
     TMap<FString,int> Evidence;
     TArray<int> Consequences;
     TArray<TPair<int,int>> Meetings;
-    int Seen=0,Redirected=0,Interrupted=-1;
+    int Seen=0,Redirected=0,Interrupted=-1,Raids=0;
     FSoul Mind(int A) const;
     void Death(int A,bool Wear);
     void Meet(const FStoryWork& J);
@@ -97,7 +105,7 @@ struct FFolkStory
     TArray<int> Matches() const;
     int Trace(TArray<int>& Chain);
     FCheckResult Check(int A,ECheckUse Use,int B=-1,int Dc=-1,int Bonus=0);
-    FStoryPick Pick(int A,const TArray<TPair<FString,int>>& Options,const FString& Reason=TEXT("need"),int SwayQ=0);
+    FStoryPick Pick(int A,const TArray<TPair<FString,int>>& Options,const FString& Reason=TEXT("need"),int SwayQ=0,int Standing=-1);
     FString Verb(const FSoulVerdict& V) const;
     int Beat(int A,const FString& V,int B,const FString& Item,int Cause,const FStoryPick* Choice=nullptr,bool False=false);
     void MoveTie(int A,int B,const FString& Verb);
@@ -111,12 +119,16 @@ struct FFolkStory
     void Tell();
     FString Hold(int A,int B) const;
     int Child(int A) const;
+    void Coins(int A,int Change);
+    void Wear(int A,const FString& K,int Amount);
+    void Expose(int A,const FString& Fact,int N);
     void Harm(int A,int Cause);
     bool Busy(int A) const;
     int FalseBeliefs=0;
     FFolkStory(FFolkMap& M,const FStoryBook& B):Map(M),Book(B){}
     bool Cast(FString& Error);
     void Locate();
+    bool Twisted(const FString& Item) const;
     void Advance();
     FSettlement& Village(int A) const{return Map.Villages[People[A].Village];}
     FFolk& Folk(int A) const{return Village(A).Folk[People[A].Slot];}
