@@ -2182,3 +2182,8 @@ The tool uses the packaged Windows Development game. Pass --editor with the path
 By default the tool compares exported stills with their sources, decodes the movie to check the frame count, writes `take.json`, then removes only that take's temporary PNG sequence. Failed exports retain their frames under `Saved/HearthTakes`. Use `--keep-frames` for lossless editing or individual frame inspection. The manifest includes the build hash, dimensions, frame count and take ID. Its `raw` field is the retained folder path or `null`. Existing WAV files are left in place. Use `--profile` to collect timings without generating PNGs.
 
 Godgame.Media.Offscreen uses the live world's 60 Hz Step twice per captured frame. The pause indicator reflects automation owning the simulation clock while it waits for image writes. Use the footage for visual review, never to infer real-time performance. The eight-second showcase puts a slow field over Nim, queues two stones, releases them, casts a traveling heal, and switches the field to haste.
+
+## License
+
+[MIT](LICENSE): use it, change it, ship it, and keep the copyright notice. Unreal Engine itself is not included and stays under
+Epic's own terms.
