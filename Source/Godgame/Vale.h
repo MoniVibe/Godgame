@@ -152,6 +152,7 @@ struct FVale
     float PaintAt(FVector2D At,int Channel) const;
 private:
     FVector2D ShoreAt=FVector2D::ZeroVector;
+    TArray<int32> Beside;            // next in the same neighbour bucket, while people make room
     TArray<uint8> Cost;             // the walking grid: 0 closed, else cost
     static constexpr int WalkCells=96;
     int PathsLeft=0,SeenDay=-1,SeenWorks=-1,SeenRoads=-1;

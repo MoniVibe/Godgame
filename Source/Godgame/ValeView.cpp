@@ -19,7 +19,9 @@
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/CommandLine.h"
 #include "Misc/Crc.h"
+#include "Misc/Parse.h"
 #include "ProceduralMeshComponent.h"
 
 // Land metres (x east, y north, z up) to Unreal centimetres; north is -Y there.
@@ -452,7 +454,16 @@ void AVale::Show(float Dt)
         Paint->UpdateTextureRegions(0,1,Region,FVale::Splat*4,4,Bytes,[](uint8* Data,const FUpdateTextureRegion2D* Regions){delete[] Data;delete Regions;});
     }
     if(Picture.IsEmpty()&&++Shows>4)TakePictures(); // once the first frames have settled
-    ShowLight(Dt,Land.Hour());ShowWorks();ShowThings(Dt);ShowPeople();ShowHand(Dt);ShowAir(Dt);
+    // What each part costs, once every few seconds with -LandCost.
+    static const bool Cost=FParse::Param(FCommandLine::Get(),TEXT("LandCost"))||FParse::Param(FCommandLine::Get(),TEXT("HearthProfile"));
+    double T[7]={FPlatformTime::Seconds()};
+    ShowLight(Dt,Land.Hour());T[1]=FPlatformTime::Seconds();
+    ShowWorks();T[2]=FPlatformTime::Seconds();
+    ShowThings(Dt);T[3]=FPlatformTime::Seconds();
+    ShowPeople();T[4]=FPlatformTime::Seconds();
+    ShowHand(Dt);T[5]=FPlatformTime::Seconds();
+    ShowAir(Dt);T[6]=FPlatformTime::Seconds();
+    if(Cost&&Shows++%60==20)UE_LOG(LogTemp,Display,TEXT("Land cost ms light=%.2f works=%.2f things=%.2f people=%.2f hand=%.2f air=%.2f motes=%d"),(T[1]-T[0])*1e3,(T[2]-T[1])*1e3,(T[3]-T[2])*1e3,(T[4]-T[3])*1e3,(T[5]-T[4])*1e3,(T[6]-T[5])*1e3,Motes.Num());
 }
 void AVale::OpenMenu(EMenu Which,FVector2D Pixel)
 {
@@ -609,9 +620,9 @@ void AVale::ShowThings(float Dt)
     Batch[TEXT("Hearth")].Push(Put(Land.Ground.At(0,0)));
     // Heaps: as many logs, stones and fruit as there is wood, stone and food, stacked.
     auto Logs=[&](const FVector& At,double Amount,float Lit){
-        const int N=FMath::Clamp(FMath::CeilToInt(Amount/1.5),Amount>.05?1:0,46);
+        const int N=FMath::Clamp(FMath::CeilToInt(Amount/1.5),Amount>.05?1:0,45); // a pyramid nine wide holds 45
         int K=0;
-        for(int Row=0;K<N;Row++)for(int J=0;J<9-Row&&K<N;J++,K++)
+        for(int Row=0;K<N&&Row<9;Row++)for(int J=0;J<9-Row&&K<N;J++,K++)
             Batch[TEXT("Log")].Push(FTransform(FRotator(0,90+(K*37%7)-3,0),U(At+FVector((J-(8-Row)*.5)*.42,.04*(K%3),.2+Row*.36)),FVector(1.15,1,1)),FLinearColor::White*(.85f+.05f*(K%5)),Lit);
     };
     auto Stones=[&](const FVector& At,double Amount,int S,float Lit){

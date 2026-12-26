@@ -584,13 +584,6 @@ void FVale::MovePeople(double Dt)
         const float Trod=PaintAt(At,0);
         const double Mps=(P.Fear>0?R.FleeMps:R.WalkMps*(P.Size<.8f?1.15:1.)*(P.Load?.86:1.)*(Dark?1.25:1.))*(1+(R.RoadGain-1)*FMath::Clamp(Trod*1.4-.3,0.,1.));
         FVector2D Want=Left>.01?To/Left*Mps:FVector2D::ZeroVector;
-        // Keep off one another and out of walls.
-        for(int K=1;K<=6;K++){
-            const auto& O=People[(I+K*17)%People.Num()];
-            if(!O.Id||&O==&P)continue;
-            const FVector2D D=At-XY(O.P);const double Q=D.Size();
-            if(Q<1.3&&Q>.01)Want+=D/Q*(1.3-Q)*2;
-        }
         const FVector2D Vel=FMath::Lerp(XY(P.V),Want,FMath::Clamp(Dt*6,0.,1.));
         P.V=FVector(Vel.X,Vel.Y,0);
         FVector2D Next=At+Vel*Dt;
@@ -598,7 +591,7 @@ void FVale::MovePeople(double Dt)
         P.P=Ground.At(Next.X,Next.Y);
         // Feet wear a path: where many walk, a way appears.
         if(Trod<.62f&&Dice.FRand()<Dt*2.2)Brush(Next,.8,0,R.PathWear);
-        if(Left<.8&&P.Way.Num()<=1){
+        if(Left<1.4&&P.Way.Num()<=1){
             P.Way.Reset();P.V=FVector::ZeroVector;
             const auto Act=F->Days&&F->Option!=255?Folk().Act[F->Option]:EFolkAct::None;
             const bool Asleep=Dark&&Act!=EFolkAct::Worship;
@@ -606,6 +599,38 @@ void FVale::MovePeople(double Dt)
             P.Dwell=float(Asleep?20:R.DwellSeconds*(Act==EFolkAct::Worship?6:Dice.FRandRange(.6f,1.7f)));
             if(P.Load&&(P.Leg&1))P.Load=0;
         }
+    }
+    // Nobody stands inside anybody else: neighbours found by a hashed grid share the push between them.
+    constexpr int Buckets=1024;
+    constexpr double Cell=1.6;
+    int Head[Buckets];FMemory::Memset(Head,0xff,sizeof Head);
+    Beside.SetNumUninitialized(People.Num(),EAllowShrinking::No);
+    auto Slot=[](int X,int Y){return (uint32(X)*73856093u^uint32(Y)*19349663u)&(Buckets-1);};
+    auto Stands=[](const FPerson& P){return P.Id&&(P.Pose==EPose::Walk||P.Pose==EPose::Work);};
+    for(int I=0;I<People.Num();I++){
+        const auto& P=People[I];
+        if(!Stands(P))continue;
+        const uint32 At=Slot(FMath::FloorToInt(P.P.X/Cell),FMath::FloorToInt(P.P.Y/Cell));
+        Beside[I]=Head[At];Head[At]=I;
+    }
+    const double Give=FMath::Min(.5,Dt*5);
+    for(int I=0;I<People.Num();I++){
+        auto& P=People[I];
+        if(!Stands(P))continue;
+        const int X=FMath::FloorToInt(P.P.X/Cell),Y=FMath::FloorToInt(P.P.Y/Cell);
+        FVector2D Push=FVector2D::ZeroVector;
+        for(int J=-1;J<=1;J++)for(int K=-1;K<=1;K++)for(int O=Head[Slot(X+K,Y+J)];O>=0;O=Beside[O]){
+            if(O==I)continue;
+            const auto& B=People[O];
+            const FVector2D D=XY(P.P)-XY(B.P);
+            const double Room=(P.Size+B.Size)*.68,Q=D.SizeSquared();
+            if(Q>=Room*Room)continue;
+            const double L=FMath::Sqrt(Q);
+            Push+=(L>.02?D/L:FVector2D(FMath::Cos(I*2.4),FMath::Sin(I*2.4)))*(Room-L);
+        }
+        if(Push.IsNearlyZero())continue;
+        const FVector2D To=XY(P.P)+Push.GetClampedToMaxSize(.7)*Give;
+        if(Ground.Dry(To.X,To.Y)&&(WorkAt(To,-1)<0||WorkAt(XY(P.P),-1)>=0))P.P=Ground.At(To.X,To.Y);
     }
 }
 }
