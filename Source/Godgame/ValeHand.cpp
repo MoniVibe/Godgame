@@ -74,7 +74,8 @@ void FVale::Seek()
     const FVector2D At=XY(Hand.Point);
     if(const int W=WorkAt(At,2);W>=0&&!V().Works[W].Done)Hand.Site=W;
     if(Hand.Tool!=ETool::Hand||Hand.Holds!=EThing::None)return;
-    double Best=2.4;
+    // Over a heap only someone right under the fingers is meant.
+    double Best=FVector2D::Distance(At,Store())<6.5?.9:2.4;
     for(int I=0;I<People.Num();I++){
         const auto& P=People[I];
         if(!P.Id||P.Pose==EPose::Held||P.Pose==EPose::Flying)continue;
@@ -187,7 +188,7 @@ void FVale::Pour(double Dt)
         Hand.Owed=0;
         const double N=FMath::Min3(Timber?R.WoodPerTree:R.StonePerRock,double(S.Ground[Hand.What]),R.HandSamples-Hand.Amount);
         if(N<=0||!Do(EFolkGift::Take,N,int32(EHandPlace::Land),Hand.What))return;
-        Hand.Amount+=N;
+        Hand.Amount+=N;Hand.Gathered=true;
         const FVector2D From=Timber?Trees[Best].At:Rocks[Best].At;
         if(Timber){Trees[Best].Stands=false;Trees[Best].Grown=0;}else{Rocks[Best].Stands=false;Rocks[Best].Grown=0;}
         Flash(EFlash::Puff,Ground.At(From.X,From.Y),1.4f,FLinearColor(.45f,.32f,.2f));
@@ -248,16 +249,17 @@ void FVale::MoveHand(double Dt,const FHandInput& In)
     const bool Quick=Hand.HeldFor<R.TapSeconds;
     switch(Hand.Tool){
     case ETool::Hand:{
-        if(Down){Hand.HeldFor=0;Hand.Grabbed=false;if(Hand.Holds==EThing::None)Grab();}
+        if(Down){Hand.HeldFor=0;Hand.Grabbed=Hand.Gathered=false;if(Hand.Holds==EThing::None)Grab();}
         if(Hand.Holds==EThing::Person)Hand.Calls=CallAt(G,Hand.Id,Hand.Near);
         if(In.Hold&&Hand.Holds==EThing::Pile&&Hand.HeldFor>R.TapSeconds)Pour(Dt);
         else if(In.Hold&&(Hand.Holds==EThing::Tree||Hand.Holds==EThing::Rock)&&Hand.HeldFor>R.TapSeconds)Pour(Dt);
         if((Hand.Holds==EThing::Tree||Hand.Holds==EThing::Rock||Hand.Holds==EThing::Pile)&&Hand.Amount<=.05){Hand.Holds=EThing::None;Hand.Amount=0;}
         if(Up&&Hand.Holds!=EThing::None){
-            // A flick throws. A tap that took something keeps it; the next tap sets it down. Material held over a site or heap stays in the hand.
+            // A flick throws. A tap that took something keeps it; the next tap sets it down. Material held over a site or heap, or just gathered, stays in the hand.
             const bool Flick=Hand.V.Size2D()>R.SafeMps*.8;
             const bool Handling=Hand.Holds==EThing::Pile||(Hand.Site>=0&&Hand.Holds!=EThing::Person);
-            if(Flick)Release(true);
+            if(Hand.Gathered){}
+            else if(Flick)Release(true);
             else if(!(Hand.Grabbed&&(Quick||Handling))&&!(Handling&&!Quick&&(Hand.Site>=0||FVector2D::Distance(G,Store())<6.5)))Release(false);
         }
         if(Up)Hand.HeldFor=0;

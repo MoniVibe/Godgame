@@ -29,7 +29,7 @@
     { "id": "fire", "label": "Fire", "cost": 30, "pour": 0, "radiusM": 5, "amount": 1, "colour": [1.0, 0.38, 0.08] },
     { "id": "heal", "label": "Heal", "cost": 35, "pour": 0, "radiusM": 13, "amount": 70, "colour": [0.45, 1.0, 0.55] },
     { "id": "bolt", "label": "Lightning", "cost": 45, "pour": 0, "radiusM": 4, "amount": 65, "colour": [0.72, 0.80, 1.0] },
-    { "id": "shield", "label": "Shield", "cost": 50, "pour": 0, "radiusM": 24, "amount": 40, "colour": [0.60, 0.92, 1.0] },
+    { "id": "shield", "label": "Shield", "cost": 50, "pour": 0, "radiusM": 24, "amount": 22, "colour": [0.60, 0.92, 1.0] },
     { "id": "plenty", "label": "Harvest", "cost": 60, "pour": 0, "radiusM": 8, "amount": 1, "colour": [1.0, 0.80, 0.25] },
     { "id": "meteor", "label": "Meteor", "cost": 140, "pour": 0, "radiusM": 15, "amount": 80, "colour": [1.0, 0.55, 0.25] }
   ]

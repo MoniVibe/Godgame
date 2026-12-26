@@ -84,6 +84,12 @@ c=lerp(c,lerp(float3(.21,.125,.06),float3(.34,.22,.09),row),A*.85);
 float way=smoothstep(.24,.62,R+(f-.5)*.34);
 float3 dirt=lerp(float3(.40,.285,.155),float3(.56,.43,.26),f)*(.86+.28*g);
 c=lerp(c,dirt,way);
+// A drawn road is paved: irregular flagstones set in earth (cell noise, Worley 1996).
+float pave=smoothstep(.84,.95,R+(f-.5)*.10);
+float2 s=q*1.2,id=floor(s),fr=frac(s); float d1=9,d2=9,tone=0;
+for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){float2 o=float2(x,y); float h=N::H(id+o); float2 r=o+.5+.34*(float2(h,N::H(id+o+17.3))*2-1)-fr; float d=dot(r,r); if(d<d1){d2=d1;d1=d;tone=h;}else d2=min(d2,d);}
+float joint=smoothstep(.05,.17,sqrt(d2)-sqrt(d1));
+c=lerp(c,lerp(float3(.25,.19,.12),lerp(float3(.47,.42,.33),float3(.70,.63,.51),tone)*(.88+.24*g),joint),pave);
 float burn=smoothstep(.12,.6,G+(f-.5)*.3);
 c=lerp(c,float3(.022,.018,.016)*(.6+g),burn*.93);
 return c;''', F3, UV=uv, C=vc, R=(t, 'R'), G=(t, 'G'), B=(t, 'B'), A=(t, 'A'), Span=m.scalar('Span', 340))

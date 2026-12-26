@@ -62,6 +62,7 @@ public:
     EMenu Menu=EMenu::None;
     FVector2D MenuAt=FVector2D(-1,-1); // the wheel's middle, in pixels
     float MenuOpen=0;
+    bool Snap=false;                                  // take the portraits again
     void OpenMenu(EMenu Which,FVector2D Pixel);
     void CloseMenu(){Menu=EMenu::None;}
     // Films: a scripted take in the same words as the mouse.

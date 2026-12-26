@@ -21,11 +21,16 @@ same village. A standing tree is some of the land's wood; a log in the heap is s
 | --- | --- |
 | Right click | Pick up; click again to set down |
 | Right flick | Throw what is held, or the miracle |
-| Right hold | Over trees, rocks or a heap: gather more. Over a site: pour, and the walls rise |
+| Right hold | Over trees, rocks or a heap: gather more, and keep it on letting go. Over a site: pour, and the walls rise |
 | Left drag, wheel, middle drag | Pull the land, zoom toward the hand, turn |
-| 1 to 7 | Miracles, paid in prayer |
-| R; Z X C V B; Delete | Road; buildings; remove |
+| M, or the left round button | Miracles open as a wheel around the hand; the middle shows prayer |
+| B, or the right round button | The build tray slides up: each building's portrait, what it gives, what it costs; Road and Remove beside them |
+| 1 to 9 | Pick from the open menu; with none open, that miracle |
+| R; Delete | Road; remove |
 | - = Space | Speed, pause |
+| F1 | This list on screen |
+
+A click beside an open menu closes it and does nothing else. Portraits are taken in the game from the same meshes.
 
 Enter from a village (`Up` from orbit, then `Enter`). `Esc` leaves.
 
@@ -35,8 +40,9 @@ Enter from a village (`Up` from orbit, then `Enter`). `Esc` leaves.
 - **The hand builds by pouring; people build by carrying.** Both fill the same site.
 - **Prayer** comes from people who choose to worship at a shrine.
 - **Deeds are seen.** Hurting or healing within sight of others changes how the village holds its god; light, sky and hand follow.
-- **Feet wear paths.** Where many walk, the grass goes; it grows back. Drawn roads stay and are quicker.
-- **Woodcutters leave seed trees.** People never cut the last share of the wood (`folk-land.json`, `wood.leave`); a god can.
+- **Feet wear paths.** Where many walk, the grass goes; it grows back. Drawn roads are paved, stay, and are quicker.
+- **People take up room.** Neighbours found through a hashed grid push apart, so a crowd is a crowd and not one ball in another.
+- **Woodcutters leave seed trees.** People never cut the last share of the wood (`folk-land.json`, `wood.leave`); a god can. The heaviest boulders (`stone.leave`) are likewise beyond them, so there is always one to throw.
 
 ## Data
 
@@ -48,6 +54,11 @@ Enter from a village (`Up` from orbit, then `Enter`). `Esc` leaves.
 - Black & White and Black & White 2 (Lionhead): land-grab camera, hand, disciples by placement, poured miracles, world that shows its god.
 - A* path search (Hart, Nilsson, Raphael 1968) on a coarse grid with cheap road cells.
 - Smooth union of distance fields (Quilez) meshed by marching cubes for the hand, trees and rocks.
+
+## Look at it
+
+`python Tools/capture.py --planet --world 3 --watch land --seconds 97` films the whole tour; `--watch landsheet --seconds 2`
+gives six views from one launch (day, tray, wheel, dusk, night, close). `--profile` logs what each part of the view costs.
 
 ## Debts
 

@@ -131,12 +131,12 @@ static bool LoadRules(FFolkRules& R,const FString& Folder,FString& Error)
         {Error=TEXT("folk-land.json: wood: regrowthPerYear: needs a share of the standing wood per local year, 0 to 1");return false;}
         const auto Share=[](const TSharedPtr<FJsonObject>& From,const TCHAR* Field,double& Out,double Low,double High){return !From->HasField(Field)||(From->TryGetNumberField(Field,Out)&&FMath::IsFinite(Out)&&Out>=Low&&Out<=High);};
         const TSharedPtr<FJsonObject>* Rock=nullptr;
-        if(!Share(*Wood,TEXT("stand"),R.WoodStand,.1,20)||!Share(*Wood,TEXT("leave"),R.WoodLeave,0,1)||(Homes->TryGetObjectField(TEXT("stone"),Rock)&&!Share(*Rock,TEXT("stand"),R.StoneStand,.1,20)))
+        if(!Share(*Wood,TEXT("stand"),R.WoodStand,.1,20)||!Share(*Wood,TEXT("leave"),R.WoodLeave,0,1)||(Homes->TryGetObjectField(TEXT("stone"),Rock)&&(!Share(*Rock,TEXT("stand"),R.StoneStand,.1,20)||!Share(*Rock,TEXT("leave"),R.StoneLeave,0,1))))
         {Error=TEXT("folk-land.json: wood or stone: stand needs a multiplier 0.1 to 20, leave a share 0 to 1");return false;}
         const TSharedPtr<FJsonObject>* Forage=nullptr;
         if(!Homes->TryGetObjectField(TEXT("forage"),Forage)||!(*Forage)->TryGetNumberField(TEXT("scale"),R.ForageScale)||!FMath::IsFinite(R.ForageScale)||R.ForageScale<=0||R.ForageScale>10)
         {Error=TEXT("folk-land.json: forage: scale: needs a multiplier of a site's standing forage, above 0 and at most 10");return false;}
-        Ids+=FString::Printf(TEXT("land:%d:%g:%g:%g:%g:%g|"),R.HouseholdBeds,R.WoodRegrowth,R.ForageScale,R.WoodStand,R.WoodLeave,R.StoneStand);
+        Ids+=FString::Printf(TEXT("land:%d:%g:%g:%g:%g:%g:%g|"),R.HouseholdBeds,R.WoodRegrowth,R.ForageScale,R.WoodStand,R.WoodLeave,R.StoneStand,R.StoneLeave);
     }
     if(!ReadSeed(Folder,TEXT("folk-products.json"),Text,Error))return false;
     TSharedPtr<FJsonObject> Root;
@@ -324,7 +324,7 @@ FArchive& operator<<(FArchive& Ar,FSettlement& S)
     for(int I=0;I<FFolkLaw::NearbySources;I++)Ar<<S.Sources[I]<<S.SourceSamples[I];
     Ar<<S.ForageCap<<S.Forage<<S.Granary<<S.Beds<<S.Keep;
     for(auto& V:S.Ground)Ar<<V;
-    Ar<<S.SeedWood;
+    for(auto& V:S.Kept)Ar<<V;
     for(auto& V:S.Goods)Ar<<V;
     for(auto& V:S.Hand)Ar<<V;
     Ar<<S.HandFood<<S.Prayer<<S.Touched;
@@ -417,8 +417,7 @@ TArrayView<const FFolkMark> FSettlement::MarksOf(int32 Id) const
 bool FSettlement::Has(int Substance) const{return Supply(Substance)>=1.;}
 double FSettlement::Supply(int Substance) const
 {
-    if(Substance==Plant)return Forage/Matter::FoodUnitsPerSample;
-    return Substance==Matter::SubstanceIndex(&Matter::Wood)?FMath::Max(0.f,Ground[Substance]-SeedWood):Ground[Substance];
+    return Substance==Plant?Forage/Matter::FoodUnitsPerSample:FMath::Max(0.f,Ground[Substance]-Kept[Substance]);
 }
 FArchive& operator<<(FArchive& Ar,FFolkMap& M)
 {
@@ -472,8 +471,9 @@ int FFolkMap::Found(const AGenesis& P,int Count,int Members,int Salt,const FFolk
         V.Plant=uint8(Matter::SubstanceIndex(H.Food));
         V.Ground[Matter::SubstanceIndex(&H.Mineral)]+=float(H.Mineral.SamplesPerSite*L.StockPerSample*Richness(S.Vein));
         V.Ground[Matter::SubstanceIndex(&H.Loose)]+=float(H.Loose.SamplesPerSite*L.StockPerSample*Rules->StoneStand);
+        V.Kept[Matter::SubstanceIndex(&H.Loose)]=float(H.Loose.SamplesPerSite*L.StockPerSample*Rules->StoneStand*Rules->StoneLeave);
         if(H.Trees>0)V.Ground[Matter::SubstanceIndex(&Matter::Wood)]+=float(Matter::Wood.SamplesPerSite*L.StockPerSample*H.Trees*Rules->WoodStand);
-        V.SeedWood=float(V.Ground[Matter::SubstanceIndex(&Matter::Wood)]*Rules->WoodLeave);
+        V.Kept[Matter::SubstanceIndex(&Matter::Wood)]=float(V.Ground[Matter::SubstanceIndex(&Matter::Wood)]*Rules->WoodLeave);
         V.ForageCap=L.ForageUnits*FMath::Clamp(H.ForageRate/L.ReferenceForageRate,L.MinForageScale,L.MaxForageScale)*
             FMath::Clamp(S.Rain/L.RainReference,.5,1.5)*Rules->ForageScale;
         V.Forage=V.ForageCap;V.Prayer=Rules->Works.PrayerStart;

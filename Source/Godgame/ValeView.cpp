@@ -60,8 +60,8 @@ void FLandBatch::Flush()
     const int All=C->GetInstanceCount();
     if(!All)return;
     while(X.Num()<All){X.Add(FTransform(FQuat::Identity,FVector(0,0,-50000),FVector(.0001)));Data.Append({0,0,0,0,0});}
-    C->PerInstanceSMCustomData=Data;
     C->BatchUpdateInstancesTransforms(0,X,true,true,true);
+    C->SetCustomData(0,All-1,Data); // tells the renderer; writing the array alone leaves new things black
 }
 AVale::AVale()
 {
@@ -185,7 +185,7 @@ bool AVale::Build()
     Sky->RegisterComponent();
     Fog=NewObject<UExponentialHeightFogComponent>(this);
     Fog->SetupAttachment(RootComponent);Fog->RegisterComponent();
-    Fog->SetFogDensity(.010f);Fog->SetFogHeightFalloff(.05f);Fog->SetStartDistance(6500);Fog->SetFogMaxOpacity(.86f);
+    Fog->SetFogDensity(.007f);Fog->SetFogHeightFalloff(.05f);Fog->SetStartDistance(9000);Fog->SetFogMaxOpacity(.86f);
     auto Lamp=[&](float Reach){auto* C=NewObject<UPointLightComponent>(this);C->SetMobility(EComponentMobility::Movable);C->SetupAttachment(RootComponent);C->SetCastShadows(false);C->bUseInverseSquaredFalloff=false;C->LightFalloffExponent=2.4f;C->SetAttenuationRadius(Reach);C->RegisterComponent();return C;};
     HandLight=Lamp(1800);
     for(int K=0;K<6;K++)Lamps.Add(Lamp(1500));
@@ -453,7 +453,7 @@ void AVale::Show(float Dt)
         auto* Region=new FUpdateTextureRegion2D(0,0,0,0,FVale::Splat,FVale::Splat);
         Paint->UpdateTextureRegions(0,1,Region,FVale::Splat*4,4,Bytes,[](uint8* Data,const FUpdateTextureRegion2D* Regions){delete[] Data;delete Regions;});
     }
-    if(Picture.IsEmpty()&&++Shows>4)TakePictures(); // once the first frames have settled
+    if((Picture.IsEmpty()&&++Shows>4)||(Snap&&!Picture.IsEmpty())){TakePictures();Snap=false;} // once the first frames have settled
     // What each part costs, once every few seconds with -LandCost.
     static const bool Cost=FParse::Param(FCommandLine::Get(),TEXT("LandCost"))||FParse::Param(FCommandLine::Get(),TEXT("HearthProfile"));
     double T[7]={FPlatformTime::Seconds()};
@@ -469,6 +469,7 @@ void AVale::OpenMenu(EMenu Which,FVector2D Pixel)
 {
     if(Menu==Which){CloseMenu();return;}
     Menu=Which;MenuAt=Pixel;MenuOpen=0;
+    if(Which==EMenu::Build)Snap=true; // a fresh portrait each time: the first ones can be taken before everything has loaded
 }
 void AVale::TakePictures()
 {
@@ -480,7 +481,7 @@ void AVale::TakePictures()
         C->SetupAttachment(RootComponent);C->RegisterComponent();return C;
     };
     FShape Green;
-    const FVector2f Edge[]={{46,-3},{44,-.2f},{0,0}};
+    const FVector2f Edge[]={{420,-3},{410,-.2f},{0,0}};
     Green.Lathe({0,0,0},Edge,40,FLinearColor(.17f,.27f,.07f));
     auto* Floor=Solo(Green.Upload(Mid(TEXT("M_Thing"))),Mid(TEXT("M_Thing")));
     Floor->SetWorldLocation(U(Stage));
@@ -497,11 +498,11 @@ void AVale::TakePictures()
     Eye->PostProcessBlendWeight=1;
     Eye->ShowOnlyComponent(Floor);Eye->ShowOnlyComponent(Body);Eye->ShowOnlyComponent(Dome);
     Eye->RegisterComponent();
-    ShowLight(0,9.4);
+    ShowLight(0,9.4);Fill[0]->SetIntensity(1.3f);Fill[1]->SetIntensity(.8f);
     for(int K=0;K<WorkMesh.Num();K++){
         const auto& Row=Land.Folk().Works.Rows[K];
-        auto* T=NewObject<UTextureRenderTarget2D>(this);
-        T->RenderTargetFormat=RTF_RGBA8_SRGB;T->ClearColor=FLinearColor::Black;T->InitAutoFormat(384,264);T->UpdateResourceImmediate(true);
+        UTextureRenderTarget2D* T=Picture.IsValidIndex(K)?Picture[K].Get():nullptr;
+        if(!T){T=NewObject<UTextureRenderTarget2D>(this);T->RenderTargetFormat=RTF_RGBA8_SRGB;T->ClearColor=FLinearColor::Black;T->InitAutoFormat(384,264);T->UpdateResourceImmediate(true);Picture.Add(T);}
         Body->SetStaticMesh(WorkMesh[K]);Body->SetMaterial(0,Skin0);
         Body->SetWorldTransform(Put(Stage,-52));
         const double Tall=Art::WorkHeight(Row.Id),Back0=FMath::Max(Row.RadiusM*2.15,Tall*1.5)/FMath::Tan(FMath::DegreesToRadians(15.));
@@ -509,7 +510,6 @@ void AVale::TakePictures()
         Eye->SetWorldLocationAndRotation(U(Stage+FVector(0,0,Tall*.40)-To*Back0*.62),Dir(To).Rotation());
         Eye->TextureTarget=T;
         Eye->CaptureScene();
-        Picture.Add(T);
     }
     Eye->DestroyComponent();Body->DestroyComponent();Floor->DestroyComponent();
 }
@@ -532,17 +532,17 @@ void AVale::ShowLight(float Dt,double H)
     Low=Mix(Low,FLinearColor(.42f,.25f,.24f)*(.15f+Day),Dark*.65f);High=Mix(High,FLinearColor(.13f,.08f,.12f)*(.15f+Day),Dark*.6f);
     Sun->SetWorldRotation((-Dir(Toward)).Rotation());
     Sun->SetLightColor(Up?Light:FLinearColor(.42f,.58f,1.f));
-    Sun->SetIntensity(Up?FMath::Lerp(2.6f,4.1f,Day)*(1-.3f*Dark):.55f);
-    Sky->SetIntensity(FMath::Lerp(.75f,.55f,Day));
+    Sun->SetIntensity(Up?FMath::Lerp(2.6f,4.1f,Day)*(1-.3f*Dark):1.05f);
+    Sky->SetIntensity(FMath::Lerp(1.5f,.55f,Day));
     // The sky lights from above; the sunlit ground gives some back from the side away from the sun.
     Fill[0]->SetWorldRotation(FRotator(-78,Dir(Toward).Rotation().Yaw+160,0));
     Fill[0]->SetLightColor(Mix(Mix(FLinearColor(.26f,.40f,.95f),FLinearColor(.55f,.74f,1.f),Day),FLinearColor(.80f,.58f,.78f),Dusk*.8f));
-    Fill[0]->SetIntensity(FMath::Lerp(.16f,.34f,FMath::Max(Day,Dusk*.75f)));
+    Fill[0]->SetIntensity(FMath::Lerp(.30f,.34f,FMath::Max(Day,Dusk*.75f)));
     Fill[1]->SetWorldRotation(FRotator(-12,Dir(Toward).Rotation().Yaw,0));
     Fill[1]->SetLightColor(Mix(FLinearColor(.30f,.44f,1.f),Mix(FLinearColor(.95f,.92f,.72f),FLinearColor(1.f,.62f,.52f),Dusk),Day));
-    Fill[1]->SetIntensity(FMath::Lerp(.05f,.20f,FMath::Max(Day,Dusk*.75f)));
+    Fill[1]->SetIntensity(FMath::Lerp(.12f,.20f,FMath::Max(Day,Dusk*.75f)));
     Fog->SetFogInscatteringColor(Low*(.55f+.25f*Day));
-    Fog->SetDirectionalInscatteringColor(Light*(Up?.34f:.02f));Fog->SetDirectionalInscatteringExponent(7);Fog->SetDirectionalInscatteringStartDistance(6000);
+    Fog->SetDirectionalInscatteringColor(Light*(Up?.14f+.16f*Dusk:.02f));Fog->SetDirectionalInscatteringExponent(7);Fog->SetDirectionalInscatteringStartDistance(6000);
     const FLinearColor D(FVector(Dir(Toward)));
     const float Night=1-Day;
     const FLinearColor Disc=Up?Light:FLinearColor(.30f,.36f,.48f)*.3f;
@@ -763,7 +763,7 @@ void AVale::ShowHand(float Dt)
         const auto& D=Land.Domes[I];
         const double Open=FMath::Clamp((FRules::Shared().Miracles[FMath::Max(0,R.Miracle(TEXT("shield")))].Amount-D.Left)*2.2,0.02,1.);
         Shields[I]->SetWorldTransform(FTransform(FQuat::Identity,U(Land.Ground.At(D.At.X,D.At.Y,-.5)),FVector(D.Radius*Open)));
-        if(auto* S=Cast<UMaterialInstanceDynamic>(Shields[I]->GetMaterial(0))){S->SetVectorParameterValue(TEXT("Tint"),FLinearColor(.45f,.85f,1.f));S->SetScalarParameterValue(TEXT("Fill"),.035f);S->SetScalarParameterValue(TEXT("Power"),FMath::Min(1.f,D.Left*.5f));}
+        if(auto* S=Cast<UMaterialInstanceDynamic>(Shields[I]->GetMaterial(0))){S->SetVectorParameterValue(TEXT("Tint"),FLinearColor(.45f,.85f,1.f));S->SetScalarParameterValue(TEXT("Fill"),.035f);S->SetScalarParameterValue(TEXT("Power"),FMath::Min(1.f,D.Left*.5f)*FMath::Lerp(.85f,.38f,float(Rise<double>(6.,9.,Land.Hour())*Rise<double>(-19.,-17.,-Land.Hour()))));}
     }
 }
 void AVale::Puff(const FVector& P,const FVector& V,FLinearColor C,float Life,float Size,float Grow,float Fall,uint8 Shape,bool Veil,float Drag)
@@ -833,6 +833,11 @@ void AVale::ShowAir(float Dt)
     for(const auto& F:Land.Fires){
         const double S=F.Kind==EThing::Tree?1.9:F.Kind==EThing::None?2.6:.9;
         Flame(F.P+FVector(0,0,F.Kind==EThing::Tree?1.6:.3),S,Each(26));
+        // A burning tree is alight all over its crown, outside the leaves where it can be seen.
+        if(F.Kind==EThing::Tree&&Land.Trees.IsValidIndex(F.Index))for(int K=Each(80);K>0;K--){
+            const double A=Dice.FRand()*2*PI,Q=Land.Trees[F.Index].Size,H=Dice.FRandRange(1.8,5.0)*Q;
+            Flame(F.P+FVector(FMath::Cos(A)*2.1*Q,FMath::Sin(A)*2.1*Q,H),1.15*Q,1);
+        }
         for(int K=Each(3);K>0;K--)Puff(F.P+FVector(0,0,3*S),FVector(.7,.3,3.2),FLinearColor(.10f,.09f,.09f),3.6f,1.6f,1.8f,0,0,true,.1f);
         for(int K=Each(3);K>0;K--)Puff(F.P+FVector(0,0,2),FVector(0,0,5)+Rnd(2),FLinearColor(6,2.2f,.4f),1.5f,.14f,0,-.5f,0,false,.2f);
     }

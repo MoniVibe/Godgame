@@ -128,6 +128,23 @@ bool FLandCheck::RunTest(const FString& Params)
             UE_LOG(LogTemp,Display,TEXT("Land thrown person alive=%d hurt=%d acts=%d"),S>=0,S>=0&&(A.L.V().Folk[S].Flags&FFolk::BodyFlag),A.Map.Acts.Num()-Acts);
         }
     }
+    // A bundle swept up in one hold stays in the hand when it is let go, and the next tap sets it down.
+    {
+        FRig A;
+        int Best=-1,Most=0;
+        for(int I=0;I<A.L.Trees.Num();I++)if(A.L.Trees[I].Stands){int N=0;for(const auto& T:A.L.Trees)N+=T.Stands&&FVector2D::Distance(T.At,A.L.Trees[I].At)<4;if(N>Most){Most=N;Best=I;}}
+        if(TestTrue(TEXT("Trees grow in groves"),Most>1)){
+            const FVector2D At=A.L.Trees[Best].At;
+            const double Before=A.Matter();
+            for(int K=0;K<1200&&A.L.Hand.Hovers!=EThing::Tree;K++)A.L.Step(Frame,A.Over(At,false));
+            A.Run(1.5,At,true);
+            const double Has=A.L.Hand.Amount;
+            A.Run(.5,At);
+            TestTrue(TEXT("The hand gathers and keeps a bundle"),Has>FRules::Shared().WoodPerTree&&A.L.Hand.Holds==EThing::Tree&&A.L.Hand.Amount==Has);
+            A.Tap(At);A.Run(3,At);
+            TestTrue(TEXT("A tap sets it down and nothing is lost"),A.L.Hand.Holds==EThing::None&&FMath::Abs(A.Matter()-Before)<.05);
+        }
+    }
     // d. A site laid out, poured full by the hand, stands; the village's people can also finish one alone.
     {
         FRig A;
@@ -158,7 +175,9 @@ bool FLandCheck::RunTest(const FString& Params)
         UE_LOG(LogTemp,Display,TEXT("Land villagers built a house in days=%d done=%d"),Days,B.L.V().Works[0].Done);
         TestTrue(TEXT("The circles finish a site alone"),B.L.V().Works[0].Done);
         B.Map.Advance(B.Map.Day+200);
-        TestTrue(TEXT("Its people leave the seed trees standing"),B.L.V().SeedWood>0&&B.L.V().Ground[WoodS]>=B.L.V().SeedWood*.999f);
+        TestTrue(TEXT("Its people leave the seed trees standing"),B.L.V().Kept[WoodS]>0&&B.L.V().Ground[WoodS]>=B.L.V().Kept[WoodS]*.999f);
+        B.Run(.2,Site);
+        TestTrue(TEXT("Its people leave the great boulders"),B.L.Rocks.ContainsByPredicate([](const auto& K){return K.Stands;}));
     }
     // e. Roads: drawn by the hand, kept by the village, and quicker to walk.
     {

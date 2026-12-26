@@ -20,6 +20,12 @@ The verification script restores the original Hearthmere island if missing and r
 
 The field notes below also reference local captures, benchmarks and a sibling FirstLight package. Generated media and builds are excluded from this checkout.
 
+## The god's hand
+
+2026-12-26. Press `Enter` at a village to come down to its land and use the hand: lift, throw, gather, pour, build, draw roads,
+call people by where you set them down, and work seven miracles paid in prayer. Design, controls, rules and debts:
+[docs/GODS_HAND.md](docs/GODS_HAND.md). Check: `Godgame.Genesis.Land`.
+
 ## Persistent grazing ranges
 
 In the Development Editor game, visit Haven and press **Y** to follow a herd, **X** to cycle ranges and **U** for the year view. **Left Shift + F2** while following a herd permanently removes all regional wolves on the current planet. The change saves immediately. **P** pauses. The regional census advances on forward solar time, including travel in the system after discovery. Moving the sky back does not undo deaths or repeat meals. The census resumes once time passes the last simulated date. Very large jumps catch up in bounded batches.
@@ -1029,7 +1035,7 @@ Injuries from fights use the `fight` row in `folk-bodies.json`.
 - The trouble part is the cost. A section probe put it in `Decide`: five more options are weighed every decision. Urgency for confront takes 0.15 ms a day, let-go 0.11, drive-off 0.05, take-by-force 0.06; the rest is notice and judge reads for those options. There is no hot spot; it is per-option work.
 - The one-worker guard is 6.0 ms, and main was already at 5.99 in the FolkMind harness. In a clean full Verify on this branch that check reads 6.09 ms (every worker 0.71), so `Godgame.Genesis.FolkMind` fails on cost alone. Every other Genesis gate passes.
 
-**Cost follow-up, 2026-12-20.** A villager now remembers the latest day a wrong or a reason to shun someone could still matter. Once that day arrives, three responses can be skipped together. While a response is possible the original memories still decide whom to confront, forgive or drive off. Only prompted options need the memory tilt before feasibility and notice. The deadline is rebuilt on load. A fixed person grew from 224 to 228 bytes of the 256-byte allowance. Save layout stays FOLB.
+**Cost follow-up, 2026-12-20.** A villager now remembers the latest day a wrong or a reason to shun someone could still matter. Once that day arrives, three responses can be skipped together. While a response is possible the original memories still decide whom to confront, forgive or drive off. Only prompted options need the memory tilt before feasibility and notice. The deadline is rebuilt on load. A fixed person grew from 224 to 228 bytes of the 256-byte allowance. Save layout stayed FOLB (it is FOLC since the god's hand, 2026-12-26).
 
 | 10,000 folk, best of three, ms per simulated day | One worker | One worker without mind | 23 workers |
 |---|---:|---:|---:|

@@ -198,7 +198,7 @@ struct FFolkRules
     uint8 NameTable[FFolkCaps::Kinds]{}; // name table of each kind
     // Homes and land (folk-land.json): beds held by households and read per person, or the village's pool (the old rule); wood
     // regrowth toward the habitat's standing wood, share of it per local year.
-    bool HouseholdBeds=false;double WoodRegrowth=0,WoodStand=1,WoodLeave=0,StoneStand=1,ForageScale=1; // ForageScale: a site's standing forage times this (what-ifs of scarce or rich land)
+    bool HouseholdBeds=false;double WoodRegrowth=0,WoodStand=1,WoodLeave=0,StoneStand=1,StoneLeave=0,ForageScale=1; // ForageScale: a site's standing forage times this (what-ifs of scarce or rich land)
     int Day=-1,Surplus=-1,Asked=-1,Orphan=-1,Courted=-1,Confronted=-1; // situations (courted and confronted are optional: without courted a courtship is offered as before)
     TArray<EFolkAct> Act;
     TArray<int8> Need; // the need row whose level scales each option's worth, -1 none (full urgency)
@@ -305,7 +305,7 @@ struct FSettlement
     // Stocks: standing forage and stores in food units, materials in samples.
     double ForageCap=0,Forage=0,Granary=0,Beds=0,Keep=0;
     float Ground[Matter::SubstanceCount]{}; // exposed and finite
-    float SeedWood=0; // standing wood its people leave uncut, so the forest comes back; a god may still take it
+    float Kept[Matter::SubstanceCount]{};  // of the ground, what its people leave: seed trees, boulders past their strength; a god may take it
     float Goods[Matter::SubstanceCount]{};  // gathered, ready to use
     // A god's hand over this village: what it holds, what is being built, roads, and the prayer miracles are paid with.
     float Hand[Matter::SubstanceCount]{};   // samples in the hand

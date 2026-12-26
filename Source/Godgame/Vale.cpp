@@ -270,7 +270,7 @@ void FVale::Reconcile(bool Now)
     if(Shown.Num()<S.Works.Num())Shown.SetNumZeroed(S.Works.Num());
     if(SeenWorks!=S.Works.Num()||SeenRoads!=S.Roads.Num()){WalksStale=true;PaintRoads();SeenWorks=S.Works.Num();SeenRoads=S.Roads.Num();}
 }
-void FVale::Brush(FVector2D At,double Radius,int Channel,double Amount)
+void FVale::Brush(FVector2D At,double Radius,int Channel,double Amount,double Most)
 {
     const double Px=2*Ground.Extent/Splat;
     const int I0=FMath::Max(0,int((At.X-Radius+Ground.Extent)/Px)),I1=FMath::Min(Splat-1,int((At.X+Radius+Ground.Extent)/Px)+1);
@@ -282,7 +282,8 @@ void FVale::Brush(FVector2D At,double Radius,int Channel,double Amount)
         FColor& C=Paint[J*Splat+I];
         uint8& B=Channel==0?C.R:Channel==1?C.G:Channel==2?C.B:C.A;
         // A brush only adds up to its own strength, so holding it still does not burn through; a negative one wipes.
-        const double Next=B+Amount*F*255;
+        if(Amount>0&&B>=Most*255)continue;
+        const double Next=FMath::Min(B+Amount*F*255,Amount>0?Most*255:255.);
         B=uint8(FMath::Clamp(FMath::RoundToInt(Next),0,255));
     }
     PaintDirty=true;
@@ -306,9 +307,9 @@ void FVale::PaintRoads()
     for(const auto& W:V().Works)if(W.Stands()){
         const auto& Row=Folk().Works.Rows[W.Kind];
         if(Row.Effect==EWorkEffect::Field)Brush({W.X,W.Y},Row.RadiusM,3,1);
-        else Brush({W.X,W.Y},Row.RadiusM*.9,0,.55);
+        else Brush({W.X,W.Y},Row.RadiusM*.9,0,.55,.7);
     }
-    Brush({0,0},9,0,.9);Brush(Store(),6,0,.8);
+    Brush({0,0},9,0,.9,.75);Brush(Store(),6,0,.8,.75);
 }
 // ---- Walking: a coarse grid, roads cheap, buildings and water closed; A* over it (Hart, Nilsson and Raphael, 1968). ----
 void FVale::Walks()
@@ -590,7 +591,7 @@ void FVale::MovePeople(double Dt)
         if(!Ground.Dry(Next.X,Next.Y)&&Ground.Dry(At.X,At.Y)){Next=At;P.Seeks=true;}
         P.P=Ground.At(Next.X,Next.Y);
         // Feet wear a path: where many walk, a way appears.
-        if(Trod<.62f&&Dice.FRand()<Dt*2.2)Brush(Next,.8,0,R.PathWear);
+        if(Trod<.62f&&Dice.FRand()<Dt*2.2)Brush(Next,.8,0,R.PathWear,.7);
         if(Left<1.4&&P.Way.Num()<=1){
             P.Way.Reset();P.V=FVector::ZeroVector;
             const auto Act=F->Days&&F->Option!=255?Folk().Act[F->Option]:EFolkAct::None;

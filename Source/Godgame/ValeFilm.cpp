@@ -89,45 +89,58 @@ void AVale::Film(const FString& Take,double Seconds,float Dt)
             View(Cue(2.6,Chase,[](double T){return T>.82&&T<.90;},[this,Who]{double Q=1e9;for(const auto& P:Land.People)if(P.Id&&P.Size>.95f)if(const double D=FVector2D::Distance({P.P.X,P.P.Y},{8,16});D<Q){Q=D;*Who=P.Id;}}),{6,14},46,80,34);
             auto Woods=[this]{FVector2D Best(40,40);double Q=1e9;for(const auto& T:Land.Trees)if(T.Stands){int N=0;for(const auto& O:Land.Trees)N+=O.Stands&&FVector2D::Distance(O.At,T.At)<8;const double D=FVector2D::Distance(T.At,{0,30})-N*5;if(D<Q){Q=D;Best=T.At;}}return Best;};
             const FVector2D Trees=Woods();
-            View(Cue(3.2,Go(Trees+FVector2D(-1.5,-1.5))),Trees*.72,58,84,33);
+            View(Cue(3.2,Go(Trees+FVector2D(-1.5,-1.5))),Trees,60,84,35);
             Cue(1.2,Go(Trees+FVector2D(-1.5,-1.5)),Tap);
-            // Gather a bundle, sweeping through the trees.
-            View(Cue(3.6,[Trees](double T){return Trees+FVector2D(FMath::Cos(T*9),FMath::Sin(T*9))*(5.5*T);},[](double T){return T>.08&&T<.97;}),Trees*.8,48,88,35);
+            Cue(1.2,Go(Trees+FVector2D(-7,-7)));
+            // The build tray: a house chosen, set down, filled by the hand.
             const int House=RowOf(TEXT("house"));
             const FVector2D Site=Spare(House,-75,24);
-            View(Cue(2.6,Go(Site*.9),{},[this,House,Site]{Land.Do(EFolkGift::Place,1,0,uint8(House),Site,FVector2D(FMath::RadiansToDegrees(FMath::Atan2(-Site.Y,-Site.X)),0));Land.Shown.SetNumZeroed(Land.V().Works.Num());}),Site*.8,50,70,34);
-            View(Cue(3.4,Go(Site),[](double T){return T>.06&&T<.95;}),Site,42,64,33);
-            // Stone from the store.
-            Cue(1.5,Go(Land.Store()),[](double T){return T>.72;});
-            Cue(1.3,Go(Land.Store()),[](double T){return T<.9;});
-            Cue(1.5,Go(Site));
-            View(Cue(3.6,Go(Site),[](double T){return T>.04&&T<.95;}),Site,38,52,30);
-            View(Cue(2.2,Go(Site+FVector2D(9,9))),Site,44,42,28);
+            View(Cue(2.6,Go(Site*.8),{},[this]{OpenMenu(EMenu::Build,FVector2D(-1,-1));}),Site*.8,62,74,36);
+            Cue(1.8,Go(Site),{},[this,House]{CloseMenu();Land.Pick(ETool::Hand);Land.Pick(ETool::Place,House);});
+            Cue(.9,Go(Site),Tap);
+            const FVector2D Timber=Land.Store()+FVector2D(-3.5,0);
+            View(Cue(2.2,Go(Timber),[](double T){return T>.55;}),(Site+Timber)*.5,54,66,34);
+            Cue(1.1,Go(Site));
+            Cue(2.6,Go(Site),[](double T){return T>.06&&T<.95;});
+            FVector2D Stone(50,20);{double Q=1e9;for(const auto& K:Land.Rocks)if(K.Stands)if(const double D=FVector2D::Distance(K.At,Site);D<Q){Q=D;Stone=K.At;}}
+            Cue(1.5,Go(Timber),[](double T){return T>.90&&T<.96;}); // the rest goes back on the heap
+            View(Cue(2.0,Go(Stone),[](double T){return T>.90&&T<.97;}),(Site+Stone)*.5,FMath::Max(54.,FVector2D::Distance(Site,Stone)*1.1),58,34);
+            View(Cue(1.8,Go(Site)),Site,46,52,31);
+            Cue(3.0,Go(Site),[](double T){return T>.04&&T<.95;});
+            View(Cue(2.4,Go(Site+FVector2D(9,9)),[this](double T){return Land.Hand.Holds!=EThing::None&&T>.80&&T<.86;}),Site,44,42,28);
             // A road drawn from it.
             const FVector2D From=Site+FVector2D(9,3),To=FVector2D(46,12);
-            Cue(1.0,Go(From),{},[this]{Land.Pick(ETool::Hand);if(Land.Hand.Holds==EThing::None)Land.Pick(ETool::Road);});
-            View(Cue(3.4,[From,To](double T){return FMath::Lerp(From,To,T)+FVector2D(0,FMath::Sin(T*PI)*9);},[](double T){return T<.97;}),(From+To)*.5,58,74,40);
-            // A rock thrown; rain; fire and rain on it; lightning; a dome and a meteor on it.
-            auto Miracle=[&](const TCHAR* Id){const int M=R.Miracle(Id);return [this,M]{Land.V().Prayer=FMath::Max(Land.V().Prayer,220.);Land.Pick(ETool::Hand);if(Land.Hand.Tool!=ETool::Miracle||Land.Hand.Row!=M)Land.Pick(ETool::Miracle,M);};};
-            FVector2D Rock(50,20);{double Q=1e9;for(const auto& K:Land.Rocks)if(K.Stands)if(const double D=FVector2D::Distance(K.At,{40,26});D<Q){Q=D;Rock=K.At;}}
-            View(Cue(1.8,Go(Rock),[](double T){return T>.86&&T<.93;},[this]{Land.Pick(ETool::Hand);if(Land.Hand.Tool!=ETool::Hand)Land.Pick(Land.Hand.Tool,Land.Hand.Row);}),Rock*.85,52,70,28);
-            Cue(.9,[Rock](double T){return Rock+FVector2D(-6,-6)*T;});
-            Cue(.42,[Rock](double T){return Rock+FVector2D(-6,-6)+FVector2D(-26,-30)*T*T*1.4;},[](double T){return T<.80;});
-            View(Cue(2.6,Go(Rock*.4)),{8,-22},74,20,24);
-            View(Cue(1.6,Go({-30,14}),{},Miracle(TEXT("rain"))),{-26,12},62,140,30);
-            View(Cue(4.4,[](double T){return FVector2D(-30+14*FMath::Sin(T*5),14+12*T);},[](double T){return T<.95;}),{-26,16},56,150,26);
-            View(Cue(1.8,Go(Trees),{},Miracle(TEXT("fire"))),Trees*.8,58,100,26);
+            Cue(1.0,Go(From),{},[this]{Land.Pick(ETool::Hand);Land.Pick(ETool::Road);});
+            View(Cue(3.4,[From,To](double T){return FMath::Lerp(From,To,T)+FVector2D(0,FMath::Sin(T*PI)*9);},[](double T){return T<.97;}),(From+To)*.5,62,74,42);
+            Cue(1.2,Go(To+FVector2D(6,8)),{},[this]{Land.Pick(ETool::Road);});
+            // A rock thrown; then the wheel: rain; fire and rain on it; a dome and a meteor beside it.
+            auto Miracle=[&](const TCHAR* Id){const int M=R.Miracle(Id);return [this,M]{CloseMenu();Land.V().Prayer=FMath::Max(Land.V().Prayer,220.);Land.Pick(ETool::Hand);if(Land.Hand.Tool!=ETool::Miracle||Land.Hand.Row!=M)Land.Pick(ETool::Miracle,M);};};
+            auto Wheel=[this]{Land.Pick(ETool::Hand);OpenMenu(EMenu::Miracles,FVector2D(-1,-1));};
+            FVector2D Rock(50,20);{double Q=1e9;for(const auto& K:Land.Rocks)if(K.Stands&&!K.At.Equals(Stone,1))if(const double D=FVector2D::Distance(K.At,{40,26});D<Q){Q=D;Rock=K.At;}}
+            const FVector2D Out=Rock.GetSafeNormal();
+            View(Cue(1.9,Go(Rock),[](double T){return T>.86&&T<.93;},[this]{Land.Pick(ETool::Hand);}),Rock,54,FMath::RadiansToDegrees(FMath::Atan2(Out.Y,Out.X)),28);
+            Cue(.9,[Rock,Out](double T){return Rock-Out*7*T;});
+            Cue(.42,[Rock,Out](double T){return Rock-Out*7+Out*44*T*T;},[](double T){return T<.80;});
+            View(Cue(2.8,Go(Rock+Out*8)),Rock+Out*22,72,FMath::RadiansToDegrees(FMath::Atan2(Out.Y,Out.X)),26);
+            View(Cue(1.0,Go({-26,12})),{-26,12},62,140,30);
+            Cue(2.2,Go({-26,12}),{},Wheel);
+            Cue(.8,Go({-30,14}),{},Miracle(TEXT("rain")));
+            View(Cue(4.0,[](double T){return FVector2D(-30+14*FMath::Sin(T*5),14+12*T);},[](double T){return T<.95;}),{-26,16},56,150,26);
+            View(Cue(2.2,Go(Trees),{},Miracle(TEXT("fire"))),Trees,56,100,28);
             Cue(1.0,Go(Trees),Tap);
-            View(Cue(4.0,Go(Trees*.8)),Trees*.85,46,112,24);
-            Cue(1.2,Go(Trees),{},Miracle(TEXT("rain")));
-            Cue(3.2,[Trees](double T){return Trees+FVector2D(FMath::Sin(T*8)*6,T*5);},[](double T){return T<.95;});
-            View(Cue(1.6,Go({0,4}),{},Miracle(TEXT("shield"))),{0,4},92,96,26);
+            View(Cue(4.6,Go(Trees+FVector2D(15,-12)),{},[this]{Land.Pick(ETool::Hand);}),Trees,42,112,24);
+            Cue(1.0,Go(Trees),{},Miracle(TEXT("rain")));
+            Cue(3.4,[Trees](double T){return Trees+FVector2D(FMath::Sin(T*8)*6,T*5);},[](double T){return T<.95;});
+            View(Cue(1.0,Go({0,4})),{0,4},92,96,28);
+            Cue(1.8,Go({0,4}),{},Wheel);
+            Cue(.7,Go({0,4}),{},Miracle(TEXT("shield")));
             Cue(1.0,Go({0,4}),Tap);
-            Cue(1.4,Go({52,34}),{},Miracle(TEXT("meteor")));
+            View(Cue(1.4,Go({52,34}),{},Miracle(TEXT("meteor"))),{26,16},96,74,24);
             Cue(.9,Go({52,34}),Tap);
-            View(Cue(5.5,Go({30,14}),{},[this]{Land.Pick(ETool::Hand);if(Land.Hand.Tool==ETool::Miracle)Land.Pick(Land.Hand.Tool,Land.Hand.Row);}),{34,20},84,70,22);
-            // Evening comes down on it.
-            View(Cue(9,Go({4,12}),{},[this]{Land.Part=FMath::Max(Land.Part,.70);Rate=2;}),{0,6},98,122,20);
+            Cue(5.5,Go({34,14}),{},[this]{Land.Pick(ETool::Hand);});
+            // Night by the fire, then morning over the village.
+            View(Cue(5,Go({7,9}),{},[this]{Rate=2;}),{0,4},52,100,24);
+            View(Cue(12,Go({4,12}),{},[this]{Rate=4;}),{0,6},104,122,22);
         }else if(Take==TEXT("landfire")){
             View(Cue(.1,Go({0,0}),{},[this]{const auto& Q=FRules::Shared();FVector2D T(30,30);for(const auto& K:Land.Trees)if(K.Stands&&K.At.Size()>40){T=K.At;break;}Focus=T;Distance=Near=46;Pitch=24;Land.Cast(Q.Miracle(TEXT("fire")),Land.Ground.At(T.X,T.Y));}),{1e9,0},0,1e9,0);
             Cue(100,Go({20,20}));
@@ -140,7 +153,7 @@ void AVale::Film(const FString& Take,double Seconds,float Dt)
         const double Clock=Land.Part;(void)Clock;
         switch(View%6){
         case 0:Still(.33,{0,6},84,90,34);break;
-        case 1:Still(.33,{0,6},84,90,34);Menu=EMenu::Build;break;
+        case 1:Still(.33,{0,6},84,90,34);Snap=Menu!=EMenu::Build;Menu=EMenu::Build;break;
         case 2:Still(.33,{4,14},60,80,34);Menu=EMenu::Miracles;break;
         case 3:Still(.752,{-20,40},64,140,2);break;
         case 4:Still(.93,{4,8},64,80,28);break;
@@ -151,6 +164,7 @@ void AVale::Film(const FString& Take,double Seconds,float Dt)
     auto& Q=*Reel;
     if(Q.At<0||(Q.Gone>=Q.Cues[Q.At].For&&Q.At+1<Q.Cues.Num())){
         if(Q.At>=0)Q.Last=FVector2D(Land.Hand.Point.X,Land.Hand.Point.Y);
+        UE_LOG(LogTemp,Display,TEXT("Land film cue=%d at=%.1f holds=%d amount=%.1f tool=%d row=%d site=%d prayer=%.0f fires=%d roads=%d thrown=%d hour=%.1f"),Q.At+1,Seconds,int(Land.Hand.Holds),Land.Hand.Amount,int(Land.Hand.Tool),Land.Hand.Row,Land.Hand.Site,Land.V().Prayer,Land.Fires.Num(),Land.V().Roads.Num(),Land.Thrown,Land.Hour());
         Q.Gone=0;++Q.At;
         if(Q.Cues[Q.At].Start)Q.Cues[Q.At].Start();
     }

@@ -98,7 +98,7 @@ struct FHand
     EThing Hovers=EThing::None;int HoverIndex=-1; // what a grab would take
     int Site=-1;                    // the open site under the hand
     uint8 Calls=0;ENear Near=ENear::None; // what setting the held person down here would make them
-    bool Held=false,Fits=false,Pouring=false,Grabbed=false,Moved=false;
+    bool Held=false,Fits=false,Pouring=false,Grabbed=false,Moved=false,Gathered=false; // gathered: this hold swept more into the bundle
     double HeldFor=0;
     FVector2D RoadFrom=FVector2D::ZeroVector;bool Drawing=false;
     double Owed=0;                  // part of a sample or of prayer not yet taken
@@ -148,7 +148,7 @@ struct FVale
     void Say(const FString& Text){Notice=Text;NoticeFor=3.5f;}
     void Flash(EFlash Kind,const FVector& P,float Size=1,FLinearColor Tint=FLinearColor::White);
     void Cast(int Row,const FVector& At);
-    void Brush(FVector2D At,double Radius,int Channel,double Amount);
+    void Brush(FVector2D At,double Radius,int Channel,double Amount,double Most=1);
     float PaintAt(FVector2D At,int Channel) const;
 private:
     FVector2D ShoreAt=FVector2D::ZeroVector;
