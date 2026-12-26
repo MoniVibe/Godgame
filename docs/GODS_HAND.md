@@ -53,7 +53,8 @@ dread sign when its people slip away. It chooses with the same SoulSketcher poli
 - **Everyone has their own opinion of each god.** It is made of what the god did to them or in front of them, awe that fades as
   memories do, and what others tell them. Love and fear can both win people.
 - **People move.** Leaning, food, beds and a beautiful town draw a household over. They pack, walk across the land with a bundle, and
-  take a new home. Some leave you the same way.
+  take a new home. Some leave you the same way. Each person
+  weighs leaving on their own day, once every `reviewDays`, so a town empties a household at a time: the worst day measured is 7%.
 - **A village turns** when most of its grown people already lean to the god next door. Then its prayer is that god's.
 - **Who you save remembers it.** Put out a fire another god set and those near it know who came. Crush a home and its
   residents hold it against you. Both tell others.
@@ -77,6 +78,7 @@ acts for itself may do.
 ## Patterns used
 
 - Black & White's village conversion by impressing people, and Black & White 2's migration to the more attractive town.
+- Staggered decisions (Calvo 1983), for when each person weighs leaving home.
 - DeGroot (1974) averaging bounded by trust, for how a story moves the hearer's opinion.
 - Black & White and Black & White 2 (Lionhead): land-grab camera, hand, disciples by placement, poured miracles, world that shows its god.
 - A* path search (Hart, Nilsson, Raphael 1968) on a coarse grid with cheap road cells.
@@ -87,7 +89,7 @@ acts for itself may do.
 `python Tools/capture.py --planet --world 3 --watch land --seconds 97` films the whole tour; `--watch landsheet --seconds 2`
 gives six views from one launch (day, tray, wheel, dusk, night, close). `--profile` logs what each part of the view costs.
 
-`--watch landtwo --seconds 2` gives six views of the two towns; `--watch landrival --seconds 78` films the other village.
+`--watch landtwo --seconds 2` gives six views of the two towns; `--watch landrival --seconds 80` films the other village.
 
 ## Debts
 
