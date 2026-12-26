@@ -78,6 +78,7 @@ bool FFolkWorks::Parse(const FString& Text,TFunctionRef<int(const FString&)> Opt
         W.Effect=EWorkEffect(Kind);
         if(!Num(*O,W.Id,TEXT("wood"),0,1e4,W.Wood)||!Num(*O,W.Id,TEXT("stone"),0,1e4,W.Stone)||!Num(*O,W.Id,TEXT("labour"),.1,1e4,W.Labour)||
            !Num(*O,W.Id,TEXT("amount"),0,1e6,W.Amount)||!Num(*O,W.Id,TEXT("radiusM"),1,100,W.RadiusM))return false;
+        if(O->HasField(TEXT("beauty"))&&!Num(*O,W.Id,TEXT("beauty"),0,1000,W.Beauty))return false;
         if(W.Wood+W.Stone<=0)return Fail(W.Id,TEXT("wood, stone"),TEXT("a work needs some material"));
         Rows.Add(MoveTemp(W));
     }
@@ -91,11 +92,12 @@ double FFolkMap::PrayerCap(const FSettlement& V) const{const auto& W=Catalogue()
 void FFolkMap::Reckon(FSettlement& V) const
 {
     const auto& W=Catalogue().Works;
-    V.Altars=V.Learning=0;V.Haul=1;
+    V.Altars=V.Learning=0;V.Haul=1;V.Beauty=0;
     int Standing=0,Joined=0;
     for(const auto& B:V.Works){
         if(!B.Done||!B.Stands())continue;
         const auto& Row=W.Rows[B.Kind];
+        V.Beauty+=Row.Beauty;
         if(Row.Effect==EWorkEffect::Altar)V.Altars+=int(Row.Amount);
         if(Row.Effect==EWorkEffect::Learn)V.Learning+=int(Row.Amount);
         Standing++;
@@ -163,8 +165,16 @@ void FFolkMap::Raise(FSettlement& V,int Work)
     case EWorkEffect::Beds:{
         V.Beds+=Row.Amount;
         if(!Catalogue().HouseholdBeds)break;
+        Bunks(V,Row.Amount);
+        break;
+    }
+    default: break;
+    }
+    Reckon(V);
+}
+void FFolkMap::Bunks(FSettlement& V,double Left) const
+{
         // The household worst off moves in first, then the next, until the beds are given out.
-        double Left=Row.Amount;
         int Last=INDEX_NONE;
         for(int Turn=0;Turn<16&&Left>0;Turn++){
             Homes(V);
@@ -180,11 +190,6 @@ void FFolkMap::Raise(FSettlement& V,int Work)
             if(Last>=0)Bed(V,Last,Left);
         }
         Homes(V);
-        break;
-    }
-    default: break;
-    }
-    Reckon(V);
 }
 void FFolkMap::Unmake(FSettlement& V,int Work)
 {
@@ -210,7 +215,7 @@ void FFolkMap::Unmake(FSettlement& V,int Work)
 void FFolkMap::Pray(FSettlement& V) const
 {
     const auto& X=Catalogue().Works;
-    const int32 God=TieTarget(ETieTarget::God,1);
+    const int32 God=TieTarget(ETieTarget::God,V.God);
     double Sum=0;
     for(const auto& T:V.Ties)if(T.Target==God&&T.Strength>0)Sum+=T.Strength;
     V.Prayer=FMath::Clamp(V.Prayer+X.PrayerTrickle*Sum/1000.,0.,FMath::Max(PrayerCap(V),X.PrayerStart));
@@ -234,6 +239,7 @@ bool FFolkMap::Can(const FGodAct& A) const
         return A.Who==int32(EHandPlace::Land)&&(Food?V.Forage:V.Ground[A.What])+E>=A.Amount;
     case EFolkGift::Put:
         return Known&&(A.Who==int32(EHandPlace::Store)||A.Who==int32(EHandPlace::Land))&&(Food?V.HandFood:V.Hand[A.What])+E>=A.Amount;
+    case EFolkGift::Carry: return Known&&Villages.IsValidIndex(V.Neighbour)&&(Food?V.HandFood:V.Hand[A.What])+E>=A.Amount;
     case EFolkGift::Pour:{
         if(!Known||Food||!Open()||V.Works[A.Who].Done)return false;
         const int B=FFolkWorks::Bin(A.What);
@@ -273,6 +279,15 @@ void FFolkMap::LandHand(FSettlement& V,const FGodAct& A,const FFolkActRow& Row,T
             float &Place=Store?V.Goods[A.What]:V.Ground[A.What],&From=Take?Place:V.Hand[A.What],&To=Take?V.Hand[A.What]:Place;
             const float N=FMath::Clamp(float(A.Amount),0.f,FMath::Max(0.f,From));From-=N;To+=N;
         }
+        break;
+    }
+    case EFolkGift::Carry:{
+        // The hand goes over to the village next door with what it holds.
+        if(!Known||!Villages.IsValidIndex(V.Neighbour))break;
+        auto& N=Villages[V.Neighbour];
+        N.Touched=true;
+        if(Food){const double Q=FMath::Min(V.HandFood,A.Amount);V.HandFood-=Q;N.HandFood+=Q;}
+        else{const float Q=FMath::Clamp(float(A.Amount),0.f,FMath::Max(0.f,V.Hand[A.What]));V.Hand[A.What]-=Q;N.Hand[A.What]+=Q;}
         break;
     }
     case EFolkGift::Pour:{
@@ -340,6 +355,11 @@ void FFolkMap::LandHand(FSettlement& V,const FGodAct& A,const FFolkActRow& Row,T
                 Part=K;
                 if((Pick-=W)<0)break;
             }
+            // Those who would grieve them, should this kill.
+            const auto& F=V.Folk[I];
+            const int32 Me=F.Life.Id,Up[]={F.Life.Parent,F.Father};
+            TArray<int16,TInlineAllocator<16>> Close;
+            for(int K=0;K<V.Folk.Num();K++)if(const auto& O=V.Folk[K];K!=I&&O.Alive()&&(K==F.Partner||O.Life.Parent==Me||O.Father==Me||O.Life.Id==Up[0]||O.Life.Id==Up[1]))Close.Add(int16(K));
             Tally().Injuries++;
             Note(V,EFolkEvent::Injured,A.Who,Part,int(S*255));
             const FFolkMark M{A.Who,Day,uint8(Part),EMark::Wound,uint8(FMath::RoundToInt(S*255)),uint8(Any)};
@@ -347,6 +367,7 @@ void FFolkMap::LandHand(FSettlement& V,const FGodAct& A,const FFolkActRow& Row,T
                 const FFolkMark Blood{A.Who,Day,uint8(P.Pool),EMark::Bleed,uint8(FMath::RoundToInt(255*(S-B.BleedAt)/(1.-B.BleedAt)*B.BleedMax)),uint8(Part)};
                 if(Blood.Severity)Hurt(V,I,Blood,EDeath::Injury);
             }
+            if(!V.Folk[I].Alive())if(const int Bereft=Rules->Gift(TEXT("bereft"));Bereft>=0)for(const int16 K:Close)Happen(V,ETieEvent::Act,INDEX_NONE,K,A.God,0,Bereft);
         }
         break;
     case EFolkGift::Ease: if(SlotOfId(A.Who)>=0)Mend(V,FMath::Clamp(A.Amount/100.,0.,1.),Eased,A.Who);break;

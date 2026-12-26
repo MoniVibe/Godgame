@@ -21,14 +21,14 @@ constexpr uint8 EventFlag=FFolk::WakeFlag,SurplusFlag=2,KinHungryFlag=4,KinHungr
 const TCHAR* ActNames[]={TEXT("none"),TEXT("forage"),TEXT("gather"),TEXT("study"),TEXT("make"),TEXT("build"),TEXT("teach"),
     TEXT("learn"),TEXT("rest"),TEXT("court"),TEXT("raise"),TEXT("explore"),TEXT("share"),TEXT("keep"),
     TEXT("ask"),TEXT("give"),TEXT("refuse"),TEXT("take"),TEXT("leave"),TEXT("seize"),TEXT("visit"),TEXT("decline"),
-    TEXT("watch"),TEXT("confront"),TEXT("forgive"),TEXT("drive"),TEXT("force"),TEXT("amends"),TEXT("stand"),TEXT("works"),TEXT("worship")};
-static_assert(UE_ARRAY_COUNT(ActNames)==int(EFolkAct::Worship)+1);
-static_assert(int(EFolkAct::Worship)<32); // per-act tables hold 32
+    TEXT("watch"),TEXT("confront"),TEXT("forgive"),TEXT("drive"),TEXT("force"),TEXT("amends"),TEXT("stand"),TEXT("works"),TEXT("worship"),TEXT("move")};
+static_assert(UE_ARRAY_COUNT(ActNames)==int(EFolkAct::Move)+1);
+static_assert(int(EFolkAct::Move)<32); // per-act tables hold 32
 constexpr int MeterFull=FMindCaps::Full; // a meter at its top (ticks x 256)
 const TCHAR* EffectNames[]={TEXT("tools"),TEXT("baskets"),TEXT("keep"),TEXT("shelter")};
 const TCHAR* GiftNames[]={TEXT("ground"),TEXT("granary"),TEXT("mend"),TEXT("take"),TEXT("put"),TEXT("pour"),TEXT("place"),TEXT("raze"),TEXT("road"),
-    TEXT("call"),TEXT("harm"),TEXT("ease"),TEXT("rain"),TEXT("burn"),TEXT("break"),TEXT("spend"),TEXT("sign")};
-static_assert(UE_ARRAY_COUNT(GiftNames)==int(EFolkGift::Sign)+1);
+    TEXT("call"),TEXT("harm"),TEXT("ease"),TEXT("rain"),TEXT("burn"),TEXT("break"),TEXT("spend"),TEXT("sign"),TEXT("carry")};
+static_assert(UE_ARRAY_COUNT(GiftNames)==int(EFolkGift::Carry)+1);
 const TCHAR* FeltNames[]={TEXT("none"),TEXT("one"),TEXT("all")};
 // The trait rule beside each body-fed rule (Count: no trait feeds it).
 constexpr EFolkScale TraitOf[]={EFolkScale::Yield,EFolkScale::Yield,EFolkScale::Yield,EFolkScale::Making,EFolkScale::Finding,
@@ -217,6 +217,8 @@ static bool LoadRules(FFolkRules& R,const FString& Folder,FString& Error)
     if(!ReadSeed(Folder,TEXT("folk-mind.json"),Text,Error)||!R.Mind.ParseMind(Text,[&R](const FString& Name){return R.Policy.Find(Name);},
         [&R](const FString& Name){return R.Acts.IndexOfByPredicate([&](const FFolkActRow& A){return A.Id==Name;});},Error))return false;
     Ids+=R.Mind.Ids;
+    if(!ReadSeed(Folder,TEXT("folk-gods.json"),Text,Error)||!R.Gods.Parse(Text,R,Error))return false;
+    Ids+=R.Gods.Ids;
     for(int E=0;E<int(ETieEvent::Count);E++)
         if(!R.Ties.On[E].IsEmpty()||!R.Mind.MemoryOn[E].IsEmpty()||!R.Mind.EaseOn[E].IsEmpty())R.Hangs|=1u<<E;
     // Names: read by the view only; each kind names its table (a kind without one takes the table of its id, else the first).
@@ -327,7 +329,7 @@ FArchive& operator<<(FArchive& Ar,FSettlement& S)
     for(auto& V:S.Kept)Ar<<V;
     for(auto& V:S.Goods)Ar<<V;
     for(auto& V:S.Hand)Ar<<V;
-    Ar<<S.HandFood<<S.Prayer<<S.Touched;
+    Ar<<S.HandFood<<S.Prayer<<S.Touched<<S.God<<S.Neighbour<<S.Swayed<<S.Arrivals<<S.Departures;
     int Works=S.Works.Num(),Roads=S.Roads.Num();
     Ar<<Works<<Roads;
     if(Works<0||Works>FFolkWork::Most||Roads<0||Roads>1<<16){Ar.SetError();return Ar;}
@@ -352,6 +354,11 @@ FArchive& operator<<(FArchive& Ar,FSettlement& S)
     if(Dead<0||Dead>1<<24){Ar.SetError();return Ar;}
     if(Ar.IsLoading())S.Dead.SetNum(Dead);
     for(auto& D:S.Dead)Ar<<D;
+    int Abroad=S.Abroad.Num();
+    Ar<<Abroad;
+    if(Abroad<0||Abroad>1<<24){Ar.SetError();return Ar;}
+    if(Ar.IsLoading())S.Abroad.SetNum(Abroad);
+    for(auto& D:S.Abroad)Ar<<D;
     int Marks=S.Marks.Num();
     Ar<<Marks;
     if(Marks<0||Marks>1<<22){Ar.SetError();return Ar;}
@@ -435,12 +442,12 @@ FArchive& operator<<(FArchive& Ar,FFolkMap& M)
     for(auto& V:M.Villages){Ar<<V;if(Ar.IsError())break;}
     return Ar;
 }
-int FFolkMap::Found(const AGenesis& P,int Count,int Members,int Salt,const FFolkRules* With)
+int FFolkMap::Found(const AGenesis& P,int Count,int Members,int Salt,const FFolkRules* With,int PerLand)
 {
     const auto& L=FolkLaw;
     Rules=With?With:&FFolkRules::Shared();
     const auto& Heredity=Rules->Heredity;
-    Villages.Reset();Day=0;Next=1;Stats=FFolkStats{};Acts.Reset();Applied=0;DayParts.Reset();
+    Villages.Reset();Day=0;Next=1;Stats=FFolkStats{};Acts.Reset();Applied=0;DayParts.Reset();Deeds.Reset();PerLand=FMath::Clamp(PerLand,1,2);
     Stats.Chosen.SetNumZeroed(Rules->Policy.Options.Num()*3);
     if(!Rules->Valid||P.ActiveWorld<0||Count<=0||Members<=0||Members>=MAX_int16)return 0;
     World=P.ActiveWorld;Seed=P.Seed;Radius=P.Radius();
@@ -498,7 +505,12 @@ int FFolkMap::Found(const AGenesis& P,int Count,int Members,int Salt,const FFolk
     if(!Distinct)return 0;
     const int AdultDays=Years(L.AdultYears);
     for(int Index=0;Index<Count;Index++){
-        auto& V=Villages.Add_GetRef(Sites[Index%Distinct]);
+        auto& V=Villages.Add_GetRef(Sites[Index/PerLand%Distinct]);
+        if(PerLand>1){
+            // A pair shares the land: the first keeps the first god, the other the second.
+            V.God=Rules->Gods.Rows[FMath::Min(Index%PerLand,Rules->Gods.Rows.Num()-1)].Id;
+            if((Index^1)<Count)V.Neighbour=Index^1;
+        }
         V.Key=uint32(Seed)*0x9e3779b9u^uint32(Index+1)*0x85ebca6bu^uint32(Salt)*0xc2b2ae35u;
         FRandomStream R(int32(V.Key));
         FSoul Culture;
@@ -1023,7 +1035,7 @@ int FFolkMap::BaseRegard(const FSettlement& V,const FFolk& H,int32 Target,int Hi
     // The target's parents and house: the living record when the hint holds them, else the ledger.
     int32 Mother=0,Father=0,House=0;
     if(Linked(V,int16(Hint),Id)){const auto& T=V.Folk[Hint];Mother=T.Life.Parent;Father=T.Father;House=T.House;}
-    else if(const auto* D=V.Buried(Id)){Mother=D->Mother;Father=D->Father;House=D->House;}
+    else if(const auto* D=V.Known(Id)){Mother=D->Mother;Father=D->Father;House=D->House;}
     if(Mother==H.Life.Id||Father==H.Life.Id)Take(ETieKin::Child);
     if((Mother&&Mother==H.Life.Parent)||(Father&&Father==H.Father))Take(ETieKin::Sibling);
     if(House&&House==H.House)Take(ETieKin::House);
@@ -1116,6 +1128,7 @@ void FFolkMap::Happen(FSettlement& V,ETieEvent Event,int Doer,int Done,int32 God
         const auto& Row=Mind.Memories[R];
         if(Row.Kin>=0&&Row.Kin!=Detail)continue;
         if(Event==ETieEvent::Act&&Row.Act>=0&&Row.Act!=Act)continue;
+        if(Event==ETieEvent::Told&&Row.Holder==ETieRole::Done&&R!=Detail)continue; // the hearer takes the row this story names
         const int Holder=Row.Holder==ETieRole::Doer?Doer:Done,Other=Row.Holder==ETieRole::Doer?Done:Doer;
         if(!V.Folk.IsValidIndex(Holder)||!V.Folk[Holder].Alive())continue;
         const auto& H=V.Folk[Holder];
@@ -1417,7 +1430,7 @@ void FFolkMap::Lineage(const FSettlement& V,const FFolk& F,int32 (&Out)[FFolkCap
         const int32 Id=Out[1+P];
         if(!Id)continue;
         if(Linked(V,Slots[P],Id)){const auto& Q=V.Folk[Slots[P]];Out[3+P*2]=Q.Life.Parent;Out[4+P*2]=Q.Father;}
-        else if(const auto* D=V.Buried(Id)){Out[3+P*2]=D->Mother;Out[4+P*2]=D->Father;}
+        else if(const auto* D=V.Known(Id)){Out[3+P*2]=D->Mother;Out[4+P*2]=D->Father;}
     }
 }
 bool FFolkMap::Kin(const FSettlement& V,const FFolk& A,const FFolk& B) const
@@ -1965,7 +1978,12 @@ int FFolkMap::Urgency(const FSettlement& V,const FFolk& F,int Option,int& Subjec
         return (Subject=ChooseGather(V,F,Urge))>=0?Urge:INDEX_NONE;
     case EFolkAct::Works: return (Subject=OpenWork(V,F))>=0?Rules->Works.WorksUrgeQ:INDEX_NONE;
     case EFolkAct::Worship: // drawn by the regard they hold the god in
-        return V.Altars&&V.Prayer<PrayerCap(V)?FMath::Clamp(Rules->Works.WorshipUrgeQ+StoredToward(V,F,TieTarget(ETieTarget::God,1)),0,1000):INDEX_NONE;
+        return V.Altars&&V.Prayer<PrayerCap(V)?FMath::Clamp(Rules->Works.WorshipUrgeQ+StoredToward(V,F,TieTarget(ETieTarget::God,V.God)),0,1000):INDEX_NONE;
+    case EFolkAct::Move:{
+        if(!V.Beyond.Living)return INDEX_NONE;
+        const int P=Pull(V,F);
+        return P>=Rules->Gods.MoveFrom?FMath::Min(P,1000):INDEX_NONE;
+    }
     case EFolkAct::Study: return (Subject=ChooseStudy(V,F))>=0?Need(V,F,Rules->Need[Option]):INDEX_NONE;
     case EFolkAct::Make: return (Subject=ChooseMake(V,F,Urge))>=0?Urge:INDEX_NONE;
     case EFolkAct::Build:{
@@ -2012,14 +2030,14 @@ static int Scaled(int Base,int Urge)
     const int Floor=FolkLaw.UrgencyFloorQ;
     return FMath::Clamp(Base*(Floor+(1000-Floor)*Urge/1000)/1000,0,1000);
 }
-bool FFolkMap::Offer(FSettlement& V,int Slot,int Option,int From)
+bool FFolkMap::Offer(FSettlement& V,int Slot,int Option,int From,int Press)
 {
     auto& F=V.Folk[Slot];
     FSoulChoice Choices[2];
     int Count=1;
     {
         const FLookScope Looking(*this,F);
-        const int Urge=Urgency(V,F,Option);
+        const int Urge=Press>=0?Press:Urgency(V,F,Option);
         if(Urge<0)return false;
         FFolkTilts Mem;TakeStock(V,F,Mem); // mood and felt memories, one pass
         // The tie toward the one who offers tilts the offer's worth (ties file weight rows).
@@ -2330,6 +2348,16 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
         break;
     }
     case EFolkAct::Raise: F.Target=F.Child;break;
+    case EFolkAct::Move:
+        // A couple goes together or not at all: the partner weighs it for themselves, and for the one who asks.
+        if(const int P=F.Partner;V.Folk.IsValidIndex(P)&&V.Folk[P].Alive()){
+            const auto& O=V.Folk[P];
+            if(Busy(O))return false;
+            const int Press=Pull(V,O)+FMath::RoundToInt(Rules->Gods.Follow*Regard(V,O,F.Life.Id,Slot));
+            if(Press<=0||!Offer(V,P,Option,Slot,FMath::Min(Press,1000)))return false;
+            Pair(P,Option,0);
+        }
+        break;
     case EFolkAct::Ask:{
         // Household first, then a few sampled neighbours with food to spare. An orphan's neighbour
         // first decides whether to take the child in; otherwise, or after leaving it, whether to give.
@@ -2679,7 +2707,7 @@ double FFolkMap::Work(FSettlement& V,int Slot,FRandomStream& Dice)
         break;
     }
     case EFolkAct::Worship:
-        if(V.Altars)V.Prayer+=Rules->Works.PrayerWorship*(1.+FMath::Max(0,StoredToward(V,F,TieTarget(ETieTarget::God,1)))/1000.);
+        if(V.Altars)V.Prayer+=Rules->Works.PrayerWorship*(1.+FMath::Max(0,StoredToward(V,F,TieTarget(ETieTarget::God,V.God)))/1000.);
         break;
     case EFolkAct::Raise:
         if(V.Folk.IsValidIndex(F.Target)){
@@ -2774,12 +2802,15 @@ double FFolkMap::Work(FSettlement& V,int Slot,FRandomStream& Dice)
         // The host still lives in that slot (not a newborn placed there since the visit began).
         if(V.Folk.IsValidIndex(F.Target)&&F.Target!=Slot&&V.Folk[F.Target].Alive()&&V.Folk[F.Target].Life.Born<Day-Rules->Days[F.Option]){
             Happen(V,ETieEvent::Visited,Slot,F.Target);
+            // Company is talk, and what a god did to them is what people talk of.
+            Tell(V,Slot,F.Target);Tell(V,F.Target,Slot);
             // A visitor beside someone at work may pick up what they are making.
             const auto& H=V.Folk[F.Target];
             if(K.Find(ECheckUse::WatchLearn)&&H.Days&&H.Option!=NoOption&&Rules->Act[H.Option]==EFolkAct::Make)
                 Watching(V,Slot,F.Target,Rules->Products[H.Subject].Study,Dice);
         }
         break;
+    case EFolkAct::Move: if(Here.Part&&V.Neighbour>=0)Here.Part->Leaving.Add(F.Life.Id);break;
     // A watch ends with the day; confronting, letting go and driving off are deeds against the one in mind.
     case EFolkAct::Confront: case EFolkAct::Forgive: case EFolkAct::Drive:
         if(V.Folk.IsValidIndex(F.Target)&&F.Target!=Slot&&V.Folk[F.Target].Alive())Trouble(V,Slot,F.Target,Act,Dice);
@@ -3067,9 +3098,12 @@ void FFolkMap::Advance(int Goal)
     // reads and writes one village only. The ordered part runs on one thread, village after village: god acts before,
     // then birth ids, the counts and sums, and listeners' writes. Anything that later crosses villages (travel, trade
     // between villages, a god's act on several villages) belongs in the ordered part.
+    bool Paired=false;
+    for(const auto& V:Villages)Paired|=V.Neighbour>=0;
     while(Day<Goal){
         Land();
         ++Day;
+        if(Paired)Survey();
         Each(&FFolkMap::Live);
         // Ordered: each village's births take the next ids, villages in order.
         int32 Id=Next;
@@ -3086,6 +3120,7 @@ void FFolkMap::Advance(int Goal)
             P.Stats.Chosen=MoveTemp(Chosen);
             P.Later.Reset();
         }
+        if(Paired)Between();
         Stats.Days++;
     }
 }
@@ -3110,8 +3145,14 @@ void FFolkMap::Land()
     if(!Rules)Rules=&FFolkRules::Shared();
     const auto& R=Catalogue();
     while(Applied<Acts.Num()&&Acts[Applied].Day<=Day){
-        const auto& A=Acts[Applied++];
-        if(!Villages.IsValidIndex(A.Village)||!R.Acts.IsValidIndex(A.Act))continue;
+        const int Log=Applied++;
+        if(Villages.IsValidIndex(Acts[Log].Village)&&R.Acts.IsValidIndex(Acts[Log].Act))LandAct(Acts[Log],Log);
+    }
+}
+void FFolkMap::LandAct(const FGodAct& A,int Log)
+{
+    const auto& R=Catalogue();
+    {
         auto& V=Villages[A.Village];
         const FHereScope Scope(V,nullptr); // ordered: an act lands on its own, counted on the map
         const auto& Row=R.Acts[A.Act];
@@ -3122,89 +3163,92 @@ void FFolkMap::Land()
         case EFolkGift::Mend: Mend(V,FMath::Clamp(A.Amount/100.,0.,1.),Eased);break; // bodies only: wounds, bleeds and sickness eased
         default: LandHand(V,A,Row,Eased);break;
         }
-        if(Row.Told)Note(V,EFolkEvent::Act,Applied-1,A.Act,A.God);
+        if(Row.Told)Note(V,EFolkEvent::Act,Log,A.Act,A.God);
         // Belief earned by the act (Black and White): every person it touches, by their need as it lands.
         if(!R.Ties.On[int(ETieEvent::Act)].IsEmpty())
             for(int I=0;I<V.Folk.Num()&&Row.Felt!=EFolkFelt::None;I++)if(V.Folk[I].Alive()&&(Row.Felt==EFolkFelt::All||V.Folk[I].Life.Id==A.Who))Happen(V,ETieEvent::Act,INDEX_NONE,I,A.God,Eased.Contains(int16(I))?1.:0.,A.Act);
     }
 }
+// Which rule a map broke: said once per check, so a bad file or a bad step names itself.
+static bool Bad(int Line){UE_LOG(LogTemp,Display,TEXT("Folk map invalid at Folk.cpp:%d"),Line);return false;}
 bool FFolkMap::Valid() const
 {
     const auto& R=Catalogue();
     const auto& H=R.Heredity;
-    if(DaysPerYear<=0||Day<0||Next<1||Applied<0||Applied>Acts.Num())return false;
+    if(DaysPerYear<=0||Day<0||Next<1||Applied<0||Applied>Acts.Num())return Bad(__LINE__);
     for(int I=0;I<Acts.Num();I++){
         const auto& A=Acts[I];
         if(!Villages.IsValidIndex(A.Village)||!R.Acts.IsValidIndex(A.Act)||!FMath::IsFinite(A.Amount)||A.Amount<0||A.God<1||A.God>=1<<28||
-           (I&&A.Day<Acts[I-1].Day)||(I<Applied&&A.Day>Day)||!FMath::IsFinite(A.X)||!FMath::IsFinite(A.Y)||!FMath::IsFinite(A.X2)||!FMath::IsFinite(A.Y2))return false;
+           (I&&A.Day<Acts[I-1].Day)||(I<Applied&&A.Day>Day)||!FMath::IsFinite(A.X)||!FMath::IsFinite(A.Y)||!FMath::IsFinite(A.X2)||!FMath::IsFinite(A.Y2))return Bad(__LINE__);
     }
     TBitArray<> Seen(false,Next);
     int People=0; // with marks, against the derived bodies
     for(const auto& V:Villages){
         int Covered=0;
         if(!FMath::IsFinite(V.Forage)||V.Forage<0||V.Forage>V.ForageCap*1.000001||!FMath::IsFinite(V.Granary)||V.Granary<0||
-           !FMath::IsFinite(V.Beds)||V.Beds<0||!FMath::IsFinite(V.Keep)||V.Keep<0||V.Births<0||V.Founders<0)return false;
+           !FMath::IsFinite(V.Beds)||V.Beds<0||!FMath::IsFinite(V.Keep)||V.Keep<0||V.Births<0||V.Founders<0)return Bad(__LINE__);
         for(int S=0;S<Matter::SubstanceCount;S++)
-            if(!FMath::IsFinite(V.Ground[S])||V.Ground[S]<-1.e-3f||!FMath::IsFinite(V.Goods[S])||V.Goods[S]<-1.e-3f||!FMath::IsFinite(V.Hand[S])||V.Hand[S]<-1.e-3f)return false;
-        if(!FMath::IsFinite(V.HandFood)||V.HandFood<0||!FMath::IsFinite(V.Prayer)||V.Prayer<0||V.Works.Num()>FFolkWork::Most)return false;
+            if(!FMath::IsFinite(V.Ground[S])||V.Ground[S]<-1.e-3f||!FMath::IsFinite(V.Goods[S])||V.Goods[S]<-1.e-3f||!FMath::IsFinite(V.Hand[S])||V.Hand[S]<-1.e-3f)return Bad(__LINE__);
+        if(!FMath::IsFinite(V.HandFood)||V.HandFood<0||!FMath::IsFinite(V.Prayer)||V.Prayer<0||V.Works.Num()>FFolkWork::Most)return Bad(__LINE__);
         for(const auto& W:V.Works){
             if(!W.Stands())continue;
-            if(!R.Works.Rows.IsValidIndex(W.Kind)||!FMath::IsFinite(W.X)||!FMath::IsFinite(W.Y)||!FMath::IsFinite(W.Turn))return false;
+            if(!R.Works.Rows.IsValidIndex(W.Kind)||!FMath::IsFinite(W.X)||!FMath::IsFinite(W.Y)||!FMath::IsFinite(W.Turn))return Bad(__LINE__);
             const auto& Row=R.Works.Rows[W.Kind];
-            if(!(W.Wood>=0&&W.Wood<=Row.Wood+1.e-3)||!(W.Stone>=0&&W.Stone<=Row.Stone+1.e-3)||!(W.Labour>=0&&W.Labour<=Row.Labour+1.e-3))return false;
+            if(!(W.Wood>=0&&W.Wood<=Row.Wood+1.e-3)||!(W.Stone>=0&&W.Stone<=Row.Stone+1.e-3)||!(W.Labour>=0&&W.Labour<=Row.Labour+1.e-3))return Bad(__LINE__);
         }
         int64 Dead=0;
-        for(int D:V.Deaths){if(D<0)return false;Dead+=D;}
+        for(int D:V.Deaths){if(D<0)return Bad(__LINE__);Dead+=D;}
         int Alive=0;
         for(int I=0;I<V.Folk.Num();I++){
             const auto& F=V.Folk[I];
             if(!F.Alive())continue;
             ++Alive;
-            if(F.Life.Id<0||F.Life.Id>=Next||Seen[F.Life.Id]||F.Life.Born>Day||F.Life.Lean<0||!FMath::IsFinite(F.Food)||F.Food<0||!FMath::IsFinite(F.Beds)||F.Beds<0)return false;
+            if(F.Life.Id<0||F.Life.Id>=Next||Seen[F.Life.Id]||F.Life.Born>Day||F.Life.Lean<0||!FMath::IsFinite(F.Food)||F.Food<0||!FMath::IsFinite(F.Beds)||F.Beds<0)return Bad(__LINE__);
             Seen[F.Life.Id]=true;
-            if(F.Calling>R.Works.Disciplines.Num())return false;
-            if(F.Partner>=0&&(F.Partner==I||!V.Folk.IsValidIndex(F.Partner)||!V.Folk[F.Partner].Alive()||V.Folk[F.Partner].Partner!=I))return false;
-            if((F.Option!=NoOption&&F.Option>=R.Act.Num())||(F.Days&&F.Option==NoOption)||(F.Known>>Matter::StudyCount))return false;
-            if(F.Keeper<0||F.Keeper>=Next||(F.Keeper&&!V.Folk.IsValidIndex(F.Kept)))return false;
-            if((F.Pick!=NoOption&&F.Pick>=R.Act.Num())||(F.Runner!=NoOption&&F.Runner>=R.Act.Num())||F.Reason>uint8(ESoulReason::Invalid))return false;
-            if(F.Kind>=H.Kinds.Num()||F.House<=0||F.House>=Next||!H.Expresses(F))return false;
+            if(F.Calling>R.Works.Disciplines.Num())return Bad(__LINE__);
+            if(F.Partner>=0&&(F.Partner==I||!V.Folk.IsValidIndex(F.Partner)||!V.Folk[F.Partner].Alive()||V.Folk[F.Partner].Partner!=I))return Bad(__LINE__);
+            if((F.Option!=NoOption&&F.Option>=R.Act.Num())||(F.Days&&F.Option==NoOption)||(F.Known>>Matter::StudyCount))return Bad(__LINE__);
+            if(F.Partner<-1||F.Target<-1||F.Target>=V.Folk.Num())return Bad(__LINE__);
+            if(F.Keeper<0||F.Keeper>=Next||(F.Keeper&&!V.Folk.IsValidIndex(F.Kept)))return Bad(__LINE__);
+            if((F.Pick!=NoOption&&F.Pick>=R.Act.Num())||(F.Runner!=NoOption&&F.Runner>=R.Act.Num())||F.Reason>uint8(ESoulReason::Invalid))return Bad(__LINE__);
+            if(F.Kind>=H.Kinds.Num()||F.House<=0||F.House>=Next||!H.Expresses(F))return Bad(__LINE__);
             // A body: marked exactly when it has marks; its derived state matches; no fatal capacity at zero.
             const auto Marks=V.MarksOf(F.Life.Id);
             const auto* B=V.Bodies.Find(F.Life.Id);
-            if(((F.Flags&FFolk::BodyFlag)!=0)!=!Marks.IsEmpty()||(B!=nullptr)!=!Marks.IsEmpty())return false;
+            if(((F.Flags&FFolk::BodyFlag)!=0)!=!Marks.IsEmpty()||(B!=nullptr)!=!Marks.IsEmpty())return Bad(__LINE__);
             if(B){
                 FFolkBody Fresh;
                 FolkEvaluate(R.Body,R.Plan[F.Kind],F.Sex,Marks.GetData(),Marks.Num(),Fresh);
-                if(B->Slot!=I||Fresh.Failed>=0||FMemory::Memcmp(Fresh.Cap,B->Cap,sizeof(Fresh.Cap))||Fresh.Unable!=B->Unable)return false;
-                for(const auto& M:Marks)if(M.Part>=R.Body.Plans[R.Plan[F.Kind]].Parts.Num())return false;
+                if(B->Slot!=I||Fresh.Failed>=0||FMemory::Memcmp(Fresh.Cap,B->Cap,sizeof(Fresh.Cap))||Fresh.Unable!=B->Unable)return Bad(__LINE__);
+                for(const auto& M:Marks)if(M.Part>=R.Body.Plans[R.Plan[F.Kind]].Parts.Num())return Bad(__LINE__);
                 People++;Covered+=Marks.Num();
             }
         }
-        if(Covered!=V.Marks.Num())return false;
+        if(Covered!=V.Marks.Num())return Bad(__LINE__);
         // Ties: sorted by holder then target, every holder living and flagged, at most the cap each, within range.
         {
             const auto& X=R.Ties;
             int Held=0;
             for(int K=0;K<V.Ties.Num();K++){
                 const auto& T=V.Ties[K];
-                if(K&&(T.Who<V.Ties[K-1].Who||(T.Who==V.Ties[K-1].Who&&T.Target<=V.Ties[K-1].Target)))return false;
-                if(!T.Strength||FMath::Abs(T.Strength)>X.Max||T.Day>Day||T.Day<0||TieKind(T.Target)>=ETieTarget::Count)return false;
+                if(K&&(T.Who<V.Ties[K-1].Who||(T.Who==V.Ties[K-1].Who&&T.Target<=V.Ties[K-1].Target)))return Bad(__LINE__);
+                if(!T.Strength||FMath::Abs(T.Strength)>X.Max||T.Day>Day||T.Day<0||TieKind(T.Target)>=ETieTarget::Count)return Bad(__LINE__);
                 const int32 Id=TieId(T.Target);
                 switch(TieKind(T.Target)){
-                case ETieTarget::Person: if(Id<=0||Id>=Next||Id==T.Who||T.Slot<-1||T.Slot>=V.Folk.Num())return false;break;
-                case ETieTarget::House: if(Id<=0||Id>=Next||T.Slot!=-1)return false;break;
-                case ETieTarget::Village: if(Id!=0||T.Slot!=-1)return false;break;
-                default: if(Id<1||T.Slot!=-1)return false;break;
+                case ETieTarget::Person: if(Id<=0||Id>=Next||Id==T.Who||T.Slot<-1||T.Slot>=V.Folk.Num())return Bad(__LINE__);break;
+                case ETieTarget::House: if(Id<=0||Id>=Next||T.Slot!=-1)return Bad(__LINE__);break;
+                case ETieTarget::Village: if(Id!=0||T.Slot!=-1)return Bad(__LINE__);break;
+                default: if(Id<1||T.Slot!=-1)return Bad(__LINE__);break;
                 }
             }
             for(int I=0;I<V.Folk.Num();I++){
                 const auto& F=V.Folk[I];
                 if(!F.Alive())continue;
                 const int N=V.TiesOf(F.Life.Id).Num();
-                if(((F.Flags&FFolk::TieFlag)!=0)!=(N>0)||N>X.Cap)return false;
+                if(((F.Flags&FFolk::TieFlag)!=0)!=(N>0)||N>X.Cap)return Bad(__LINE__);
                 Held+=N;
             }
-            if(Held!=V.Ties.Num()||V.StandingDay>Day||V.StandingDay<0)return false;
+            if(Held!=V.Ties.Num()||V.StandingDay>Day||V.StandingDay<0)return Bad(__LINE__);
         }
         // Memories: sorted by holder, every holder living and flagged, at most the cap each, known rows; meters in range.
         {
@@ -3212,40 +3256,45 @@ bool FFolkMap::Valid() const
             int Held=0;
             for(int K=0;K<V.Memories.Num();K++){
                 const auto& M=V.Memories[K];
-                if((K&&M.Who<V.Memories[K-1].Who)||!Mind.Memories.IsValidIndex(M.Row))return false;
+                if((K&&M.Who<V.Memories[K-1].Who)||!Mind.Memories.IsValidIndex(M.Row))return Bad(__LINE__);
             }
             for(const auto& F:V.Folk){
                 if(!F.Alive())continue;
                 const int N=V.MemoriesOf(F.Life.Id).Num();
-                if(((F.Flags&FFolk::MemoryFlag)!=0)!=(N>0)||N>Mind.Cap)return false;
+                if(((F.Flags&FFolk::MemoryFlag)!=0)!=(N>0)||N>Mind.Cap)return Bad(__LINE__);
                 Held+=N;
-                for(int M=0;M<FMindCaps::Meters;M++)if(F.Meter[M]>MeterFull||(M>=Mind.Meters&&F.Meter[M]))return false;
+                for(int M=0;M<FMindCaps::Meters;M++)if(F.Meter[M]>MeterFull||(M>=Mind.Meters&&F.Meter[M]))return Bad(__LINE__);
             }
-            if(Held!=V.Memories.Num())return false;
+            if(Held!=V.Memories.Num())return Bad(__LINE__);
         }
         // Marks: sorted by person, every one on a living person, a part of their plan, a known row.
         for(int K=0;K<V.Marks.Num();K++){
             const auto& M=V.Marks[K];
-            if(K&&M.Who<V.Marks[K-1].Who)return false;
-            if(uint8(M.Kind)>=uint8(EMark::Count)||(M.Kind!=EMark::Immune&&!M.Severity))return false;
-            if((M.Kind==EMark::Sick||M.Kind==EMark::Immune)&&M.Row>=R.Body.Illnesses.Num())return false;
+            if(K&&M.Who<V.Marks[K-1].Who)return Bad(__LINE__);
+            if(uint8(M.Kind)>=uint8(EMark::Count)||(M.Kind!=EMark::Immune&&!M.Severity))return Bad(__LINE__);
+            if((M.Kind==EMark::Sick||M.Kind==EMark::Immune)&&M.Row>=R.Body.Illnesses.Num())return Bad(__LINE__);
         }
-        for(int16 Free:V.Vacant)if(!V.Folk.IsValidIndex(Free)||V.Folk[Free].Alive())return false;
-        if(Alive!=V.Living||int64(V.Founders)+V.Births-Dead!=Alive||V.Dead.Num()!=Dead)return false;
+        for(int16 Free:V.Vacant)if(!V.Folk.IsValidIndex(Free)||V.Folk[Free].Alive())return Bad(__LINE__);
+        if(Alive!=V.Living||int64(V.Founders)+V.Births+V.Arrivals-V.Departures-Dead!=Alive||V.Dead.Num()!=Dead)return Bad(__LINE__);
         // The ledger: one entry per death, sorted by id, never a living id.
         for(int I=0;I<V.Dead.Num();I++){
             const auto& D=V.Dead[I];
-            if(D.Id<=0||D.Id>=Next||Seen[D.Id]||(I&&D.Id<=V.Dead[I-1].Id)||D.Kind>=H.Kinds.Num()||D.Cause>=uint8(EDeath::Count)||D.Died<D.Born||D.Died>Day)return false;
-            if((D.Failed!=255&&D.Failed>=R.Body.Capacities.Num())||(D.Failed!=255)!=(D.Part!=255))return false;
+            if(D.Id<=0||D.Id>=Next||Seen[D.Id]||(I&&D.Id<=V.Dead[I-1].Id)||D.Kind>=H.Kinds.Num()||D.Cause>=uint8(EDeath::Count)||D.Died<D.Born||D.Died>Day)return Bad(__LINE__);
+            if((D.Failed!=255&&D.Failed>=R.Body.Capacities.Num())||(D.Failed!=255)!=(D.Part!=255))return Bad(__LINE__);
             Seen[D.Id]=true;
+        }
+        if(V.God<1||V.Neighbour<-1||V.Neighbour>=Villages.Num()||(V.Neighbour>=0&&(Villages[V.Neighbour].Neighbour!=&V-Villages.GetData()||V.Neighbour==&V-Villages.GetData())))return Bad(__LINE__);
+        for(int I=0;I<V.Abroad.Num();I++){
+            const auto& D=V.Abroad[I];
+            if(D.Id<=0||D.Id>=Next||(I&&D.Id<=V.Abroad[I-1].Id)||D.Kind>=H.Kinds.Num()||D.Died>Day)return Bad(__LINE__);
         }
     }
     return People==BodyCount();
 }
 void FFolkMap::Write(FArchive& Ar){Ar<<*this;}
-// "FOLC": what a god's hand holds, works, roads, prayer, callings and an act's particulars (FOLB: each person keeps which soul axes upbringing moved (FOLA: each person keeps the soul they were born with beside their current soul (FOL9: each tie keeps its esteem share and a 24-bit day (FOL8: need meters, mood and memories per person, the sex of
+// "FOLD": two villages on a land, whose god each keeps, who moved and who lives elsewhere (FOLC: what a god's hand holds, works, roads, prayer, callings and an act's particulars (FOLB: each person keeps which soul axes upbringing moved (FOLA: each person keeps the soul they were born with beside their current soul (FOL9: each tie keeps its esteem share and a 24-bit day (FOL8: need meters, mood and memories per person, the sex of
 // the dead; FOL7: ties per village, standing, the god of each act; FOL6: body marks, what failed in the ledger)).
-static constexpr uint32 FolkFormat=0x464f4c43;
+static constexpr uint32 FolkFormat=0x464f4c44;
 bool FFolkMap::Save()
 {
     if(File.IsEmpty()||Protected||!Valid())return false;

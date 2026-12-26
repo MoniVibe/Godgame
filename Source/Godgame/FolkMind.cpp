@@ -285,6 +285,7 @@ bool FFolkMind::ParseMind(const FString& Text,TFunctionRef<int(const FString&)> 
     if(!Num(**Block,TEXT("memory"),TEXT("cap"),0,FMindCaps::Cap,V))return false;
     Cap=int(V);
     if(!Num(**Block,TEXT("memory"),TEXT("regardUnit"),1,1000,RegardUnit))return false;
+    TArray<TPair<int,FString>> StoryOf; // a memory row and the row its hearer takes, resolved the same way
     TArray<TPair<int,FString>> EndsOf; // a memory row and a row it ends, resolved once all rows are read
     if(!Root->TryGetArrayField(TEXT("memories"),List)||List->Num()>FMindCaps::Memories)
         return Fail(TEXT("file"),TEXT("memories"),FString::Printf(TEXT("needs 0 to %d rows"),FMindCaps::Memories));
@@ -294,7 +295,7 @@ bool FFolkMind::ParseMind(const FString& Text,TFunctionRef<int(const FString&)> 
         if(!Row||!Row->TryGetStringField(TEXT("id"),R.Id)||R.Id.IsEmpty())return Fail(FString::Printf(TEXT("memory %d"),I),TEXT("id"),TEXT("missing"));
         if(Memories.ContainsByPredicate([&](const FMemoryRow& X){return X.Id==R.Id;}))return Fail(R.Id,TEXT("id"),TEXT("duplicate"));
         if(!Known(*Row,{TEXT("id"),TEXT("text"),TEXT("on"),TEXT("holder"),TEXT("about"),TEXT("kin"),TEXT("act"),TEXT("need"),TEXT("low"),TEXT("feeling"),TEXT("lasts"),
-            TEXT("keep"),TEXT("axis"),TEXT("scale"),TEXT("byRegard"),TEXT("tilts"),TEXT("other"),TEXT("drift"),TEXT("cause"),TEXT("shun"),TEXT("ends"),TEXT("wrong")},Unknown))return Fail(R.Id,Unknown,TEXT("unknown field"));
+            TEXT("keep"),TEXT("axis"),TEXT("scale"),TEXT("byRegard"),TEXT("tilts"),TEXT("other"),TEXT("drift"),TEXT("cause"),TEXT("shun"),TEXT("ends"),TEXT("wrong"),TEXT("awe"),TEXT("story")},Unknown))return Fail(R.Id,Unknown,TEXT("unknown field"));
         if(!Row->TryGetStringField(TEXT("text"),R.Text)||R.Text.IsEmpty())return Fail(R.Id,TEXT("text"),TEXT("missing: the words the journal uses"));
         int K=0;
         if(!Row->TryGetStringField(TEXT("on"),Name)||(K=FFolkTies::EventOf(Name))<0)return Fail(R.Id,TEXT("on"),TEXT("unknown event ")+Name);
@@ -306,7 +307,7 @@ bool FFolkMind::ParseMind(const FString& Text,TFunctionRef<int(const FString&)> 
         const bool Alone=TieAlone(R.On),Dying=TieDying(R.On);
         if((Alone||Dying)&&R.Holder!=ETieRole::Done)return Fail(R.Id,TEXT("holder"),TEXT("needs done for this event"));
         if(Alone&&R.About==EMemoryAbout::Other)return Fail(R.Id,TEXT("about"),TEXT("this event has no other party"));
-        if(R.About==EMemoryAbout::God&&R.On!=ETieEvent::Act)return Fail(R.Id,TEXT("about"),TEXT("only an act has a god"));
+        if(R.About==EMemoryAbout::God&&R.On!=ETieEvent::Act&&R.On!=ETieEvent::Told)return Fail(R.Id,TEXT("about"),TEXT("only an act or a story has a god"));
         const bool Detailed=R.On==ETieEvent::Injured||R.On==ETieEvent::FellIll||R.On==ETieEvent::Recovered||R.On==ETieEvent::Discovered;
         if(R.About==EMemoryAbout::Detail&&!Detailed)return Fail(R.Id,TEXT("about"),TEXT("this event has no detail to remember"));
         if(Row->TryGetStringField(TEXT("kin"),Name)){
@@ -389,6 +390,15 @@ bool FFolkMind::ParseMind(const FString& Text,TFunctionRef<int(const FString&)> 
         Shuns|=R.Shun;
         if(Row->HasField(TEXT("wrong"))&&!Row->TryGetBoolField(TEXT("wrong"),R.Wrong))return Fail(R.Id,TEXT("wrong"),TEXT("needs true or false"));
         if(R.Wrong&&(R.About!=EMemoryAbout::Other||R.Feeling>=0))return Fail(R.Id,TEXT("wrong"),TEXT("a wrong is about another person and feels bad"));
+        if(Row->HasField(TEXT("awe"))){
+            if(!Num(*Row,R.Id,TEXT("awe"),1,100,V))return false;
+            if(R.About!=EMemoryAbout::God)return Fail(R.Id,TEXT("awe"),TEXT("needs about god: whom they stand in awe of"));
+            R.Awe=int(V);
+        }
+        if(Row->TryGetStringField(TEXT("story"),Name)){
+            if(R.About!=EMemoryAbout::God)return Fail(R.Id,TEXT("story"),TEXT("needs about god: of whom the story tells"));
+            StoryOf.Add({Memories.Num(),Name});
+        }
         const TArray<TSharedPtr<FJsonValue>>* EndNames=nullptr;
         if(Row->TryGetArrayField(TEXT("ends"),EndNames)){
             if(R.About!=EMemoryAbout::Other)return Fail(R.Id,TEXT("ends"),TEXT("needs about other: whose wrong it ends"));
@@ -397,6 +407,13 @@ bool FFolkMind::ParseMind(const FString& Text,TFunctionRef<int(const FString&)> 
         Ids+=FString::Printf(TEXT("m:%s:%d:%d:%d:%d:%d:%d|"),*R.Id,int(R.On),int(R.Holder),int(R.About),R.Kin,R.Act,R.Shun+2*R.Wrong);
         MemoryOn[int(R.On)].Add(uint8(Memories.Num()));
         Memories.Add(MoveTemp(R));
+    }
+    for(const auto& E:StoryOf){
+        const int Heard=Memories.IndexOfByPredicate([&](const FMemoryRow& X){return X.Id==E.Value;});
+        if(Heard<0||Memories[Heard].On!=ETieEvent::Told||Memories[Heard].Holder!=ETieRole::Done||Memories[Heard].About!=EMemoryAbout::God)
+            return Fail(Memories[E.Key].Id,TEXT("story"),TEXT("needs a row on told, held by the done, about the god: ")+E.Value);
+        Memories[E.Key].Story=Heard;
+        Ids+=FString::Printf(TEXT("s:%d:%d|"),E.Key,Heard);
     }
     for(const auto& E:EndsOf){
         const int Ended=Memories.IndexOfByPredicate([&](const FMemoryRow& X){return X.Id==E.Value;});

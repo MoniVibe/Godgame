@@ -103,7 +103,7 @@ namespace
 bool Lookup(const FSettlement& V,int32 Id,uint8& Kind,uint8& Sex,int32& House)
 {
     for(const auto& F:V.Folk)if(F.Alive()&&F.Life.Id==Id){Kind=F.Kind;Sex=F.Sex;House=F.House;return true;}
-    if(const auto* D=V.Buried(Id)){Kind=D->Kind;Sex=D->Sex;House=D->House;return true;}
+    if(const auto* D=V.Known(Id)){Kind=D->Kind;Sex=D->Sex;House=D->House;return true;}
     return false;
 }
 const FFolkNameTable* TableOf(const FFolkRules& R,int Kind)
@@ -129,12 +129,17 @@ const TCHAR* FolkDoing(int Act)
     static_assert(UE_ARRAY_COUNT(Words)==int(EFolkAct::Decline)+1);
     return Act>=0&&Act<int(UE_ARRAY_COUNT(Words))?Words[Act]:TEXT("working");
 }
+FString FolkGod(const FFolkRules& R,int32 God)
+{
+    const auto* G=R.Gods.Find(God);
+    return G?G->Label:FString::Printf(TEXT("god %d"),God);
+}
 FString FolkRemembers(const FFolkRules& R,const FSettlement& V,const FFolkMemory& M,const TCHAR* Who)
 {
     if(!R.Mind.Memories.IsValidIndex(M.Row))return TEXT("?");
     const auto& Row=R.Mind.Memories[M.Row];
     FString Text=Row.Text;
-    if(Text.Contains(TEXT("{who}")))Text=Text.Replace(TEXT("{who}"),Who?Who:*FolkName(R,V,M.About));
+    if(Text.Contains(TEXT("{who}")))Text=Text.Replace(TEXT("{who}"),Row.About==EMemoryAbout::God?*FolkGod(R,M.About):Who?Who:*FolkName(R,V,M.About));
     if(Text.Contains(TEXT("{what}"))){
         FString What=TEXT("?");
         switch(Row.On){

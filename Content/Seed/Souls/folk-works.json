@@ -19,10 +19,10 @@
     { "id": "worshipper", "label": "Worshipper", "colour": [0.98, 0.93, 0.72], "options": { "worship": 400 } }
   ],
   "works": [
-    { "id": "house", "label": "House", "wood": 12, "stone": 6, "labour": 9, "effect": "beds", "amount": 9, "radiusM": 5.5 },
-    { "id": "storehouse", "label": "Storehouse", "wood": 16, "stone": 8, "labour": 12, "effect": "keep", "amount": 700, "radiusM": 7.5 },
-    { "id": "field", "label": "Field", "wood": 4, "stone": 0, "labour": 8, "effect": "field", "amount": 900, "radiusM": 11 },
-    { "id": "school", "label": "School", "wood": 14, "stone": 14, "labour": 14, "effect": "learn", "amount": 70, "radiusM": 7.5 },
-    { "id": "shrine", "label": "Shrine", "wood": 8, "stone": 26, "labour": 18, "effect": "altar", "amount": 1, "radiusM": 9 }
+    { "id": "house", "label": "House", "wood": 12, "stone": 6, "labour": 9, "effect": "beds", "amount": 9, "radiusM": 5.5, "beauty": 2 },
+    { "id": "storehouse", "label": "Storehouse", "wood": 16, "stone": 8, "labour": 12, "effect": "keep", "amount": 700, "radiusM": 7.5, "beauty": 1 },
+    { "id": "field", "label": "Field", "wood": 4, "stone": 0, "labour": 8, "effect": "field", "amount": 900, "radiusM": 11, "beauty": 3 },
+    { "id": "school", "label": "School", "wood": 14, "stone": 14, "labour": 14, "effect": "learn", "amount": 70, "radiusM": 7.5, "beauty": 4 },
+    { "id": "shrine", "label": "Shrine", "wood": 8, "stone": 26, "labour": 18, "effect": "altar", "amount": 1, "radiusM": 9, "beauty": 9 }
   ]
 }

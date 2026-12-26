@@ -28,11 +28,13 @@ enum class ETieEvent:uint8 { Given,Refused,Taken,Lesson,TakenIn,Partnered,Born,S
     // driven off (doer the driver, done the one driven off); taken by force (doer the taker, done the one robbed); a kin
     // wronged (doer the one who harmed, done the kin who learns of it; detail the event); a technique learned by watching
     // (doer the one watched, done the watcher; detail the study).
-    Foiled,MadeGood,PaidBack,Rebuffed,Forgave,DrivenOff,Forced,KinWronged,Watched,Count };
+    Foiled,MadeGood,PaidBack,Rebuffed,Forgave,DrivenOff,Forced,KinWronged,Watched,
+    // Told: the doer told the done of a god (detail: the memory row the done takes from it). Moved: the done left for the village next door.
+    Told,Moved,Count };
 static_assert(int(ETieEvent::Count)<=32); // FFolkRules::Hangs holds a bit per event
 // The doer is absent (single party) or about to leave the living: no row may move regard toward them.
 inline bool TieAlone(ETieEvent E){return E==ETieEvent::Shared||E==ETieEvent::Granary||E==ETieEvent::Injured||E==ETieEvent::FellIll||
-    E==ETieEvent::Recovered||E==ETieEvent::Unfed||E==ETieEvent::Discovered;}
+    E==ETieEvent::Recovered||E==ETieEvent::Unfed||E==ETieEvent::Discovered||E==ETieEvent::Moved;}
 inline bool TieDying(ETieEvent E){return E==ETieEvent::Bereaved||E==ETieEvent::Orphaned||E==ETieEvent::Inherited;}
 enum class ETieRole:uint8 { Doer,Done };
 // Whom the holder's regard moves toward: the other party, the other party's house, the village, or the god who acted.

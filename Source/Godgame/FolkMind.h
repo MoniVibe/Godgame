@@ -13,7 +13,7 @@ namespace Biosphere
 // Memories are a sparse capped list per village, formed by the same event dispatch that moves ties. Every number
 // and every row is data; the code knows sources, meters and events, never a need, mood or memory by name.
 // Capacities of the tables (rows), not authored numbers.
-struct FMindCaps { static constexpr int Needs=16,Meters=4,Eases=12,Bands=8,Memories=48,Tilts=4,Cap=16,Full=255*256,DriftMost=15; }; // DriftMost: SoulSketcher R97, |deltaQ| <= 15 per axis per mutation // Full: a meter at 255 ticks, stored x 256
+struct FMindCaps { static constexpr int Needs=16,Meters=4,Eases=12,Bands=8,Memories=64,Tilts=4,Cap=16,Full=255*256,DriftMost=15; }; // DriftMost: SoulSketcher R97, |deltaQ| <= 15 per axis per mutation // Full: a meter at 255 ticks, stored x 256
 // Where a need row reads its level (thousandths): the household food need, tiredness, cold or shelter, the strongest
 // product need (craft), the village's unfed share, the asker's food need (read by the one asked), a child's state
 // (care), a constant, a stored meter, the strongest wrong still felt against a living person (grudge: the most negative
@@ -86,6 +86,8 @@ struct FMemoryRow
     FString Cause;               // the drift's cause in words, counted ("robbed 3 times"); no rule reads it
     bool Wrong=false;            // a wrong done to the holder by the one it is about: the grudge need reads it, and it can be confronted, driven off or let go
     bool Shun=false;             // while felt, the holder keeps away from the one it is about (not asked, visited, taken from or courted)
+    int Awe=0;                   // about a god: awe points while felt, whatever the feeling (folk-gods.json awe): fear binds as love does
+    int Story=-1;                // about a god: the row someone told of this takes away; -1: not a thing people tell
     TArray<int> Ends;            // memory rows about the same person whose feeling this one ends when it forms (a wrong made good, paid back, let go)
 };
 // One memory: 12 bytes. Day is the local day modulo 65536 (a memory never outlives its holder). Row, feeling and the

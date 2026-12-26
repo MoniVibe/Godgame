@@ -1,0 +1,15 @@
+{
+  "schemaKind": "GodgameFolkGodsV1",
+  "schemaVersion": 1,
+  "$comment": "The game's gods (../../Souls/folk-gods.json) for a rule set without stories.",
+  "gods": [
+    {"id": 1, "label": "you", "colour": [0.98, 0.9, 0.62], "hand": true},
+    {"id": 2, "label": "Orrun", "colour": [0.72, 0.42, 0.96], "soul": {"good": 250, "auth": 500, "war": 200, "spirit": 700, "bold": 300, "might": 300, "law": 100}}
+  ],
+  "land": {"perLand": 2},
+  "awe": {"weight": 14, "axis": "bold", "scale": -0.6},
+  "moving": {"from": 320, "foodDays": 12, "food": 130, "beds": 150, "beauty": 200, "beautyFull": 24, "follow": 0.5},
+  "telling": {"share": 0.35, "stranger": 0.35, "least": 4},
+  "turning": {"share": 0.6, "lean": 200, "days": 5},
+  "reign": {"days": 3, "scarceDays": 3, "situation": "reign", "spend": "offering", "ring": {"fromM": 26, "toM": 52, "tries": 48, "fromDeg": -10, "toDeg": 190}, "deeds": [{"option": "god-feed", "act": "plenty", "at": "own", "reads": "hunger", "cost": 60, "amount": 900}, {"option": "god-mend", "act": "mending", "at": "own", "reads": "wounds", "cost": 50}, {"option": "god-rain", "act": "rain", "at": "own", "reads": "drought", "cost": 40, "amount": 12}, {"option": "god-house", "act": "lay-out", "work": "house", "at": "own", "reads": "beds", "cost": 10}, {"option": "god-shrine", "act": "lay-out", "work": "shrine", "at": "own", "reads": "altars", "cost": 20}, {"option": "god-woo", "act": "plenty", "at": "next", "reads": "hunger-next", "cost": 90, "amount": 500}, {"option": "god-omen", "act": "omen", "at": "next", "reads": "slipping", "cost": 45}]}
+}

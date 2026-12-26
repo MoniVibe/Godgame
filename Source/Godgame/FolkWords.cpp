@@ -12,7 +12,7 @@ static_assert(UE_ARRAY_COUNT(FolkDeathWords)==int(EDeath::Count));
 int FolkPlanOf(const FFolkRules& R,const FSettlement& V,int32 Id)
 {
     for(const auto& F:V.Folk)if(F.Alive()&&F.Life.Id==Id)return R.Plan[F.Kind];
-    if(const auto* D=V.Buried(Id))return R.Plan[D->Kind];
+    if(const auto* D=V.Known(Id))return R.Plan[D->Kind];
     return 0;
 }
 FString FolkPartName(const FFolkRules& R,int Plan,int Part)
@@ -31,7 +31,7 @@ FString FolkTieName(const FFolkRules& R,const FSettlement& V,int32 Target)
     switch(TieKind(Target)){
     case ETieTarget::House: return FString::Printf(TEXT("house %s"),*FolkHouse(R,V,Id));
     case ETieTarget::Village: return TEXT("the village");
-    case ETieTarget::God: return FString::Printf(TEXT("god %d"),Id);
+    case ETieTarget::God: return FolkGod(R,Id);
     default: return FolkName(R,V,Id);
     }
 }
@@ -40,7 +40,7 @@ FString FolkEventWords(const FFolkMap& M,const FSettlement& V,const FFolkEvent& 
 {
     const auto& R=M.Catalogue();
     auto N=[&](int32 Id){return FolkName(R,V,Id,WithId);};
-    const FString Who=E.Kind==EFolkEvent::Act||(E.Kind==EFolkEvent::Inherited&&!E.Who)?FString():N(E.Who),Whom=N(E.Whom);
+    const FString Who=E.Kind==EFolkEvent::Act||E.Kind==EFolkEvent::Turned||(E.Kind==EFolkEvent::Inherited&&!E.Who)?FString():N(E.Who),Whom=N(E.Whom);
     switch(E.Kind){
     case EFolkEvent::Birth: return FString::Printf(TEXT("%s born, a %s"),*Who,E.Detail?TEXT("girl"):TEXT("boy"));
     case EFolkEvent::Death:{
@@ -67,6 +67,9 @@ FString FolkEventWords(const FFolkMap& M,const FSettlement& V,const FFolkEvent& 
     case EFolkEvent::Taken: return FString::Printf(TEXT("%s took %s food from %s"),*Who,*FolkFood(E.Amount),*Whom);
     case EFolkEvent::Paired: return FString::Printf(TEXT("%s and %s paired"),*Who,*Whom);
     case EFolkEvent::Visited: return FString::Printf(TEXT("%s went to keep %s company"),*Who,*Whom);
+    case EFolkEvent::Left: return E.Detail>1?FString::Printf(TEXT("%s left for the village next door, %d in all"),*Who,int(E.Detail)):Who+TEXT(" left for the village next door");
+    case EFolkEvent::Arrived: return E.Detail>1?FString::Printf(TEXT("%s came to live here, %d in all"),*Who,int(E.Detail)):Who+TEXT(" came to live here");
+    case EFolkEvent::Turned: return FString::Printf(TEXT("the village turned to %s"),*FolkGod(R,E.Whom));
     case EFolkEvent::Bond: case EFolkEvent::Grudge:
         return FString::Printf(TEXT("%s %s %s"),*Who,E.Kind==EFolkEvent::Bond?TEXT("grew close to"):TEXT("began to resent"),*FolkTieName(R,V,E.Whom));
     case EFolkEvent::Inherited:{

@@ -35,7 +35,7 @@ const TCHAR* CauseNames[]={TEXT("starved"),TEXT("exposure"),TEXT("age"),TEXT("mi
 static_assert(UE_ARRAY_COUNT(CauseNames)==int(EDeath::Count));
 const TCHAR* EventWords[]={TEXT("given"),TEXT("refused"),TEXT("taken"),TEXT("lesson"),TEXT("takenIn"),TEXT("partnered"),TEXT("born"),TEXT("shared"),TEXT("granary"),TEXT("act"),
     TEXT("bereaved"),TEXT("orphaned"),TEXT("injured"),TEXT("fellIll"),TEXT("recovered"),TEXT("unfed"),TEXT("discovered"),TEXT("parent"),TEXT("inherited"),TEXT("visited"),TEXT("declined"),
-    TEXT("foiled"),TEXT("madeGood"),TEXT("paidBack"),TEXT("rebuffed"),TEXT("forgave"),TEXT("drivenOff"),TEXT("forced"),TEXT("kinWronged"),TEXT("watched")};
+    TEXT("foiled"),TEXT("madeGood"),TEXT("paidBack"),TEXT("rebuffed"),TEXT("forgave"),TEXT("drivenOff"),TEXT("forced"),TEXT("kinWronged"),TEXT("watched"),TEXT("told"),TEXT("moved")};
 static_assert(UE_ARRAY_COUNT(EventWords)==int(ETieEvent::Count));
 TArray<uint8> Bytes(FFolkMap& Map){TArray<uint8> Out;FMemoryWriter W(Out);Map.Write(W);return Out;}
 int SlotOf(const FSettlement& V,int32 Id)
@@ -717,6 +717,7 @@ bool FFolkTiesCheck::RunTest(const FString& Params)
                     const int Aim=Target;
                     TArray<FSoulChoice,TInlineAllocator<16>> Choices;
                     for(const auto& Offer:Rules.Policy.Situations[Situation].Options)
+                        if(V.Neighbour>=0||Rules.Act[Offer.Option]!=EFolkAct::Move) // nowhere next door to leave for
                         Choices.Add({Offer.Option,FMath::Clamp(Rules.Base[Offer.Option]+M.Shift(V,F,Offer.Option,Aim),0,1000)});
                     const auto Verdict=Rules.Policy.Evaluate(F.Soul,Choices);
                     Trials[Side]++;Picks[Side]+=Verdict.HasPick&&Verdict.Pick.Option==W.Option;

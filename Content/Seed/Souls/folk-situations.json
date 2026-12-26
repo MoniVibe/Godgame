@@ -32,7 +32,16 @@
       { "id": "amends", "label": "Make the wrong good", "obeysOrder": true, "tagsQ": { "good": 700, "law": 600, "pure": 500, "war": -500, "veng": -300, "bold": -300 }, "act": "amends", "need": "none", "days": 0, "tiredQ": 0, "work": false },
       { "id": "stand-ground", "label": "Stand one's ground", "obeysOrder": true, "tagsQ": { "war": 600, "bold": 700, "law": -500, "pure": -400, "good": -400, "veng": 300 }, "act": "stand", "need": "none", "days": 0, "tiredQ": 0, "work": false },
       { "id": "works", "label": "Work on what the village is building", "obeysOrder": true, "tagsQ": { "good": 500, "law": 500, "auth": 400, "might": 500, "xeno": -200 }, "act": "works", "need": "none", "days": 1, "tiredQ": 34, "work": true },
-      { "id": "worship", "label": "Worship", "obeysOrder": true, "tagsQ": { "spirit": 1000, "law": 300, "pure": 300, "bold": -300 }, "act": "worship", "need": "none", "days": 1, "tiredQ": -6, "work": false }
+      { "id": "worship", "label": "Worship", "obeysOrder": true, "tagsQ": { "spirit": 1000, "law": 300, "pure": 300, "bold": -300 }, "act": "worship", "need": "none", "days": 1, "tiredQ": -6, "work": false },
+      { "id": "move-away", "label": "Leave for the village next door", "obeysOrder": true, "tagsQ": { "bold": 700, "xeno": -600, "law": -200, "auth": -200 }, "act": "move", "need": "none", "days": 4, "tiredQ": 24, "work": true },
+      { "id": "god-feed", "label": "Feed its people", "obeysOrder": true, "tagsQ": { "good": 800, "auth": 300 } },
+      { "id": "god-mend", "label": "Mend its people", "obeysOrder": true, "tagsQ": { "good": 900, "pure": 300 } },
+      { "id": "god-rain", "label": "Send rain", "obeysOrder": true, "tagsQ": { "good": 400, "spirit": 500 } },
+      { "id": "god-house", "label": "Lay out a house", "obeysOrder": true, "tagsQ": { "law": 500, "auth": 400 } },
+      { "id": "god-shrine", "label": "Lay out a shrine", "obeysOrder": true, "tagsQ": { "spirit": 900, "auth": 600 } },
+      { "id": "god-woo", "label": "Feed the people next door", "obeysOrder": true, "tagsQ": { "good": 500, "bold": 500, "xeno": -500 } },
+      { "id": "god-omen", "label": "Frighten the people next door", "obeysOrder": true, "tagsQ": { "war": 800, "might": 500, "good": -700 } },
+      { "id": "god-wait", "label": "Wait and gather prayer", "obeysOrder": true, "tagsQ": { "bold": -400 } }
   ],
   "situations": [
     { "id": "confronted", "label": "Confronted over a wrong", "description": "Someone one wronged comes to have it out; the one confronted answers for themselves.",
@@ -48,7 +57,12 @@
         { "id": "take-food", "worthQ": 600 }, { "id": "visit", "worthQ": 420 },
         { "id": "watch-store", "worthQ": 200 }, { "id": "confront", "worthQ": 440 }, { "id": "let-go", "worthQ": 380 }, { "id": "drive-off", "worthQ": 360 },
         { "id": "take-by-force", "worthQ": 520 },
-        { "id": "works", "worthQ": 520 }, { "id": "worship", "worthQ": 480 }
+        { "id": "works", "worthQ": 520 }, { "id": "worship", "worthQ": 480 }, { "id": "move-away", "worthQ": 760 }
+      ] },
+    { "id": "reign", "label": "What a god does next", "description": "A god that acts for itself looks over its village and the one next door.",
+      "options": [
+        { "id": "god-feed", "worthQ": 900 }, { "id": "god-mend", "worthQ": 700 }, { "id": "god-rain", "worthQ": 520 }, { "id": "god-house", "worthQ": 640 },
+        { "id": "god-shrine", "worthQ": 560 }, { "id": "god-woo", "worthQ": 480 }, { "id": "god-omen", "worthQ": 700 }, { "id": "god-wait", "worthQ": 240 }
       ] },
     { "id": "surplus", "label": "A full larder", "description": "The pantry holds more than the person needs while neighbours may go hungry.",
       "options": [ { "id": "share-food", "worthQ": 640 }, { "id": "keep-food", "worthQ": 300 } ] },

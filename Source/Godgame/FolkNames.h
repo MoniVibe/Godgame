@@ -36,6 +36,7 @@ FString FolkName(const FFolkRules& R,const FSettlement& V,int32 Id,bool WithId=t
 FString FolkHouse(const FFolkRules& R,const FSettlement& V,int32 Founder); // "Velkwick"
 // A memory in plain words, from its row's text: "{who}" is the one it is about, "{what}" its detail (the task they were
 // doing, the illness, what they found out). Words only; no rule reads them.
+FString FolkGod(const FFolkRules& R,int32 God); // a god's name in words (folk-gods.json)
 FString FolkRemembers(const FFolkRules& R,const FSettlement& V,const struct FFolkMemory& M,const TCHAR* Who=nullptr); // Who: words for {who} (default: the name)
 // The same memory from the other end, in the words of the one it is about ("fed Mira Velk #6602"); empty when the row has none.
 FString FolkRememberedBy(const FFolkRules& R,const FSettlement& V,const struct FFolkMemory& M,const TCHAR* Holder=nullptr);

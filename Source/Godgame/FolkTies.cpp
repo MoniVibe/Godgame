@@ -13,7 +13,7 @@ const TCHAR* TargetNames[]={TEXT("person"),TEXT("house"),TEXT("village"),TEXT("g
 static_assert(UE_ARRAY_COUNT(TargetNames)==int(ETieTarget::Count));
 const TCHAR* EventNames[]={TEXT("given"),TEXT("refused"),TEXT("taken"),TEXT("lesson"),TEXT("takenIn"),TEXT("partnered"),TEXT("born"),TEXT("shared"),TEXT("granary"),TEXT("act"),
     TEXT("bereaved"),TEXT("orphaned"),TEXT("injured"),TEXT("fellIll"),TEXT("recovered"),TEXT("unfed"),TEXT("discovered"),TEXT("parent"),TEXT("inherited"),TEXT("visited"),TEXT("declined"),
-    TEXT("foiled"),TEXT("madeGood"),TEXT("paidBack"),TEXT("rebuffed"),TEXT("forgave"),TEXT("drivenOff"),TEXT("forced"),TEXT("kinWronged"),TEXT("watched")};
+    TEXT("foiled"),TEXT("madeGood"),TEXT("paidBack"),TEXT("rebuffed"),TEXT("forgave"),TEXT("drivenOff"),TEXT("forced"),TEXT("kinWronged"),TEXT("watched"),TEXT("told"),TEXT("moved")};
 static_assert(UE_ARRAY_COUNT(EventNames)==int(ETieEvent::Count));
 const TCHAR* RoleNames[]={TEXT("doer"),TEXT("done")};
 const TCHAR* TowardNames[]={TEXT("other"),TEXT("house"),TEXT("village"),TEXT("god")};

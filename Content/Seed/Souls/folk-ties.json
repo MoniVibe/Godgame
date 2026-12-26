@@ -51,6 +51,9 @@
     { "id": "broken", "on": "act", "act": "break", "holder": "done", "toward": "god", "amount": -70, "need": "none", "low": 1.0, "axis": "spirit", "scale": 0.0 },
     { "id": "kindness", "on": "act", "act": "kindness", "holder": "done", "toward": "god", "amount": 35, "need": "none", "low": 1.0, "axis": "spirit", "scale": 0.8 },
     { "id": "cruelty", "on": "act", "act": "cruelty", "holder": "done", "toward": "god", "amount": -60, "need": "none", "low": 1.0, "axis": "spirit", "scale": 0.0 },
+    { "id": "saved", "on": "act", "act": "save", "holder": "done", "toward": "god", "amount": 480, "need": "none", "low": 1.0, "axis": "spirit", "scale": 0.4 },
+    { "id": "home-lost", "on": "act", "act": "home-lost", "holder": "done", "toward": "god", "amount": -380, "need": "none", "low": 1.0, "axis": "veng", "scale": 0.4 },
+    { "id": "bereft", "on": "act", "act": "bereft", "holder": "done", "toward": "god", "amount": -600, "need": "none", "low": 1.0, "axis": "veng", "scale": 0.4 },
     { "id": "hosted", "on": "visited", "holder": "done", "toward": "other", "amount": 70, "esteem": 0.15, "axis": "xeno", "scale": -0.4, "house": 0.0, "village": 0.05 },
     { "id": "visitor", "on": "visited", "holder": "doer", "toward": "other", "amount": 50, "axis": "good", "scale": 0.3, "house": 0.0, "village": 0.0 }
   ],

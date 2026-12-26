@@ -679,7 +679,7 @@ int FFolkNear::Named(const FFolkEvent& E,int32 Ids[2])
     Ids[0]=Ids[1]=0;
     auto Two=[&](int32 A,int32 B){Ids[0]=A;if(B&&B!=A){Ids[1]=B;return 2;}return 1;};
     switch(E.Kind){
-    case EFolkEvent::Act: return 0;                                   // Who is the act's log index; it touches the village
+    case EFolkEvent::Act: case EFolkEvent::Turned: return 0;                                   // Who is the act's log index; it touches the village
     case EFolkEvent::Bond: case EFolkEvent::Grudge: return Two(E.Who,TieKind(E.Whom)==ETieTarget::Person?TieId(E.Whom):0);
     case EFolkEvent::Inherited: return E.Who?Two(E.Who,E.Whom):Two(E.Whom,0); // heir and the dead; the granary is nobody
     case EFolkEvent::Birth: case EFolkEvent::Caught: case EFolkEvent::Lesson: case EFolkEvent::Given: case EFolkEvent::Refused:

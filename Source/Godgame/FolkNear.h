@@ -95,10 +95,11 @@ struct FFolkNearLaw
     int HappeningsShown=10;         // at most this many at once; the queue waits while that many show
     double HappeningGapSeconds=.4;  // real seconds between two marks leaving the queue (what is out of view leaves at once)
     float HappeningU=13;            // label text height, design units
-    static constexpr int EventKinds=int(EFolkEvent::Visited)+1;
+    static constexpr int EventKinds=int(EFolkEvent::Turned)+1;
     EFolkEvent HappeningOrder[EventKinds]{EFolkEvent::Death,EFolkEvent::Birth,EFolkEvent::Act,EFolkEvent::Taken,EFolkEvent::Paired,
         EFolkEvent::TakenIn,EFolkEvent::Inherited,EFolkEvent::Injured,EFolkEvent::Caught,EFolkEvent::Recovered,EFolkEvent::Given,
-        EFolkEvent::Refused,EFolkEvent::Discovery,EFolkEvent::Lesson,EFolkEvent::Grudge,EFolkEvent::Bond,EFolkEvent::Made,EFolkEvent::Visited};
+        EFolkEvent::Refused,EFolkEvent::Discovery,EFolkEvent::Lesson,EFolkEvent::Grudge,EFolkEvent::Bond,EFolkEvent::Made,EFolkEvent::Visited,
+        EFolkEvent::Turned,EFolkEvent::Left,EFolkEvent::Arrived};
     FColor HappeningInk{255,250,235};
     // Watching time pass: the village clock's rates, multiples of the planet's own day (a local day lasts RotationSeconds
     // at 1).
