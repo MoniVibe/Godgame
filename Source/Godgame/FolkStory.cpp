@@ -17,7 +17,7 @@ TArray<FString> Strings(const FRow& R,const FString& Key){TArray<FString> S;R->T
 FString Head(const FString& S){int I;return S.FindChar(':',I)?S.Left(I):S;}
 FString Tail(const FString& S){int I;return S.FindChar(':',I)?S.Mid(I+1):FString();}
 FString Fact(const FString& K,const FString& Who,const FString& X){return K+TEXT(":")+Who+TEXT(":")+X;}
-void Axes(FSoul& S,const FRow& Q,int Spread,FRandomStream& Dice,bool Add=false)
+void Axes(FSoul& S,const FRow& Q,int Spread,const FRandomStream& Dice,bool Add=false)
 {
     if(!Q)return;
     for(auto& P:Q->Values){
@@ -85,25 +85,31 @@ struct FReader
     bool Patch(FRow R,const FRow& Set,const FString& Id){
         if(!Set||Set->Values.Num()!=1)return Fail(Id,TEXT("set"),TEXT("expected one path"));
         const auto& P=*Set->Values.CreateConstIterator();
+        if(P.Value->Type==EJson::Array||P.Value->Type==EJson::Object||P.Value->Type==EJson::Null)return Fail(Id,FString(P.Key),TEXT("expected one leaf"));
+        FRow Container=R;
         TArray<FString> Path;FString(P.Key).ParseIntoArray(Path,TEXT("."),false);
         if(Path.IsEmpty()||!TArray<FString>{TEXT("villages"),TEXT("cast"),TEXT("knows"),TEXT("places"),TEXT("things"),TEXT("seats")}.Contains(Path[0]))return Fail(Id,FString(P.Key),TEXT("only day zero fields"));
         FValue V=MakeShared<FJsonValueObject>(R);
         for(int I=0;I<Path.Num();I++){
             const FString& K=Path[I];FValue* Next=nullptr;
-            if(V->Type==EJson::Object)Next=V->AsObject()->Values.Find(FStringView(K));
+            if(V->Type==EJson::Object){Container=V->AsObject();Next=Container->Values.Find(FStringView(K));}
             if(V->Type==EJson::Array&&K.IsNumeric()){
                 auto& A=V->AsArray();int J=FCString::Atoi(*K);
                 if(A.IsValidIndex(J)){
                     if(I+1==Path.Num()){
+                        if(A[J]->Type!=P.Value->Type)return Fail(Id,K,TEXT("expected same leaf type"));
                         TArray<FValue> Copy=A;Copy[J]=P.Value;
-                        if(I<1||!R->HasField(Path[I-1]))return Fail(Id,FString(P.Key),TEXT("replace the list"));
-                        R->SetArrayField(Path[I-1],Copy);return true;
+                        if(I<1||!Container->HasField(Path[I-1]))return Fail(Id,FString(P.Key),TEXT("replace the list"));
+                        Container->SetArrayField(Path[I-1],Copy);return true;
                     }
                     V=A[J];continue;
                 }
             }
             if(!Next)return Fail(Id,FString(P.Key),TEXT("path not found"));
-            if(I+1==Path.Num())*Next=P.Value;
+            if(I+1==Path.Num()){
+                if((*Next)->Type!=P.Value->Type)return Fail(Id,K,TEXT("expected same leaf type"));
+                *Next=P.Value;
+            }
             else V=*Next;
         }
         return true;
@@ -139,22 +145,34 @@ bool FStoryBook::Load(const FFolkRules& R,const FString& File,const FString& Tex
         TArray<FRow> Entries;if(!L.Rows(S,TEXT("options"),TEXT("id:s worthQ:i"),Entries))return false;
         for(auto& O:Entries){
             FString Id=Str(O,TEXT("id"));
-            if(!Id.RemoveFromStart(TEXT("story-"))||Worth.Contains(Id)||Num(O,TEXT("worthQ"))>1000)return L.Fail(Id,TEXT("worthQ"),TEXT("bad or duplicate choice"));
+            if(!Id.RemoveFromStart(TEXT("story-"))||(Worth.Contains(Id)&&Worth[Id]!=Num(O,TEXT("worthQ")))||Num(O,TEXT("worthQ"))>1000)return L.Fail(Id,TEXT("worthQ"),TEXT("bad or duplicate choice"));
             Worth.Add(Id,Num(O,TEXT("worthQ")));
         }
     }
     Policy=R.Policy;
     if(!Policy.AddCatalog(Raw,Problem)||Policy.Options.Num()>256)return L.Fail(TEXT("catalogue"),TEXT("options"),Problem.IsEmpty()?TEXT("too many options"):Problem);
-    for(auto& O:Options)if(!Worth.Contains(Str(O,TEXT("id")).RightChop(6))||!Flag(O,TEXT("obeysOrder")))return L.Fail(Str(O,TEXT("id")),TEXT("options"),TEXT("missing situation or blocked move"));
-    for(auto K:{TEXT("accept"),TEXT("refuse"),TEXT("price"),TEXT("agree"),TEXT("decline"),TEXT("ask"),TEXT("pay"),TEXT("ask-around"),TEXT("lie"),TEXT("tell"),TEXT("withhold"),TEXT("threaten"),TEXT("expose"),TEXT("abduct"),TEXT("go"),TEXT("send"),TEXT("make"),TEXT("use"),TEXT("keep"),TEXT("steal"),TEXT("attack"),TEXT("rescue"),TEXT("wait"),TEXT("search"),TEXT("bury"),TEXT("content"),TEXT("serve"),TEXT("govern"),TEXT("aid"),TEXT("levy"),TEXT("share"),TEXT("found"),TEXT("failed"),TEXT("raid"),TEXT("wounded"),TEXT("deliver"),TEXT("broken"),TEXT("captive"),TEXT("release"),TEXT("discover"),TEXT("cure"),TEXT("died"),TEXT("wrong"),TEXT("oust"),TEXT("heard")})
+    for(auto& O:Options){
+        FString Op=Str(O,TEXT("id"));
+        if(!Op.RemoveFromStart(TEXT("story-"))||!Flag(O,TEXT("obeysOrder")))return L.Fail(Op,TEXT("options"),TEXT("bad id or blocked move"));
+        if(!Worth.Contains(Op))Worth.Add(Op,0); // occurrence words have no situation or worth
+    }
+    for(auto U:{ECheckUse::Study,ECheckUse::Judge,ECheckUse::Notice,ECheckUse::Persuade,ECheckUse::Fight,ECheckUse::Take,ECheckUse::Make,ECheckUse::Force})
+        if(!R.Checks.Find(U))return L.Fail(TEXT("catalogue"),TEXT("checks"),FFolkChecks::UseName(U));
+    for(auto K:{TEXT("accept"),TEXT("refuse"),TEXT("price"),TEXT("agree"),TEXT("decline"),TEXT("ask"),TEXT("pay"),TEXT("ask-around"),TEXT("lie"),TEXT("tell"),TEXT("withhold"),TEXT("threaten"),TEXT("expose"),TEXT("abduct"),TEXT("go"),TEXT("send"),TEXT("make"),TEXT("use"),TEXT("keep"),TEXT("steal"),TEXT("attack"),TEXT("rescue"),TEXT("wait"),TEXT("search"),TEXT("bury"),TEXT("content"),TEXT("serve"),TEXT("govern"),TEXT("aid"),TEXT("levy"),TEXT("share"),TEXT("found"),TEXT("failed"),TEXT("raid"),TEXT("wounded"),TEXT("deliver"),TEXT("broken"),TEXT("captive"),TEXT("release"),TEXT("discover"),TEXT("cure"),TEXT("died"),TEXT("wrong"),TEXT("oust"),TEXT("heard"),TEXT("obey"),TEXT("object"),TEXT("ignorant"),TEXT("absent"),TEXT("dispatch"),TEXT("aid-raid"),TEXT("stay"),TEXT("earn"),TEXT("abstain")})
         if(!Worth.Contains(K))return L.Fail(TEXT("catalogue"),K,TEXT("missing option"));
     L.File=TEXT("story-rules.json");
     FFileHelper::LoadFileToString(Raw,*(Folder()/L.File));Rules=Read(Raw);
-    if(!L.Shape(Rules,TEXT("root"),TEXT("members:p salt:i thinkDays:p journeyDays:p makeDays:p rulingDays:p noticeDC:p inspectDC:p searchDC:p raidHelp:i priceCoins:p richCoins:p trustQ:i regardWorthQ:i holdWorthQ:i payWorthQ:i retryWorthQ:i rationUnits:p attempts:p tags:a crafts:a things:a natures:a ways:a wants:a deeds:o"))
+    if(!L.Shape(Rules,TEXT("root"),TEXT("members:p salt:i thinkDays:p journeyDays:p makeDays:p rulingDays:p noticeDC:p inspectDC:p searchDC:p raidHelp:i priceCoins:p richCoins:p trustQ:i regardWorthQ:i holdWorthQ:i payWorthQ:i retryWorthQ:i rationUnits:p attempts:p choiceTrials:p floorPerMillion:p ceilingPerMillion:p whyCount:p priceWorthQ:p needWorthQ:p trustStepQ:p noticeMoveDC:p seatFeeCoins:i pressureQ:p persuade:l tags:a crafts:a things:a natures:a ways:a wants:a deeds:o"))
        ||!L.Index(Rules,TEXT("tags"),TEXT("id:s label:s part:s? wear:p? wearPerDay:p? master:b? pushQ:o? secret:b?"),Tags)
        ||!L.Index(Rules,TEXT("crafts"),TEXT("id:s label:s"),Crafts)||!L.Index(Rules,TEXT("things"),TEXT("id:s label:s"),Things)
        ||!L.Index(Rules,TEXT("natures"),TEXT("id:s option:s tags:l"),Natures)||!L.Index(Rules,TEXT("ways"),TEXT("id:s needs:l"),Ways)
        ||!L.Rows(Rules,TEXT("wants"),TEXT("id:s when:s target:s goal:s"),Wants))return false;
+    for(auto& S:Strings(Rules,TEXT("persuade"))){
+        if(!Worth.Contains(S))return L.Fail(TEXT("root"),TEXT("persuade"),S);
+        Persuade.Add(S);
+    }
+    if(Law(TEXT("members"))>MAX_int16||Law(TEXT("attempts"))>100||Law(TEXT("regardWorthQ"))>1000||Law(TEXT("floorPerMillion"))>=Law(TEXT("ceilingPerMillion")))
+        return L.Fail(TEXT("root"),TEXT("limits"),TEXT("bad range"));
     for(auto& P:Object(Rules,TEXT("deeds"))->Values)if(!Worth.Contains(FString(P.Key))||!L.Whole(P.Value,-1000,1000))return L.Fail(TEXT("deeds"),FString(P.Key),TEXT("bad option or tie delta"));
     for(auto& P:Tags){
         auto T=P.Value;if(!L.Weights(T,TEXT("pushQ")))return false;
@@ -199,8 +217,8 @@ bool FStoryBook::Load(const FFolkRules& R,const FString& File,const FString& Tex
         if(Key==TEXT("as-written")||!L.Patch(Key==Variant?Sheet:Read(Text),Object(V,TEXT("set")),Key))return L.Fail(Key,TEXT("set"),TEXT("reserved variant"));
     }
     if(!Variant.IsEmpty()&&Variant!=TEXT("as-written")&&!Variants.ContainsByPredicate([&](auto V){return Str(V,TEXT("id"))==Variant;}))return L.Fail(Variant,TEXT("id"),TEXT("unknown variant"));
-    if(!L.Rows(Sheet,TEXT("villages"),TEXT("id:s granary:i"),Towns)||!L.Rows(Sheet,TEXT("cast"),TEXT("id:s label:s village:s adult:b? sex:i? parent:b? childOf:s? twin:s? stat:s? soulQ:o? spreadQ:i? tags:l? crafts:l? purse:i? regard:o?"),Cast)
-        ||!L.Rows(Sheet,TEXT("things"),TEXT("id:s at:s? owner:s?"),Stock)||!L.Index(Sheet,TEXT("places"),TEXT("id:s dc:p"),Places)
+    if(!L.Rows(Sheet,TEXT("villages"),TEXT("id:s granary:i"),Towns)||!L.Rows(Sheet,TEXT("cast"),TEXT("id:s label:s village:s adult:b? sex:i? parent:b? childOf:s? twin:s? sibling:s? stat:s? soulQ:o? spreadQ:i? tags:l? crafts:l? purse:i? regard:o?"),Cast)
+        ||!L.Rows(Sheet,TEXT("things"),TEXT("id:s where:s?"),Stock)||!L.Index(Sheet,TEXT("places"),TEXT("id:s dc:p"),Places)
         ||!L.Index(Sheet,TEXT("seats"),TEXT("id:s label:s holders:l name:s"),Seats)||!L.Rows(Sheet,TEXT("knows"),TEXT("who:l fact:s yes:b?"),Knows,false)
         ||!L.Rows(Sheet,TEXT("outcomes"),TEXT("id:s label:s all:l"),Outcomes))return false;
     if(Towns.IsEmpty()||Towns.Num()>2||Cast.IsEmpty()||Outcomes.IsEmpty()||!Strings(Outcomes.Last(),TEXT("all")).IsEmpty())return L.Fail(TEXT("root"),TEXT("rows"),TEXT("need 1-2 villages, cast and a fallback outcome"));
@@ -208,7 +226,7 @@ bool FStoryBook::Load(const FFolkRules& R,const FString& File,const FString& Tex
     for(auto A:Cast){
         auto Id=Str(A,TEXT("id"));
         if(!Villages.Contains(Str(A,TEXT("village")))||Id.Contains(TEXT(":"))||Id==TEXT("*"))return L.Fail(Id,TEXT("village"),TEXT("bad role or village"));
-        for(auto K:{TEXT("childOf"),TEXT("twin")})if(A->HasField(K)&&!Roles.Contains(Str(A,K)))return L.Fail(Id,K,TEXT("expected earlier role"));
+        for(auto K:{TEXT("childOf"),TEXT("twin"),TEXT("sibling")})if(A->HasField(K)&&!Roles.Contains(Str(A,K)))return L.Fail(Id,K,TEXT("expected earlier role"));
         if(Num(A,TEXT("sex"))>1||Num(A,TEXT("spreadQ"))>1000||!L.Weights(A,TEXT("soulQ")))return L.Fail(Id,TEXT("sex/spreadQ"),TEXT("out of range"));
         if(A->HasField(TEXT("stat"))&&!R.Sheet.Stats.ContainsByPredicate([&](auto& X){return X.Id==Str(A,TEXT("stat"));}))return L.Fail(Id,TEXT("stat"),TEXT("unknown"));
         for(auto K:Strings(A,TEXT("tags")))if(!Tags.Contains(K))return L.Fail(Id,TEXT("tags"),K);
@@ -223,16 +241,17 @@ bool FStoryBook::Load(const FFolkRules& R,const FString& File,const FString& Tex
     }
     for(auto O:Stock){
         auto K=Str(O,TEXT("id"));
-        if(!Things.Contains(K)||(O->HasField(TEXT("at"))&&(!Places.Contains(Str(O,TEXT("at")))||O->HasField(TEXT("owner"))))||
-            (O->HasField(TEXT("owner"))&&!Roles.Contains(Str(O,TEXT("owner")))))return L.Fail(K,TEXT("owner"),TEXT("unknown thing, owner or place"));
+        FString At=Str(O,TEXT("where"));
+        if(!Things.Contains(K)||(!At.IsEmpty()&&(Places.Contains(At)==Roles.Contains(At))))return L.Fail(K,TEXT("where"),TEXT("unknown thing or ambiguous location"));
     }
-    auto ValidFact=[&](FString F){
+    TFunction<bool(FString)> ValidFact=[&](FString F){
         TArray<FString> X;F.ParseIntoArray(X,TEXT(":"),false);
         if(X.Num()<2)return false;
         if(X[0]==TEXT("shared"))return X.Num()==2&&Seats.Contains(X[1]);
         if(X[0]==TEXT("at"))return X.Num()==3&&Things.Contains(X[1])&&Places.Contains(X[2]);
         if(X[0]==TEXT("nature"))return X.Num()==3&&Things.Contains(X[1])&&Natures.Contains(X[2]);
         if(!Roles.Contains(X[1]))return false;
+        if(X[0]==TEXT("knows"))return X.Num()>=4&&X[2]!=TEXT("knows")&&ValidFact(Tail(Tail(F)));
         if(X[0]==TEXT("dead")||X[0]==TEXT("rich"))return X.Num()==2;
         if(X[0]==TEXT("did"))return X.Num()==4&&Worth.Contains(X[2])&&Roles.Contains(X[3]);
         return X.Num()==3&&((X[0]==TEXT("tag")&&Tags.Contains(X[2]))||(X[0]==TEXT("craft")&&Crafts.Contains(X[2]))||
@@ -240,7 +259,7 @@ bool FStoryBook::Load(const FFolkRules& R,const FString& File,const FString& Tex
     };
     for(auto O:Knows){
         if(!ValidFact(Str(O,TEXT("fact"))))return L.Fail(TEXT("knows"),TEXT("fact"),Str(O,TEXT("fact")));
-        for(auto S:Strings(O,TEXT("who")))if(S!=TEXT("*")&&!Roles.Contains(S))return L.Fail(TEXT("knows"),TEXT("who"),S);
+        for(auto S:Strings(O,TEXT("who")))if(S!=TEXT("*")&&S!=TEXT("-")&&!Roles.Contains(S))return L.Fail(TEXT("knows"),TEXT("who"),S);
     }
     for(auto O:Outcomes)for(auto F:Strings(O,TEXT("all"))){
         F.RemoveFromStart(TEXT("!"));if(!ValidFact(F))return L.Fail(Str(O,TEXT("id")),TEXT("all"),F);
@@ -277,8 +296,10 @@ bool FFolkStory::True(const FString& F) const
     if(K==TEXT("nature"))return Items.Contains(Who)&&Items[Who].Nature==X;
     if(K==TEXT("did"))return Beats.ContainsByPredicate([&](auto& E){return E.Actor==A&&E.Verb==Head(X)&&E.Other==Role(Tail(X));});
     if(A<0)return false;
+    if(K==TEXT("home"))return People[A].Alive()&&Book.Villages[People[A].Village]==X;
     if(K==TEXT("dead"))return !People[A].Alive();
     if(!People[A].Alive())return false;
+    if(K==TEXT("knows"))return Believes(A,X);
     if(K==TEXT("rich"))return People[A].Coins>=Book.Law(TEXT("richCoins"));
     if(K==TEXT("craft"))return Strings(Book.Cast[A],TEXT("crafts")).Contains(X);
     if(K==TEXT("tag"))return People[A].Tags.Contains(X);
@@ -292,6 +313,7 @@ bool FFolkStory::Believes(int A,const FString& F) const
 void FFolkStory::Learn(int A,const FString& F,bool Yes,int Source,int Cause)
 {
     auto& P=People[A];
+    if(Yes&&Head(F)==TEXT("at")&&Items[Head(Tail(F))].Owner==A)return;
     if(Yes!=True(F)&&(!P.Beliefs.Contains(F)||Believes(A,F)!=Yes))FalseBeliefs++;
     P.Beliefs.Add(F,{Yes,Source,Map.Day,Cause});
 }
@@ -307,6 +329,7 @@ bool FFolkStory::Cast(FString& Error)
         auto& V=Map.Villages[I];
         FFolkMap::FHereScope Scope(V,nullptr);
         int Parent=Role(Str(Row,TEXT("childOf"))),Twin=Role(Str(Row,TEXT("twin")));
+        const int Kin=Twin>=0?Twin:Role(Str(Row,TEXT("sibling")));
         int Stat=Map.Catalogue().Sheet.Stats.IndexOfByPredicate([&](auto& X){return X.Id==Str(Row,TEXT("stat"));});
         int Best=-1,Points=-1;
         for(int S=0;S<V.Folk.Num();S++){
@@ -314,31 +337,48 @@ bool FFolkStory::Cast(FString& Error)
             if(!F.Alive()||People.ContainsByPredicate([&](auto& P){return P.Id==F.Life.Id;})||
                 (Row->HasField(TEXT("adult"))&&Map.Adult(F)!=Flag(Row,TEXT("adult")))||(Row->HasField(TEXT("sex"))&&F.Sex!=Num(Row,TEXT("sex")))||
                 (Flag(Row,TEXT("parent"))&&F.Child<0)||(Parent>=0&&F.Life.Parent!=People[Parent].Id&&F.Father!=People[Parent].Id))continue;
+            if(Kin>=0){
+                if(People[Kin].Village!=I||F.Partner==People[Kin].Slot||F.Life.Parent||F.Father)continue;
+                auto Candidate=F;
+                if(Twin>=0)Candidate.Life.Born=Folk(Twin).Life.Born;
+                if(Row->HasField(TEXT("adult"))&&Map.Adult(Candidate)!=Flag(Row,TEXT("adult")))continue;
+            }
             int Q=Stat<0?0:FolkStatPoints(Map,F,Stat);
             if(Q>Points){Points=Q;Best=S;}
         }
         if(Best<0){Error=Str(Book.Sheet,TEXT("id"))+TEXT(": ")+Id(A)+TEXT(": cast: no suitable resident");return false;}
         auto& P=People.AddDefaulted_GetRef();auto& F=V.Folk[Best];
         P.Id=F.Life.Id;P.Village=I;P.Slot=Best;P.Coins=Num(Row,TEXT("purse"));
-        if(Twin>=0){
-            auto& T=Folk(Twin);
-            F.House=T.House;F.Life.Born=T.Life.Born;F.Life.Parent=T.Life.Parent;F.Father=T.Father;F.Mother=T.Mother;F.Sire=T.Sire;
+        if(Kin>=0){
+            auto& T=Folk(Kin);
+            auto Abroad=[&](uint8 Sex){
+                FFolkDeath D;
+                D.Id=Map.Next++;D.House=T.House;D.Sex=Sex;D.Kind=T.Kind;
+                D.Born=FMath::Min(T.Life.Born,F.Life.Born)-Map.Years(FolkLaw.AdultYears);
+                V.Abroad.Add(D);return D.Id;
+            };
+            if(!T.Life.Parent)T.Life.Parent=Abroad(1);
+            if(!T.Father)T.Father=Abroad(0);
+            F.House=T.House;F.Life.Parent=T.Life.Parent;F.Father=T.Father;F.Mother=T.Mother;F.Sire=T.Sire;
+            if(Twin>=0)F.Life.Born=T.Life.Born;
             V.RoofStale=true;
         }
+        P.Adult=Map.Adult(F);
         Axes(F.Soul,Object(Row,TEXT("soulQ")),Num(Row,TEXT("spreadQ")),Dice(A));F.Born=F.Soul;
         P.Name=FolkName(Map.Catalogue(),V,P.Id,false);P.Soul=FolkSoulWords(F.Soul);
-        for(auto T:Strings(Row,TEXT("tags")))P.Tags.Add(T,A);
+        for(auto T:Strings(Row,TEXT("tags")))Tag(A,T,A,true,-1);
     }
     for(auto& X:Book.Things)Items.Add(X.Key,FStoryItem{});
     for(auto& Value:Book.Sheet->GetArrayField(TEXT("things"))){
-        auto O=Value->AsObject();auto& X=Items[Str(O,TEXT("id"))];X.Owner=Role(Str(O,TEXT("owner")));X.Place=Str(O,TEXT("at"));
+        auto O=Value->AsObject();auto& X=Items[Str(O,TEXT("id"))];X.Owner=Role(Str(O,TEXT("where")));if(X.Owner<0)X.Place=Str(O,TEXT("where"));
     }
     for(int A=0;A<People.Num();A++){
         auto Row=Book.Cast[A];auto& P=People[A];
         FFolkMap::FHereScope Scope(Village(A),nullptr);
         if(auto T=Object(Row,TEXT("regard")))for(auto& E:T->Values){
-            int B=Role(FString(E.Key));if(A!=B)Map.Tie(Village(A),P.Slot,People[B].Id,E.Value->AsNumber());
+            int B=Role(FString(E.Key));if(A!=B)Map.Tie(Village(A),P.Slot,People[B].Id,E.Value->AsNumber(),P.Village==People[B].Village?People[B].Slot:-1);
         }
+        for(int B=0;B<People.Num();B++)Learn(A,Fact(TEXT("home"),Id(B),Book.Villages[People[B].Village]));
         for(auto& E:P.Tags)Learn(A,Fact(TEXT("tag"),Id(A),E.Key));
         for(auto& K:Strings(Row,TEXT("crafts")))Learn(A,Fact(TEXT("craft"),Id(A),K));
         for(auto& X:Items)if(X.Value.Owner==A)Learn(A,Fact(TEXT("has"),Id(A),X.Key));
@@ -349,6 +389,7 @@ bool FFolkStory::Cast(FString& Error)
         auto O=Value->AsObject();auto List=Strings(O,TEXT("who"));
         for(int A=0;A<People.Num();A++)if(List.Contains(Id(A))||List.Contains(TEXT("*")))Learn(A,Str(O,TEXT("fact")),!O->HasField(TEXT("yes"))||Flag(O,TEXT("yes")));
     }
+    for(auto& X:Items)if(X.Value.Owner>=0)Learn(X.Value.Owner,Fact(TEXT("has"),Id(X.Value.Owner),X.Key));
     return Map.Valid();
 }
 
@@ -358,7 +399,7 @@ TArray<FStoryWant> FFolkStory::Wants(int A) const
     for(auto W:Book.Wants){
         FString When=Str(W,TEXT("when")),Target=Str(W,TEXT("target")),Goal=Str(W,TEXT("goal")),Verb=Str(W,TEXT("id"));
         for(int B=0;B<People.Num();B++){
-            if(!People[B].Alive()||(Target==TEXT("self"))!=(A==B))continue;
+            if(Believes(A,TEXT("dead:")+Id(B))||(Target==TEXT("self"))!=(A==B))continue;
             if(Target==TEXT("dear")&&Regard(A,B)<Book.Law(TEXT("trustQ")))continue;
             if(Target==TEXT("enemy")&&Regard(A,B)>-Book.Law(TEXT("trustQ")))continue;
             FString F;
@@ -366,7 +407,7 @@ TArray<FStoryWant> FFolkStory::Wants(int A) const
             if(When==TEXT("poor")&&!Believes(A,TEXT("rich:")+Id(A)))F=TEXT("rich:")+Id(A);
             if(When==TEXT("shared"))for(auto& S:Book.Seats)if(Believes(A,TEXT("shared:")+S.Key)){F=TEXT("shared:")+S.Key;Goal=Head(Goal)+TEXT(":")+S.Key;break;}
             if(When==TEXT("held"))for(auto& S:Book.Roles)if(Believes(A,Fact(TEXT("held"),Id(B),S))){F=Fact(TEXT("held"),Id(B),S);break;}
-            if(When==TEXT("secret"))for(auto& T:Book.Tags)if(Flag(T.Value,TEXT("secret"))&&Believes(A,Fact(TEXT("tag"),Id(A),T.Key))){F=Fact(TEXT("tag"),Id(A),T.Key);Goal=Head(Goal)+TEXT(":")+T.Key;break;}
+            if(When==TEXT("secret"))for(auto& T:Book.Tags)if(!People[A].Exposed.Contains(T.Key)&&Flag(T.Value,TEXT("secret"))&&Believes(A,Fact(TEXT("tag"),Id(A),T.Key))){F=Fact(TEXT("tag"),Id(A),T.Key);Goal=Head(Goal)+TEXT(":")+T.Key;break;}
             if(When==TEXT("wrong"))for(auto& P:People[A].Beliefs)if(P.Value.Yes&&P.Key.StartsWith(TEXT("did:")+Id(B)+TEXT(":"))&&P.Key.EndsWith(TEXT(":")+Id(A))&&Num(Object(Book.Rules,TEXT("deeds")),Head(Tail(Tail(P.Key))))<0){F=P.Key;break;}
             if(F.IsEmpty()||(When!=TEXT("poor")&&!Believes(A,F)))continue;
             Out.Add({Goal,Verb,B,People[A].Beliefs.FindRef(F).Cause,Book.Worth[Verb]});break;
@@ -393,7 +434,7 @@ FStoryNeed FFolkStory::Need(int A,const FStoryWant& Want) const
             const FString Item=Tail(N);
             if(Head(N)==TEXT("craft")){
                 if(Believes(A,Fact(TEXT("craft"),Id(A),Item)))continue;
-                for(auto& S:Book.Roles)if(Believes(A,Fact(TEXT("craft"),S,Item))&&People[Role(S)].Alive())
+                for(auto& S:Book.Roles)if(Believes(A,Fact(TEXT("craft"),S,Item))&&!Believes(A,TEXT("dead:")+S))
                     return {TEXT("hire"),X,Fact(TEXT("craft"),S,Item),Role(S)};
                 return {TEXT("seek"),Item};
             }
@@ -410,5 +451,650 @@ void FFolkStory::Advance()
     if(People.IsEmpty())return;
     Locate();
     for(int I=0;I<Streams.Num();I++)Streams[I].Initialize(int32((Map.Villages[I].Key+uint32(Map.Day)*0x9e3779b9u)^0x53544f52u));
+    for(int A=0;A<People.Num();A++){
+        auto& P=People[A];
+        if(P.Alive()){
+            for(auto& E:P.Tags){
+                auto T=Book.Tags[E.Key];
+                if(!T->HasField(TEXT("part")))continue;
+                FFolkMap::FHereScope Scope(Village(A),nullptr);
+                const auto& Plan=Map.Catalogue().Body.Plans[Map.Plan(Folk(A))];
+                int Part=Plan.Parts.IndexOfByPredicate([&](auto& X){return X.Id==Str(T,TEXT("part"));});
+                P.Wear.FindOrAdd(E.Key)+=Num(T,TEXT("wearPerDay"));
+                if(Map.Hurt(Village(A),P.Slot,{0,0,uint8(Part),EMark::Wear,uint8(Num(T,TEXT("wearPerDay")))},EDeath::Wear)){P.Slot=-1;Death(A,true);break;}
+            }
+        }
+        if(!P.Alive())Death(A,false);
+    }
+    Observe();Rule();
+    for(int A=0;A<People.Num();A++)if(People[A].Alive()&&People[A].Captor<0&&Map.Adult(Folk(A))&&!Map.Unable(Folk(A))&&Map.Day>=People[A].Next&&!Busy(A))Think(A);
+    Work();Observe();Tell();
+}
+FCheckResult FFolkStory::Check(int A,ECheckUse Use,int B,int Dc,int Bonus)
+{
+    auto& C=Map.Catalogue().Checks;
+    auto& Row=*C.Find(Use);
+    auto Mod=[&](int W,const FCheckRow& X){
+        FFolkMap::FHereScope Scope(Village(W),nullptr);
+        return Map.Mod(Village(W),Folk(W),X);
+    };
+    int M=Mod(A,Row)+Bonus;
+    if(B>=0)return C.Opposed(M,Mod(B,C.Rows[Row.Against]),Dice(A));
+    return C.Roll(M,Dc<0?Row.Dc:Dc,Dice(A));
+}
+FSoul FFolkStory::Mind(int A) const
+{
+    FSoul S=Folk(A).Soul;
+    for(auto& T:People[A].Tags){
+        if(Flag(Book.Tags[T.Key],TEXT("master"))&&People[T.Value].Alive())return Folk(T.Value).Soul;
+        auto& Stream=Streams[People[A].Village];
+        Axes(S,Object(Book.Tags[T.Key],TEXT("pushQ")),0,Stream,true);
+    }
+    return S;
+}
+int FFolkStory::Sway(int A)
+{
+    return Map.Catalogue().Checks.Find(ECheckUse::Persuade)->Of(Check(A,ECheckUse::Persuade).Degree).Sway;
+}
+FStoryPick FFolkStory::Pick(int A,const TArray<TPair<FString,int>>& Options,const FString& Reason,int SwayQ)
+{
+    TArray<FSoulChoice,TInlineAllocator<8>> Choices;
+    for(auto& P:Options){
+        int Error=0;
+        if(Options.Num()>1){
+            auto J=Check(A,ECheckUse::Judge);
+            Error=Map.Catalogue().Checks.Find(ECheckUse::Judge)->Of(J.Degree).Error*(J.Die&1?1:-1);
+        }
+        Choices.Add({Book.Policy.Find(TEXT("story-")+P.Key),FMath::Clamp(Book.Worth[P.Key]+P.Value+Error+(Book.Persuade.Contains(P.Key)?SwayQ:0),0,Book.Policy.Scale)});
+    }
+    FSoul S=Mind(A);
+    FStoryPick V;
+    static_cast<FSoulVerdict&>(V)=Book.Policy.Evaluate(S,Choices);
+    check(V.HasPick);
+    if(Book.Policy.Evaluate(Folk(A).Soul,Choices).Pick.Option!=V.Pick.Option)Redirected++;
+    V.Pole=V.HasRunnerUp?Reason:TEXT("only choice");
+    int Biggest=0;
+    if(V.HasRunnerUp)for(int I=0;I<SoulAxes;I++){
+        int D=V.Pick.Terms[I]-V.RunnerUp.Terms[I];
+        if(D<=Biggest)continue;
+        FSoul Neutral=S;Neutral.Q[I]=0;
+        if(Book.Policy.Evaluate(Neutral,Choices).Pick.Option==V.Pick.Option)continue;
+        Biggest=D;V.Axis=Book.Axes[I];V.Pole=(S.Q[I]>0?Book.Positive:Book.Negative)[I];
+    }
+    return V;
+}
+FString FFolkStory::Verb(const FSoulVerdict& V) const{return Book.Policy.Options[V.Pick.Option].Id.RightChop(6);}
+int FFolkStory::Beat(int A,const FString& V,int B,const FString& Item,int Cause,const FStoryPick* Choice,bool False)
+{
+    const auto& O=Book.Policy.Options[Book.Policy.Find(TEXT("story-")+V)];
+    int N=Beats.Num();
+    auto& E=Beats.AddDefaulted_GetRef();
+    E.Day=Map.Day;E.Actor=A;E.Other=B;E.Cause=Cause;E.Verb=V;E.Item=Item;E.Open=!Flag(O.Data,TEXT("hidden"));E.False=False;
+    E.Text=People[A].Name+TEXT(" ")+O.Label.Replace(TEXT("{item}"),*Book.Label(Item)).Replace(TEXT("{other}"),*People[B].Name)+TEXT(".");
+    if(Choice){
+        E.Choice=true;E.Margin=Choice->Margin;
+        E.Axis=Choice->Axis;E.Pole=Choice->Pole;
+    }
+    return N;
+}
+void FFolkStory::MoveTie(int A,int B,const FString& V)
+{
+    if(A==B||!People[B].Alive())return;
+    FFolkMap::FHereScope Scope(Village(B),nullptr);
+    Map.Tie(Village(B),People[B].Slot,People[A].Id,Num(Object(Book.Rules,TEXT("deeds")),V));
+}
+void FFolkStory::Tag(int A,const FString& K,int Source,bool On,int Cause)
+{
+    auto T=Book.Tags[K];auto& P=People[A];auto& V=Village(A);
+    if(On){
+        P.Tags.Add(K,Source);
+
+    }else P.Tags.Remove(K);
+    FString F=Fact(TEXT("tag"),Id(A),K);
+    Learn(A,F,On,-1,Cause);
+    if(Cause>=0){
+        Evidence.Add(F,Cause);
+    }
+    if(!T->HasField(TEXT("part")))return;
+    FFolkMap::FHereScope Scope(V,nullptr);
+    const auto& Plan=Map.Catalogue().Body.Plans[Map.Plan(Folk(A))];
+    int Part=Plan.Parts.IndexOfByPredicate([&](auto& X){return X.Id==Str(T,TEXT("part"));});
+    if(On){
+        P.Wear.Add(K,Num(T,TEXT("wear")));
+        if(Map.Hurt(V,P.Slot,{0,0,uint8(Part),EMark::Wear,uint8(P.Wear[K])},EDeath::Wear)){P.Slot=-1;Death(A,true);}
+    }
+    else{
+        for(int I=0;I<V.Marks.Num();I++){
+            auto& M=V.Marks[I];
+            if(M.Who!=P.Id||M.Part!=Part||M.Kind!=EMark::Wear)continue;
+            if(M.Severity<=P.Wear.FindRef(K))V.Marks.RemoveAt(I);
+            else M.Severity-=P.Wear[K];
+            break;
+        }
+        P.Wear.Remove(K);
+        Map.Refresh(V,P.Slot);
+    }
+}
+void FFolkStory::Give(int A,const FString& K,int Cause)
+{
+    auto& X=Items[K];int Old=X.Owner;
+    X.Owner=A;X.Place.Reset();X.Cause=Cause;
+    if(Old>=0&&Old!=A)Learn(Old,Fact(TEXT("has"),Id(Old),K),false,-1,Cause);
+    FString F=Fact(TEXT("has"),Id(A),K);
+    Learn(A,F,true,-1,Cause);Evidence.Add(F,Cause);
+}
+void FFolkStory::Harm(int A,int Cause)
+{
+    FFolkMap::FHereScope Scope(Village(A),nullptr);
+    Map.Injure(Village(A),People[A].Slot,Map.Adult(Folk(A)),Dice(A),Map.Catalogue().Checks.Find(ECheckUse::Fight)->Injury);
+    People[A].HarmCause=Cause;
+    Consequences.Add(Cause);
+    if(!Folk(A).Alive()){People[A].Slot=-1;Death(A,false);}
+}
+int FFolkStory::Child(int A) const
+{
+    for(int B=0;B<People.Num();B++)if(People[B].Alive()&&(Folk(B).Life.Parent==People[A].Id||Folk(B).Father==People[A].Id))return B;
+    return -1;
+}
+FString FFolkStory::Hold(int A,int B) const
+{
+    int C=Child(B);
+    if(C>=0&&Believes(A,Fact(TEXT("held"),Id(C),Id(A))))return Fact(TEXT("held"),Id(C),Id(A));
+    for(auto& T:Book.Tags)if(!People[B].Exposed.Contains(T.Key)&&Flag(T.Value,TEXT("secret"))&&Believes(A,Fact(TEXT("tag"),Id(B),T.Key)))return Fact(TEXT("tag"),Id(B),T.Key);
+    for(auto& D:Deals)if(D.Worker==B&&D.End.IsEmpty()){
+        auto N=Need(B,{TEXT("thing:")+D.Item,TEXT("serve"),D.For});
+        if(Items.Contains(N.Item)&&Believes(A,Fact(TEXT("has"),Id(A),N.Item)))return Fact(TEXT("has"),Id(A),N.Item);
+    }
+    return {};
+}
+bool FFolkStory::Busy(int A) const
+{
+    return Jobs.ContainsByPredicate([&](auto& J){return J.Actor==A||(J.Helper==A&&J.Kind==TEXT("raid"));})||
+        Deals.ContainsByPredicate([&](auto& D){return D.End.IsEmpty()&&D.Client==A;});
+}
+void FFolkStory::Observe()
+{
+    while(Seen<Beats.Num()){
+        int I=Seen++;const auto& E=Beats[I];
+        const FString F=Fact(TEXT("did"),Id(E.Actor),E.Verb)+TEXT(":")+Id(E.Other);
+        Evidence.Add(F,I);
+        for(int A=0;A<People.Num();A++){
+            if(!People[A].Alive())continue;
+            bool Party=A==E.Actor;
+            if(E.Verb==TEXT("died")&&People[A].Village==People[E.Actor].Village)Learn(A,TEXT("dead:")+Id(E.Actor),true,-1,I);
+            if(E.Verb==TEXT("cure")&&People[A].Village==People[E.Actor].Village)Learn(A,Fact(TEXT("tag"),Id(E.Actor),E.Item),false,-1,I);
+            if(!Party&&People[A].Village!=People[E.Actor].Village)continue;
+            if(!E.Open&&A!=E.Actor&&Check(A,ECheckUse::Notice,-1,Book.Law(TEXT("noticeDC"))).Degree<EDegree::Success)continue;
+            if((E.Verb==TEXT("aid")||E.Verb==TEXT("levy")||E.Verb==TEXT("share"))&&!Party&&Check(A,ECheckUse::Notice,-1,Book.Law(TEXT("noticeDC"))).Degree<EDegree::Success)continue;
+            Learn(A,F,true,-1,I);
+            if(E.Verb==TEXT("captive")||E.Verb==TEXT("release"))Learn(A,Fact(TEXT("held"),Id(E.Other),Id(E.Actor)),E.Verb==TEXT("captive"),-1,I);
+            if(E.Verb==TEXT("raid")||E.Verb==TEXT("deliver"))Learn(A,Fact(TEXT("has"),Id(E.Verb==TEXT("raid")?E.Actor:E.Other),E.Item),true,-1,I);
+        }
+    }
+}
+
+void FFolkStory::Also(int N,int Cause)
+{
+    if(Cause>=0&&Cause<N&&Beats[N].Cause!=Cause)Beats[N].Also.AddUnique(Cause);
+}
+void FFolkStory::Progress(int A,const FString& Goal,int N)
+{
+    People[A].Progress.Add(Goal,N);
+    for(auto& D:Deals)if(D.Worker==A&&D.End.IsEmpty()&&Goal==TEXT("thing:")+D.Item)D.Cause=N;
+}
+void FFolkStory::Death(int A,bool Wear)
+{
+    FString F=TEXT("dead:")+Id(A);
+    if(Evidence.Contains(F))return;
+    auto& P=People[A];
+    const auto* D=Village(A).Buried(P.Id);
+    if(!D)return;
+    int C=-1;
+    if(Wear){
+        for(auto& E:P.Progress)if(Head(E.Key)==TEXT("without"))C=FMath::Max(C,E.Value);
+        for(auto& E:Deals)if(E.For==A)C=FMath::Max(C,E.Cause);
+        for(auto& E:P.Tags)if(P.Wear.Contains(E.Key)){
+            if(auto* Why=Evidence.Find(Fact(TEXT("tag"),Id(A),E.Key)))C=FMath::Max(C,*Why);
+        }
+    }else if(D->Cause==uint8(EDeath::Injury))C=P.HarmCause;
+    int N=Beat(A,TEXT("died"),A,{},C);
+    const TCHAR* Causes[]={TEXT("starvation"),TEXT("exposure"),TEXT("age"),TEXT("a mishap"),TEXT("violence"),TEXT("injury"),TEXT("wear"),TEXT("illness")};
+    static_assert(UE_ARRAY_COUNT(Causes)==int(EDeath::Count));
+    FString Part;
+    const auto& Parts=Map.Catalogue().Body.Plans[Map.Catalogue().Plan[D->Kind]].Parts;
+    if(Parts.IsValidIndex(D->Part))Part=TEXT(" of the ")+Parts[D->Part].Label.ToLower();
+    Beats[N].Text=P.Name+TEXT(" died of ")+Causes[D->Cause]+Part+TEXT(".");
+    if(!Wear&&C<0&&Interrupted<0)Interrupted=N;
+    Evidence.Add(F,N);Consequences.Add(N);
+    for(auto& Other:People)if(Other.Captor==A)Other.Captor=-1;
+    for(auto& E:Items)if(E.Value.Owner==A){E.Value.Owner=-1;E.Value.Place=Book.Villages[P.Village];}
+}
+int FFolkStory::Seek(int A,TFunctionRef<bool(int)> Fits) const
+{
+    int Best=-1,Score=MIN_int32;
+    for(int B=0;B<People.Num();B++){
+        if(A==B||!People[B].Adult||Believes(A,TEXT("dead:")+Id(B)))continue;
+        int Q=Regard(A,B);
+        if(Q>Score&&Fits(B)){Best=B;Score=Q;}
+    }
+    return Best;
+}
+void FFolkStory::Rule()
+{
+    const int Days=Book.Law(TEXT("rulingDays"));
+    if((Map.Day-1)%Days)return;
+    for(auto& Seat:Book.Seats){
+        auto H=Strings(Seat.Value,TEXT("holders"));
+        int A=Role(H[((Map.Day-1)/Days)%H.Num()]);
+        if(!People[A].Alive()||People[A].Captor>=0||Busy(A)||Map.Unable(Folk(A))||
+           Beats.ContainsByPredicate([&](auto& E){return E.Verb==TEXT("oust")&&E.Other==A&&E.Item==Seat.Key;}))continue;
+        int Public=Role(Str(Seat.Value,TEXT("name")));
+        auto& V=Village(A);int To=V.Neighbour;
+        const int Units=Book.Law(TEXT("rationUnits"));
+        int B=Seek(A,[&](int X){return Believes(A,Fact(TEXT("home"),Id(X),Book.Villages[People[A].Village]));});
+        if(B<0)continue;
+        TArray<TPair<FString,int>> Choices{{TEXT("abstain"),0}};
+        if(V.Granary>=Units){
+            Choices.Add({TEXT("share"),0});
+            if(To>=0)Choices.Add({TEXT("aid"),Map.Villages[To].Granary<Units?Book.Law(TEXT("payWorthQ")):0});
+        }
+        if(To>=0&&Map.Villages[To].Granary>=Units)Choices.Add({TEXT("levy"),V.Granary<Units?Book.Law(TEXT("payWorthQ")):0});
+        if(Choices.Num()==1)continue;
+        auto Intent=Pick(A,{{TEXT("govern"),Book.Law(TEXT("needWorthQ"))},{TEXT("content"),0}});
+        if(Verb(Intent)==TEXT("content"))continue;
+        int C=Beat(A,TEXT("govern"),A,Seat.Key,-1,&Intent);
+        auto Decision=Pick(A,Choices);auto K=Verb(Decision);
+        int N=Beat(A,K,Public,Seat.Key,C,&Decision);
+        if(K==TEXT("abstain"))continue;
+        if(!People[B].Alive()||People[B].Village!=People[A].Village||Busy(B)||People[B].Captor>=0||Map.Unable(Folk(B))){
+            Beat(A,TEXT("absent"),B,Seat.Key,N);continue;
+        }
+        int Fee=FMath::Min(Book.Law(TEXT("seatFeeCoins")),People[A].Coins);
+        int Pull=Regard(B,Public)*Book.Law(TEXT("regardWorthQ"))/1000+(Fee?Book.Law(TEXT("payWorthQ")):0);
+        auto Answer=Pick(B,{{TEXT("obey"),Pull},{TEXT("object"),0}},Fee?TEXT("price"):TEXT("regard"),Sway(A));
+        int E=Beat(B,Verb(Answer),Public,Seat.Key,N,&Answer);
+        if(Verb(Answer)!=TEXT("obey"))continue;
+        if((K==TEXT("levy")?Map.Villages[To].Granary:V.Granary)<Units)continue;
+        People[A].Coins-=Fee;People[B].Coins+=Fee;Consequences.Add(E);
+        if(K==TEXT("share")){
+            V.Granary-=Units;
+            for(auto& F:V.Folk)if(F.Alive())F.Food+=float(Units)/V.Living;
+        }else{
+            int Delta=K==TEXT("levy")?Units:-Units;
+            V.Granary+=Delta;Map.Villages[To].Granary-=Delta;
+        }
+        auto& T=K==TEXT("share")?V:Map.Villages[To];
+        FFolkMap::FHereScope Scope(T,nullptr);
+        for(int S=0;S<T.Folk.Num();S++)if(T.Folk[S].Alive()&&T.Folk[S].Life.Id!=People[Public].Id)
+            Map.Tie(T,S,People[Public].Id,Num(Object(Book.Rules,TEXT("deeds")),K));
+    }
+}
+
+void FFolkStory::Think(int A)
+{
+    auto& P=People[A];
+    P.Next=Map.Day+Book.Law(TEXT("thinkDays"));
+    const int Price=Book.Law(TEXT("priceCoins")),Trust=Book.Law(TEXT("trustStepQ"));
+    auto WantsNow=Wants(A);
+    int D=Deals.IndexOfByPredicate([&](auto& E){return E.Worker==A&&E.End.IsEmpty();});
+    if(D>=0){
+        auto& E=Deals[D];
+        WantsNow.Add({TEXT("thing:")+E.Item,TEXT("serve"),E.For,E.Cause,Book.Worth[TEXT("serve")],D});
+    }
+    using FOptions=TArray<TPair<FString,int>>;
+    FOptions Desires;
+    for(auto& W:WantsNow){
+        int Q=W.For==A?0:Regard(A,W.For)*Book.Law(TEXT("regardWorthQ"))/1000;
+        if(W.Verb==TEXT("serve"))Q+=Book.Law(TEXT("needWorthQ"));
+        if(Head(W.Goal)==TEXT("alone")){
+            for(auto S:Strings(Book.Seats[Tail(W.Goal)],TEXT("holders")))if(S!=Id(A))Q-=Regard(A,Role(S))*Book.Law(TEXT("regardWorthQ"))/1000;
+        }
+        Desires.Add({W.Verb,Q});
+    }
+    if(Desires.IsEmpty())return;
+    Desires.Add({TEXT("content"),0});
+    auto Intent=Pick(A,Desires,TEXT("regard"));FString Desire=Verb(Intent);
+    if(Desire==TEXT("content"))return;
+    auto W=*WantsNow.FindByPredicate([&](auto& E){return E.Verb==Desire;});
+    auto N=Need(A,W);
+    int B=N.Other;
+    FString X=N.Item,K=N.Kind;
+    if(K==TEXT("have")&&W.Deal>=0){Close(W.Deal,W.Cause,TEXT("kept"));return;}
+    if(K==TEXT("have"))return;
+    auto Local=[&](int T){return Believes(A,Fact(TEXT("home"),Id(T),Book.Villages[P.Village]));};
+    auto Key=[&](int T,const FString& VerbId){
+        return VerbId+TEXT(":")+Id(T)+TEXT(":")+X+TEXT(":")+Id(W.For)+TEXT(":")+FString::FromInt(Regard(A,T)/Trust);
+    };
+    if(K==TEXT("seek"))B=Seek(A,[&](int T){return !P.Tried.Contains(Key(T,TEXT("ask-around")));});
+    if(K==TEXT("alone"))B=Seek(A,[&](int T){return Strings(Book.Seats[X],TEXT("holders")).Contains(Id(T));});
+    if(K==TEXT("rich"))B=Seek(A,[&](int T){return Believes(A,TEXT("rich:")+Id(T));});
+    if(K==TEXT("hidden"))B=Seek(A,[&](int T){return Believes(A,Fact(TEXT("did"),Id(T),TEXT("expose"))+TEXT(":")+Id(A));});
+    if(K==TEXT("at"))B=Seek(A,[&](int T){return Local(T)&&!P.Tried.Contains(Key(T,TEXT("send")));});
+    if(K==TEXT("free"))B=W.For;
+    if(B<0&&K!=TEXT("seek")&&K!=TEXT("at"))return;
+    bool HasOther=B>=0;
+    if(B<0)B=A;
+    if((K==TEXT("hire")||K==TEXT("make"))&&Deals.ContainsByPredicate([&](auto& E){return E.End.IsEmpty()&&E.Item==X&&E.Worker!=A;}))return;
+    FString HoldFact=A==B?FString():Hold(A,B);
+    int Count=P.Attempts.FindRef(K+TEXT(":")+X);
+    FOptions Options;
+    auto Offer=[&](const FString& Move,int Q=0){
+        if(P.Tried.Contains(Key(B,Move)))return;
+        int Dc=Book.Law(TEXT("noticeMoveDC"))-Map.Catalogue().Checks.NeedEase*W.Worth/1000;
+        if(Check(A,ECheckUse::Notice,-1,FMath::Max(0,Dc)).Degree>=EDegree::Success)Options.Add({Move,Q});
+    };
+    if(K==TEXT("hire")||K==TEXT("owner")){
+        int Q=Regard(A,B)*Book.Law(TEXT("regardWorthQ"))/1000;
+        Offer(TEXT("ask"),Q);
+        if(P.Coins>=Price)Offer(TEXT("pay"),Q-Price*Book.Law(TEXT("priceWorthQ"))/P.Coins);
+        Offer(TEXT("threaten"),-Q);
+        if(!HoldFact.IsEmpty())Offer(TEXT("expose"));
+        else if(Child(B)>=0)Offer(TEXT("abduct"),-Q);
+        if(K==TEXT("owner"))Offer(TEXT("steal"),-Q);
+    }else if(K==TEXT("seek")){
+        if(HasOther)Offer(TEXT("ask-around"));
+        if(Book.Things.Contains(X))Offer(TEXT("search"));
+    }else if(K==TEXT("at")){
+        if(Count<Book.Law(TEXT("attempts"))){
+            Offer(TEXT("go"));if(HasOther)Offer(TEXT("send"));
+        }
+    }else if(K==TEXT("make")||K==TEXT("use")){
+        if(Count<Book.Law(TEXT("attempts")))Offer(K);
+    }else if(K==TEXT("alone")||K==TEXT("harm"))Offer(TEXT("attack"));
+    else if(K==TEXT("free"))Offer(TEXT("rescue"));
+    else if(K==TEXT("hidden"))Offer(TEXT("bury"));
+    else if(K==TEXT("rich"))Offer(TEXT("earn"));
+    int* Previous=P.Progress.Find(W.Goal);
+    int Cause=Previous?*Previous:W.Cause;
+    if(Options.IsEmpty())return;
+    if(!Previous){
+        Cause=Beat(A,Desire,W.For,Tail(W.Goal),W.Cause,&Intent);
+        Progress(A,W.Goal,Cause);
+    }
+    Options.Add({TEXT("wait"),-Count*Book.Law(TEXT("retryWorthQ"))});
+    auto Decision=Pick(A,Options,K==TEXT("hire")?TEXT("price"):TEXT("need"));
+    FString V=Verb(Decision);
+    if(V==TEXT("wait"))return;
+    if(V==TEXT("go")||V==TEXT("search"))B=A;
+    P.Tried.Add(Key(B,V));
+    P.Attempts.FindOrAdd(K+TEXT(":")+X)++;
+    FString Premise=V==TEXT("expose")?HoldFact:N.Fact;
+    int To=P.Village;
+    for(int I=0;I<Book.Villages.Num();I++)if(Believes(A,Fact(TEXT("home"),Id(B),Book.Villages[I])))To=I;
+    bool False=(!Premise.IsEmpty()&&!True(Premise))||(B!=A&&(!People[B].Alive()||To!=People[B].Village));
+    int M=Beat(A,V,B,X,Cause,&Decision,False);
+    if(auto* E=P.Beliefs.Find(Premise))Also(M,E->Cause);
+    Progress(A,W.Goal,M);
+    FStoryWork J{A,B,Map.Day,M,X,Premise,W.Goal,V,W.For,W.Deal,P.Village,To};
+    if(V==TEXT("make")||V==TEXT("search"))J.Due+=Book.Law(TEXT("makeDays"));
+    else if(V==TEXT("go"))J.Due+=Book.Law(TEXT("journeyDays"));
+    else if(To!=P.Village)J.Due+=Book.Law(TEXT("journeyDays"));
+    if(J.Due>Map.Day)Jobs.Add(J);
+    else Meet(J);
+}
+
+void FFolkStory::Meet(const FStoryWork& J)
+{
+    int A=J.Actor,B=J.Helper,C=J.Cause;
+    auto& P=People[A];auto& T=People[B];
+    const FString& V=J.Kind;const FString& X=J.Item;
+    auto Done=[&](int N){Progress(A,J.Goal,N);};
+    if(!T.Alive()||T.Village!=J.To||(T.Captor>=0&&V!=TEXT("rescue"))||Map.Unable(Folk(B))){
+        int N=Beat(A,TEXT("absent"),B,X,C);Done(N);
+        if(!T.Alive())Learn(A,TEXT("dead:")+Id(B),true,-1,N);
+        else if(T.Village!=J.To){
+            Learn(A,Fact(TEXT("home"),Id(B),Book.Villages[J.To]),false,-1,N);
+            Learn(A,Fact(TEXT("home"),Id(B),Book.Villages[T.Village]),true,-1,N);
+        }
+        return;
+    }
+    if(A!=B)Meetings.Add({A,B});
+    const int Pull=Regard(B,A)*Book.Law(TEXT("regardWorthQ"))/1000;
+    if(V==TEXT("ask-around")){
+        FString Report;
+        for(auto& E:T.Beliefs){
+            FString F=E.Key;
+            if(!E.Value.Yes)continue;
+            if(((Head(F)==TEXT("craft")||Head(F)==TEXT("has"))&&Tail(Tail(F))==X&&!Believes(B,TEXT("dead:")+Head(Tail(F))))||
+                (Head(F)==TEXT("at")&&Head(Tail(F))==X)){Report=F;break;}
+        }
+        if(Report.IsEmpty()){Done(Beat(B,TEXT("ignorant"),A,X,C));return;}
+        int Interest=0;
+        for(auto& W:Wants(B)){
+            if(W.For==J.For&&Head(W.Goal)==TEXT("without"))Interest+=Book.Law(TEXT("needWorthQ"));
+            if(Head(W.Goal)==TEXT("alone"))Interest-=Book.Law(TEXT("pressureQ"));
+        }
+        auto Picked=Pick(B,{{TEXT("tell"),Pull+Interest},{TEXT("withhold"),-Pull},{TEXT("lie"),-Pull}},Interest?TEXT("need"):TEXT("regard"),Sway(A));
+        FString Answer=Verb(Picked);
+        int N=Beat(B,Answer,A,X,C,&Picked,Answer==TEXT("tell")&&!True(Report));
+        Also(N,T.Beliefs[Report].Cause);Done(N);
+        if(Answer==TEXT("withhold"))return;
+        if(Answer==TEXT("lie")){
+            int Wrong=Seek(B,[&](int I){return I!=A&&!Believes(B,Fact(TEXT("craft"),Id(I),X));});
+            if(Wrong<0)return;
+            Report=Book.Crafts.Contains(X)?Fact(TEXT("craft"),Id(Wrong),X):Fact(TEXT("has"),Id(Wrong),X);
+        }
+        Learn(A,Report,true,B,N);return;
+    }
+    if(V==TEXT("send")){
+        auto Picked=Pick(B,{{TEXT("aid-raid"),Pull},{TEXT("stay"),0}},TEXT("regard"));
+        int N=Beat(B,Verb(Picked),A,X,C,&Picked);Done(N);
+        if(Verb(Picked)==TEXT("stay")||Busy(B))return;
+        auto Trip=J;Trip.Kind=TEXT("raid");Trip.Cause=N;Trip.Due=Map.Day+Book.Law(TEXT("journeyDays"));
+        Jobs.Add(Trip);return;
+    }
+    if(V==TEXT("use")){
+        if(!T.Alive()||Items[X].Owner!=A||!T.Tags.Contains(Tail(J.Goal))){Done(Beat(A,TEXT("failed"),B,X,C));return;}
+        auto& Tool=Items[X];
+        if(Book.Natures.Contains(Tool.Nature)&&!Strings(Book.Natures[Tool.Nature],TEXT("tags")).IsEmpty()&&
+           Check(B,ECheckUse::Notice,-1,Book.Law(TEXT("inspectDC"))).Degree>=EDegree::Success){
+            int N=Beat(B,TEXT("discover"),A,X,C);Learn(B,Fact(TEXT("nature"),X,Tool.Nature),true,-1,N);
+            MoveTie(Tool.Maker,B,TEXT("lie"));Consequences.Add(N);Done(N);return;
+        }
+        int N=Beat(B,TEXT("cure"),B,Tail(J.Goal),C);Also(N,Tool.Cause);
+        Tag(B,Tail(J.Goal),A,false,N);
+        if(Book.Natures.Contains(Tool.Nature))for(auto& K:Strings(Book.Natures[Tool.Nature],TEXT("tags")))if(T.Alive())Tag(B,K,Tool.Maker,true,N);
+        Tool.Owner=-1;Learn(A,Fact(TEXT("has"),Id(A),X),false,-1,N);
+        Learn(A,Fact(TEXT("tag"),Id(B),Tail(J.Goal)),false,-1,N);
+        Consequences.Add(N);Done(N);return;
+    }
+    if(V==TEXT("steal")||V==TEXT("attack")||V==TEXT("rescue")||V==TEXT("abduct")){
+        int Rival=V==TEXT("rescue")?T.Captor:B;
+        if(Rival<0||!People[Rival].Alive()||Rival==A)return;
+        auto Use=V==TEXT("steal")?ECheckUse::Take:V==TEXT("attack")?ECheckUse::Fight:ECheckUse::Force;
+        auto Roll=Check(A,Use,Rival);
+        MoveTie(A,Rival,V);
+        if(Roll.Degree<EDegree::Success){
+            int N=Beat(A,TEXT("failed"),Rival,X,C);Done(N);
+            if(Roll.Degree==EDegree::CritFail&&Use!=ECheckUse::Take)Harm(A,N);
+            return;
+        }
+        if(V==TEXT("steal")){
+            if(Items[X].Owner!=B){Learn(A,J.Fact,false,-1,C);Done(Beat(A,TEXT("wrong"),B,X,C));return;}
+            Give(A,X,C);Consequences.Add(C);
+        }else if(V==TEXT("attack")){
+            if(Head(J.Goal)==TEXT("alone")&&True(TEXT("shared:")+X)){
+                int N=Beat(A,TEXT("oust"),B,X,C);Done(N);
+                Learn(A,TEXT("shared:")+X,false,-1,N);Learn(B,TEXT("shared:")+X,false,-1,N);Consequences.Add(N);
+            }
+            Harm(B,C);
+        }else if(V==TEXT("rescue")){
+            T.Captor=-1;int N=Beat(A,TEXT("release"),B,{},C);
+            Learn(A,Fact(TEXT("held"),Id(B),Id(Rival)),false,-1,N);Consequences.Add(N);Done(N);
+        }else if(int ChildRole=Child(B);ChildRole>=0&&People[ChildRole].Captor<0){
+            People[ChildRole].Captor=A;
+            int N=Beat(A,TEXT("captive"),ChildRole,{},C);
+            for(int I:{A,B,ChildRole})Learn(I,Fact(TEXT("held"),Id(ChildRole),Id(A)),true,-1,N);
+            Consequences.Add(N);Done(N);
+        }
+        return;
+    }
+    if(V==TEXT("bury")||V==TEXT("earn")){
+        auto Reply=Pick(B,{{TEXT("accept"),Pull},{TEXT("refuse"),0}},TEXT("regard"),Sway(A));
+        int N=Beat(B,Verb(Reply),A,X,C,&Reply);Done(N);
+        if(Verb(Reply)==TEXT("accept")){
+            if(V==TEXT("bury"))T.Exposed.Add(X);
+            else if(T.Coins>=Book.Law(TEXT("priceCoins"))){
+                int Pay=Book.Law(TEXT("priceCoins"));T.Coins-=Pay;P.Coins+=Pay;
+                Learn(A,TEXT("rich:")+Id(A),True(TEXT("rich:")+Id(A)),-1,N);
+            }
+            Consequences.Add(N);
+        }
+        return;
+    }
+    if(!J.Fact.IsEmpty()&&(!True(J.Fact)||(V==TEXT("expose")&&T.Exposed.Contains(Tail(Tail(J.Fact)))))){
+        Learn(A,J.Fact,false,-1,C);
+        if(auto* E=P.Beliefs.Find(J.Fact);E&&E->Source>=0)MoveTie(E->Source,A,TEXT("lie"));
+        Done(Beat(A,TEXT("wrong"),B,X,C));return;
+    }
+    if(Deals.ContainsByPredicate([&](auto& D){return D.End.IsEmpty()&&(D.Item==X||D.Worker==B||D.Client==B);})||Busy(B)){
+        Done(Beat(A,TEXT("absent"),B,X,C));return;
+    }
+    const int Price=Book.Law(TEXT("priceCoins"));
+    int Pay=V==TEXT("pay")?Price:0;
+    FString Leverage=V==TEXT("expose")?J.Fact:FString();
+    int Pressure=!Leverage.IsEmpty()?Book.Law(TEXT("holdWorthQ")):V==TEXT("threaten")?Book.Law(TEXT("pressureQ")):0;
+    if(V==TEXT("threaten")||V==TEXT("expose"))MoveTie(A,B,V);
+    TArray<TPair<FString,int>> Options{{TEXT("accept"),Pull+Pressure+(Pay?Book.Law(TEXT("payWorthQ")):0)},{TEXT("refuse"),-Pull}};
+    if(!Pay)Options.Add({TEXT("price"),T.Coins<Price?Book.Law(TEXT("payWorthQ")):0});
+    auto Answer=Pick(B,Options,Pressure?TEXT("fear"):Pay?TEXT("price"):TEXT("regard"),Sway(A));
+    int N=Beat(B,Verb(Answer),A,X,C,&Answer);Done(N);
+    if(Verb(Answer)==TEXT("refuse")){
+        if(Head(Leverage)==TEXT("tag"))T.Exposed.Add(Tail(Tail(Leverage)));
+        MoveTie(B,A,TEXT("refuse"));return;
+    }
+    if(Verb(Answer)==TEXT("price")){
+        TArray<TPair<FString,int>> Offers{{TEXT("decline"),0}};
+        if(P.Coins>=Price)Offers.Add({TEXT("agree"),Book.Law(TEXT("needWorthQ"))-Price*Book.Law(TEXT("priceWorthQ"))/P.Coins});
+        auto Accept=Pick(A,Offers,TEXT("price"));
+        N=Beat(A,Verb(Accept),B,X,N,&Accept);Done(N);
+        if(Verb(Accept)==TEXT("decline"))return;
+        Pay=Price;
+    }
+    if(Pay>P.Coins)return;
+    MoveTie(B,A,TEXT("accept"));
+    P.Coins-=Pay; // in escrow until delivery
+    Deals.Add({A,B,J.For,Pay,N,X,J.Goal,Leverage,{}});
+    T.Progress.Remove(TEXT("thing:")+X);
+    T.Next=Map.Day+Book.Law(TEXT("thinkDays"));
+}
+void FFolkStory::Close(int D,int Cause,const FString& End)
+{
+    auto& E=Deals[D];if(!E.End.IsEmpty())return;
+    int A=E.Worker,B=E.Client;
+    if(End!=TEXT("broken")&&(!People[A].Alive()||!People[B].Alive()||!People[E.For].Alive()||Items[E.Item].Owner!=A)){Close(D,Cause,TEXT("broken"));return;}
+    E.End=End;
+    int N;
+    if(End==TEXT("broken")){
+        People[B].Coins+=E.Price;
+        N=Beat(A,TEXT("broken"),B,E.Item,Cause);
+    }else{
+        People[A].Coins+=E.Price;
+        N=Beat(A,TEXT("deliver"),B,E.Item,Cause);
+        Also(N,Items[E.Item].Cause);Give(B,E.Item,N);MoveTie(A,B,TEXT("deliver"));
+        Learn(A,TEXT("rich:")+Id(A),True(TEXT("rich:")+Id(A)),-1,N);
+    }
+    if(Head(E.Hold)==TEXT("held")&&True(E.Hold)){
+        int ChildRole=Role(Head(Tail(E.Hold)));
+        People[ChildRole].Captor=-1;
+        int Free=Beat(B,TEXT("release"),ChildRole,{},N);
+        Learn(A,E.Hold,false,-1,Free);Learn(B,E.Hold,false,-1,Free);Consequences.Add(Free);
+    }
+    Also(N,E.Cause);E.Cause=N;Progress(B,E.Goal,N);Consequences.Add(N);
+}
+void FFolkStory::Finish(const FStoryWork& J,int N)
+{
+    int D=J.Deal;
+    if(D<0||Deals[D].Item!=J.Item)return;
+    int A=J.Actor,B=Deals[D].Client;
+    if(People[A].Village!=People[B].Village){
+        int C=Beat(A,TEXT("dispatch"),B,J.Item,N);
+        Jobs.Add({A,B,Map.Day+Book.Law(TEXT("journeyDays")),C,J.Item,{},J.Goal,TEXT("return"),J.For,D,People[A].Village,People[B].Village});
+        Progress(A,J.Goal,C);
+    }else Close(D,N,Strings(Book.Natures[Items[J.Item].Nature],TEXT("tags")).IsEmpty()?TEXT("kept"):TEXT("twisted"));
+}
+void FFolkStory::Work()
+{
+    for(int D=0;D<Deals.Num();D++){
+        auto& E=Deals[D];if(!E.End.IsEmpty())continue;
+        for(int I:{E.Worker,E.Client,E.For})if(!People[I].Alive()){Close(D,E.Cause,TEXT("broken"));break;}
+    }
+    for(int I=0;I<Jobs.Num();){
+        auto J=Jobs[I];int A=J.Actor,B=J.Helper,C=J.Cause;
+        if(!People[A].Alive()||!People[J.For].Alive()||(J.Deal>=0&&!Deals[J.Deal].End.IsEmpty())){Jobs.RemoveAt(I);continue;}
+        if(Map.Day<J.Due||Map.Unable(Folk(A))||People[A].Captor>=0){I++;continue;}
+        Jobs.RemoveAt(I);
+        auto& V=J.Kind;auto& X=J.Item;
+        auto Failed=[&](){int N=Beat(A,TEXT("failed"),B,X,C);Progress(A,J.Goal,N);return N;};
+        if(People[A].Village!=J.From||(V==TEXT("return")&&People[B].Village!=J.To)){
+            if(J.Deal>=0)Close(J.Deal,Failed(),TEXT("broken"));else Failed();
+            continue;
+        }
+        if(V==TEXT("return")){
+            Close(J.Deal,C,Strings(Book.Natures[Items[X].Nature],TEXT("tags")).IsEmpty()?TEXT("kept"):TEXT("twisted"));continue;
+        }
+        if(V==TEXT("go")||V==TEXT("raid")){
+            if(!True(J.Fact)){Learn(A,J.Fact,false,-1,C);Failed();continue;}
+            bool Help=V==TEXT("raid")&&People[B].Alive()&&People[B].Village==J.To&&People[B].Captor<0&&!Map.Unable(Folk(B));
+            int DC=Num(Book.Places[Items[X].Place],TEXT("dc"));
+            auto Roll=Check(A,ECheckUse::Fight,-1,DC,Help?Book.Law(TEXT("raidHelp")):0);
+            if(Roll.Degree<EDegree::Success){
+                int N=Failed();
+                if(Roll.Degree==EDegree::CritFail)Harm(A,Beat(A,TEXT("wounded"),A,X,N));
+                continue;
+            }
+            int N=Beat(A,TEXT("raid"),A,X,C);Give(A,X,N);Progress(A,J.Goal,N);Consequences.Add(N);
+        }else if(V==TEXT("search")){
+            if(!Book.Places.Contains(Items[X].Place)||Check(A,ECheckUse::Study,-1,Book.Law(TEXT("searchDC"))).Degree<EDegree::Success){Failed();continue;}
+            int N=Beat(A,TEXT("found"),A,X,C);
+            Learn(A,Fact(TEXT("at"),X,Items[X].Place),true,-1,N);Progress(A,J.Goal,N);
+        }else if(V==TEXT("make")){
+            bool Ready=Items[X].Owner<0&&Items[X].Place.IsEmpty();
+            TArray<FString> Materials;
+            for(auto& NeedRow:Strings(Book.Ways[TEXT("thing:")+X],TEXT("needs"))){
+                Ready&=True(Fact(Head(NeedRow)==TEXT("craft")?TEXT("craft"):TEXT("has"),Id(A),Tail(NeedRow)));
+                if(Head(NeedRow)==TEXT("thing"))Materials.Add(Tail(NeedRow));
+            }
+            if(!Ready||Check(A,ECheckUse::Make).Degree<EDegree::Success){Failed();continue;}
+            TArray<TPair<FString,int>> Options;
+            int Client=J.Deal<0?A:Deals[J.Deal].Client;
+            int Pull=Regard(A,Client)*Book.Law(TEXT("regardWorthQ"))/1000;
+            for(auto& T:Book.Natures)Options.Add({Str(T.Value,TEXT("option")),Strings(T.Value,TEXT("tags")).IsEmpty()?Pull:-Pull});
+            if(J.Deal>=0)Options.Add({TEXT("keep"),-Pull});
+            auto Decision=Pick(A,Options,TEXT("regard"));FString End=Verb(Decision);
+            int N=Beat(A,End,Client,X,C,&Decision);
+            auto& Product=Items[X];Product.Maker=A;
+            for(auto& T:Book.Natures)if(Str(T.Value,TEXT("option"))==End)Product.Nature=T.Key;
+            for(auto& K:Materials){
+                auto& Part=Items[K];Also(N,Part.Cause);
+                if(!Part.Nature.IsEmpty()&&Book.Natures.Contains(Product.Nature)&&Strings(Book.Natures[Product.Nature],TEXT("tags")).IsEmpty()){
+                    Product.Nature=Part.Nature;Product.Maker=Part.Maker;
+                }
+            }
+            Give(A,X,N);Progress(A,J.Goal,N);
+            if(End==TEXT("keep"))Close(J.Deal,N,TEXT("broken"));
+            else Finish(J,N);
+        }else Meet(J);
+    }
+}
+void FFolkStory::Tell()
+{
+    // No relay within a day. Each completed meeting can pass one piece of news in either direction.
+    struct FNews {int From,To;FString Fact;FStoryBelief Belief;};
+    TArray<FNews> News;
+    for(auto& Pair:Meetings)for(int A:{Pair.Key,Pair.Value}){
+        int B=A==Pair.Key?Pair.Value:Pair.Key;
+        if(!People[A].Alive()||!People[B].Alive()||Regard(A,B)<Book.Law(TEXT("trustQ")))continue;
+        for(auto& E:People[A].Beliefs){
+            FString K=Head(E.Key);
+            if((K!=TEXT("dead")&&K!=TEXT("home")&&K!=TEXT("held")&&K!=TEXT("at"))||!E.Value.Yes||Believes(B,E.Key))continue;
+            News.Add({A,B,E.Key,E.Value});break;
+        }
+    }
+    Meetings.Reset();
+    for(auto& E:News)if(!Believes(E.To,E.Fact)){
+        int N=Beat(E.To,TEXT("heard"),E.From,Tail(E.Fact),E.Belief.Cause);
+        Learn(E.To,E.Fact,true,E.From,N);
+    }
 }
 }

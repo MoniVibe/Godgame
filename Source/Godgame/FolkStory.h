@@ -14,6 +14,7 @@ struct FStoryBook
     TArray<FStoryRow> Cast,Wants,Outcomes,Variants;
     TArray<FString> Roles,Villages,Axes,Positive,Negative;
     TMap<FString,int> Worth;
+    TSet<FString> Persuade;
     FString Error;
     static FString Folder();
     static FStoryRow Read(const FString& Text);
@@ -36,6 +37,7 @@ struct FStoryBeat
 {
     int Day,Actor,Other,Cause;
     FString Verb,Text,Axis,Pole,Item;
+    TArray<int> Also;
     int Margin=0;
     bool Open=true,False=false,Mattered=false,Choice=false;
     bool operator==(const FStoryBeat&) const=default;
@@ -46,11 +48,30 @@ struct FStoryPerson
     FString Name,Soul;
     TMap<FString,FStoryBelief> Beliefs;
     TMap<FString,int> Tags; // source of the effect, for control
-    TMap<FString,int> Progress,Attempts;
+    TMap<FString,int> Progress,Attempts,Wear;
+    TSet<FString> Exposed;
+    int HarmCause=-1;
+    bool Adult=false;
     TSet<FString> Tried;
     bool Alive() const{return Slot>=0;}
 };
-struct FStoryItem { int Owner=-1,Maker=-1; FString Place,Nature; };
+struct FStoryItem { int Owner=-1,Maker=-1; FString Place,Nature;
+    int Cause=-1; };
+struct FStoryDeal
+{
+    int Client,Worker,For,Price,Cause;
+    FString Item,Goal,Hold,End;
+};
+struct FStoryWork
+{
+    int Actor,Helper,Due,Cause;
+    FString Item,Fact,Goal,Kind;
+    int For=-1,Deal=-1,From=-1,To=-1;
+};
+struct FStoryPick : FSoulVerdict
+{
+    FString Axis,Pole;
+};
 struct FFolkStory
 {
     FFolkMap& Map;
@@ -59,6 +80,39 @@ struct FFolkStory
     TMap<FString,FStoryItem> Items;
     TArray<FStoryBeat> Beats;
     TArray<FRandomStream> Streams;
+    TArray<FStoryDeal> Deals;
+    TArray<FStoryWork> Jobs;
+    TMap<FString,int> Evidence;
+    TArray<int> Consequences;
+    TArray<TPair<int,int>> Meetings;
+    int Seen=0,Redirected=0,Interrupted=-1;
+    FSoul Mind(int A) const;
+    void Death(int A,bool Wear);
+    void Meet(const FStoryWork& J);
+    void Finish(const FStoryWork& J,int N);
+    void Progress(int A,const FString& Goal,int N);
+    void Also(int N,int Cause);
+    int Seek(int A,TFunctionRef<bool(int)> Fits) const;
+    int Sway(int A);
+    TArray<int> Matches() const;
+    int Trace(TArray<int>& Chain);
+    FCheckResult Check(int A,ECheckUse Use,int B=-1,int Dc=-1,int Bonus=0);
+    FStoryPick Pick(int A,const TArray<TPair<FString,int>>& Options,const FString& Reason=TEXT("need"),int SwayQ=0);
+    FString Verb(const FSoulVerdict& V) const;
+    int Beat(int A,const FString& V,int B,const FString& Item,int Cause,const FStoryPick* Choice=nullptr,bool False=false);
+    void MoveTie(int A,int B,const FString& Verb);
+    void Tag(int A,const FString& K,int Source,bool On,int Cause);
+    void Give(int A,const FString& K,int Cause);
+    void Observe();
+    void Rule();
+    void Think(int A);
+    void Work();
+    void Close(int D,int Cause,const FString& End);
+    void Tell();
+    FString Hold(int A,int B) const;
+    int Child(int A) const;
+    void Harm(int A,int Cause);
+    bool Busy(int A) const;
     int FalseBeliefs=0;
     FFolkStory(FFolkMap& M,const FStoryBook& B):Map(M),Book(B){}
     bool Cast(FString& Error);

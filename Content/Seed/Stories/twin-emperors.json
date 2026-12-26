@@ -10,15 +10,15 @@
   "cast": [
     {"id":"elder","label":"The ailing emperor","village":"court","adult":true,"sex":0,"soulQ":{"war":80,"bold":250,"good":100,"law":80},"spreadQ":820,"tags":["ailing"],"purse":28,"regard":{"twin":100,"magister":220}},
     {"id":"twin","label":"His brother","village":"court","adult":true,"sex":0,"twin":"elder","soulQ":{"war":100,"good":-220,"law":-120,"auth":480,"bold":100},"spreadQ":950,"purse":22,"regard":{"elder":60}},
-    {"id":"magister","label":"The magister","village":"court","adult":true,"stat":"wits","soulQ":{"good":-100,"law":0,"pure":-300,"auth":320,"spirit":100},"spreadQ":950,"crafts":["heartwright"],"purse":10},
-    {"id":"smith","label":"The smith","village":"vale","adult":true,"sex":0,"parent":true,"soulQ":{"good":180,"law":200},"spreadQ":800,"crafts":["forge"],"tags":["outlaw"],"purse":5},
-    {"id":"child","label":"The smith’s child","village":"vale","childOf":"smith"},
+    {"id":"magister","label":"The magister","village":"court","adult":true,"stat":"wits","soulQ":{"good":-100,"law":0,"pure":-300,"auth":320,"spirit":100},"spreadQ":950,"crafts":["heartwright"],"purse":10,"regard":{"twin":280,"smith":10,"scout":100}},
+    {"id":"smith","label":"The smith","village":"vale","adult":true,"sex":0,"parent":true,"soulQ":{"good":180,"law":200},"spreadQ":800,"crafts":["forge"],"tags":["outlaw"],"purse":5,"regard":{"scout":340}},
+    {"id":"child","label":"The smith’s child","village":"vale","childOf":"smith","adult":false},
     {"id":"scout","label":"The scout","village":"vale","adult":true,"stat":"might","soulQ":{"bold":600},"spreadQ":500,"purse":3}
   ],
   "things": [
     {"id":"heart"},
     {"id":"spring"},
-    {"id":"hammer","at":"ruin"}
+    {"id":"hammer","where":"ruin"}
   ],
   "places": [
     {"id":"ruin","dc":10}
@@ -34,27 +34,29 @@
     {"who":["twin","magister"],"fact":"tag:elder:ailing"}
   ],
   "outcomes": [
-    {"id":"bound","label":"A puppet on the throne","all":["tag:elder:bound"]},
-    {"id":"possessed","label":"A spirit wears the crown","all":["tag:elder:possessed"]},
+    {"id":"usurped","label":"The brother ousted his twin","all":["did:twin:oust:elder","alone:twin:crown"]},
+    {"id":"bound","label":"Bound to the maker","all":["tag:elder:bound"]},
+    {"id":"possessed","label":"A spirit in the patient","all":["tag:elder:possessed"]},
     {"id":"flaw","label":"A fragile reprieve","all":["tag:elder:flaw"]},
-    {"id":"saved","label":"A sound heart","all":["!dead:elder","!tag:elder:ailing"]},
-    {"id":"usurped","label":"A brother takes power","all":["alone:twin:crown","did:twin:oust:elder"]},
-    {"id":"hoard","label":"The work was withheld","all":["dead:elder","has:magister:heart"]},
-    {"id":"tooLate","label":"The hammer came too late","all":["dead:elder","has:smith:hammer"]},
-    {"id":"lost","label":"Lost on the road","all":["dead:elder","did:smith:go:smith"]},
-    {"id":"secret","label":"The secret was kept","all":["dead:elder","did:twin:withhold:magister"]},
-    {"id":"death","label":"Death before relief","all":["dead:elder"]},
-    {"id":"waiting","label":"Still waiting","all":[]}
+    {"id":"saved","label":"A sound heart","all":["!dead:elder","did:elder:cure:elder","!tag:elder:flaw","!tag:elder:bound","!tag:elder:possessed"]},
+    {"id":"hoard","label":"The maker kept the heart","all":["dead:elder","has:magister:heart","did:magister:keep:elder"]},
+    {"id":"forged","label":"A spring but no cure","all":["dead:elder","did:smith:deliver:magister"]},
+    {"id":"retrieved","label":"Hammer recovered, patient lost","all":["dead:elder","did:smith:raid:smith"]},
+    {"id":"lost","label":"Expedition attempted, patient lost","all":["dead:elder","did:smith:go:smith"]},
+    {"id":"secret","label":"The magister never got the name","all":["dead:elder","did:twin:withhold:magister","!knows:magister:craft:smith:forge"]},
+    {"id":"death","label":"Death without a cure","all":["dead:elder"]},
+    {"id":"waiting","label":"Unresolved","all":[]}
   ],
   "variants": [
     {"id":"kind","label":"A kind brother","set":{"cast.1.soulQ.good":1000}},
-    {"id":"honest","label":"An honest magister","set":{"cast.2.soulQ":{"law":1000,"good":1000,"pure":1000}}},
-    {"id":"unknown","label":"No one knows the smith","set":{"knows.1.who":[]}},
-    {"id":"public","label":"Everyone knows the smith","set":{"knows.1.who":["*"]}},
-    {"id":"equipped","label":"The smith has the hammer","set":{"things.2":{"id":"hammer","owner":"smith"}}},
+    {"id":"honest","label":"An honest magister","set":{"cast.2.soulQ.good":1000}},
+    {"id":"unknown","label":"No one knows the smith","set":{"knows.1.who.0":"-"}},
+    {"id":"public","label":"Everyone knows the smith","set":{"knows.1.who.0":"*"}},
+    {"id":"equipped","label":"The smith has the hammer","set":{"things.2.where":"smith"}},
     {"id":"deadly","label":"A deadly ruin","set":{"places.0.dc":24}},
     {"id":"hostile","label":"The brother hates his twin","set":{"cast.1.regard.elder":-1000}},
     {"id":"hungry","label":"The valley is hungry","set":{"villages.1.granary":0}},
-    {"id":"bold","label":"A warlike patient","set":{"cast.0.soulQ":{"war":1000,"bold":1000,"law":-850,"good":-900}}}
+    {"id":"bold","label":"A warlike patient","set":{"cast.0.soulQ.war":1000}},
+    {"id":"distrust","label":"The magister distrusts the brother","set":{"cast.2.regard.twin":-900}}
   ]
 }

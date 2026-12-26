@@ -7,8 +7,8 @@
   "rulingDays": 17,
   "noticeDC": 16,
   "inspectDC": 16,
-  "searchDC": 17,
-  "raidHelp": 4,
+  "searchDC": 16,
+  "raidHelp": 3,
   "priceCoins": 4,
   "richCoins": 16,
   "trustQ": 240,
@@ -17,7 +17,7 @@
   "payWorthQ": 125,
   "retryWorthQ": 90,
   "rationUnits": 36,
-  "attempts": 3,
+  "attempts": 2,
   "tags": [
     {"id":"ailing","label":"a failing heart","part":"heart","wear":75,"wearPerDay":5},
     {"id":"bound","label":"bound to the maker","master":true},
@@ -54,5 +54,21 @@
     {"id":"silence","when":"secret","target":"self","goal":"hidden"},
     {"id":"profit","when":"poor","target":"self","goal":"rich"}
   ],
-  "deeds": {"accept":45,"refuse":-75,"lie":-210,"threaten":-220,"abduct":-500,"expose":-360,"steal":-300,"attack":-400,"deliver":240,"release":230,"aid":180,"levy":-190,"share":110}
+  "deeds": {"accept":45,"refuse":-75,"lie":-210,"threaten":-220,"abduct":-500,"expose":-360,"steal":-300,"attack":-400,"deliver":240,"release":230,"aid":180,"levy":-190,"share":110},
+  "choiceTrials": 12000,
+  "floorPerMillion": 100,
+  "ceilingPerMillion": 975000,
+  "whyCount": 4,
+  "priceWorthQ": 285,
+  "needWorthQ": 100,
+  "trustStepQ": 200,
+  "noticeMoveDC": 4,
+  "seatFeeCoins": 1,
+  "pressureQ": 85,
+  "persuade": [
+    "accept",
+    "agree",
+    "tell",
+    "obey"
+  ]
 }
