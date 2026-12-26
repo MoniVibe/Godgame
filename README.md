@@ -29,6 +29,16 @@ call people by where you set them down, and work seven miracles paid in prayer. 
 A second village stands on the same land under its own god, Orrun. People form their own opinion of each god, tell each
 other, and move to the town they would rather live in; a village can turn. Check: `Godgame.Genesis.FolkGods`.
 
+## The story lab
+
+2026-12-26. A setting is a data sheet: villages, a few people with their souls, what they lack, what they believe, what lies
+hidden where. Nothing in it says what happens. The simulation lives it a hundred times on different dice and counts what came
+of it and why. No graphics yet, and nothing of it runs in the game itself. Design, rules and measurements:
+[docs/STORY_LAB.md](docs/STORY_LAB.md). Check: `Godgame.Genesis.StoryLab`, which writes `Saved/Lab/Story/<sheet>.json`; then
+`python Tools/StoryDigest.py <that file> <page.html>` makes a page to read. First sheet: `twin-emperors`, 1,100 lives in 0.6 s.
+Known weak spots: the brother's open fight for the crown is too common, blackmail and theft hardly ever happen, and nobody in
+the village notices that there are two emperors.
+
 ## Persistent grazing ranges
 
 In the Development Editor game, visit Haven and press **Y** to follow a herd, **X** to cycle ranges and **U** for the year view. **Left Shift + F2** while following a herd permanently removes all regional wolves on the current planet. The change saves immediately. **P** pauses. The regional census advances on forward solar time, including travel in the system after discovery. Moving the sky back does not undo deaths or repeat meals. The census resumes once time passes the last simulated date. Very large jumps catch up in bounded batches.
