@@ -1,7 +1,7 @@
 {
   "schemaKind": "GodgameLandV1",
   "schemaVersion": 1,
-  "$comment": "The land view and the god's hand (docs/GODS_HAND.md). Metres, seconds, degrees unless a name says otherwise. numbers: the clock, walking, throwing, fire. miracles: cost is prayer; pour is prayer per second while the hand is held (0: one use); radiusM its reach; amount what it does there per use or per second. drops: setting a person down gently within reachM of the named thing calls them to that discipline (first match wins; free ends a calling). First-pass numbers.",
+  "$comment": "The land view and the god's hand (docs/GODS_HAND.md). Metres, seconds, degrees unless a name says otherwise. numbers: the clock, walking, throwing, fire; SwellM: how high the ground rises between two towns; SeamM: how near the line between them a painted stroke shows on both; SaveM: who is saved when a fire near them is put out; VoiceTold: stories of a god told before a person is known for it; OmenStrikes, OmenFireM: the strikes of another god's sign and the fire each sets. miracles: cost is prayer; pour is prayer per second while the hand is held (0: one use); radiusM its reach; amount what it does there per use or per second. drops: setting a person down gently within reachM of the named thing calls them to that discipline (first match wins; free ends a calling). First-pass numbers.",
   "numbers": {
     "DaySeconds": 110, "NightFrom": 0.80, "Dawn": 0.06,
     "WalkMps": 2.6, "RoadGain": 1.7, "FleeMps": 6.5, "DwellSeconds": 3.2,
@@ -11,6 +11,7 @@
     "ScoopSamples": 8, "ScoopPerSecond": 26, "PourPerSecond": 9, "ScoopFood": 120, "ScoopFoodPerSecond": 380, "HandSamples": 60, "SweepM": 4.5, "WoodsWithinM": 118, "SweepSeconds": 0.12, "HandFood": 1200,
     "TapSeconds": 0.22, "RoadStepM": 7, "RoadWidthM": 2.6, "PathWear": 0.05, "PathHeal": 0.006,
     "BurnSeconds": 11, "SpreadPerSecond": 0.10, "SpreadM": 6.5, "FireHarm": 22, "HouseBurn": 45, "MostFires": 90,
+    "SwellM": 7, "SeamM": 14, "SaveM": 9, "VoiceTold": 3, "OmenStrikes": 3, "OmenFireM": 3.5,
     "RevealPerSecond": 0.035, "WitnessM": 45, "FearSeconds": 7
   },
   "drops": [

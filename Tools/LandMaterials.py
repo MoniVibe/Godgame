@@ -72,7 +72,7 @@ def paint(m, coords):
 m = Mat('M_Land')
 uv = m.node(UV); vc = m.node(VC); t = paint(m, uv)
 base = m.custom(NOISE + '''
-float2 q=UV*Span; float3 c=C;
+float2 q=UV*Span+At.xy; float3 c=C;
 float n=N::F(q*.16), f=N::F(q*1.3), g=N::V(q*6.);
 float big=N::F(q*.045+9.3);
 c*=.70+.44*n+.30*(f-.5)+.16*(g-.5);
@@ -92,7 +92,8 @@ float joint=smoothstep(.05,.17,sqrt(d2)-sqrt(d1));
 c=lerp(c,lerp(float3(.25,.19,.12),lerp(float3(.47,.42,.33),float3(.70,.63,.51),tone)*(.88+.24*g),joint),pave);
 float burn=smoothstep(.12,.6,G+(f-.5)*.3);
 c=lerp(c,float3(.022,.018,.016)*(.6+g),burn*.93);
-return c;''', F3, UV=uv, C=vc, R=(t, 'R'), G=(t, 'G'), B=(t, 'B'), A=(t, 'A'), Span=m.scalar('Span', 340))
+return c;''', F3, UV=uv, C=vc, R=(t, 'R'), G=(t, 'G'), B=(t, 'B'), A=(t, 'A'), Span=m.scalar('Span', 340),
+                At=m.vector('At', (0, 0, 0))) # where this grid stands: two towns' patches run on across the line between them
 m.out(P.MP_BASE_COLOR, base)
 m.out(P.MP_ROUGHNESS, m.scalar('Rough', .94))
 m.out(P.MP_SPECULAR, m.scalar('Shine', .16))

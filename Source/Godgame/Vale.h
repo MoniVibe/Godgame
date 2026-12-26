@@ -16,7 +16,7 @@ struct FDropRow {ENear Near=ENear::None;double ReachM=0;uint8 Call=0;};
 #define VALE_NUMBERS(X) X(DaySeconds)X(NightFrom)X(Dawn)X(WalkMps)X(RoadGain)X(FleeMps)X(DwellSeconds)X(WoodPerTree)X(StonePerRock)X(GrowSeconds)\
     X(ExtentM)X(Gravity)X(ThrowGain)X(ThrowMostMps)X(LiftM)X(SafeMps)X(DeadlyMps)X(RockCrushPerMps)X(HitRadiusM)X(ScoopSamples)X(ScoopPerSecond)X(PourPerSecond)\
     X(ScoopFood)X(ScoopFoodPerSecond)X(HandSamples)X(HandFood)X(WoodsWithinM)X(SweepM)X(SweepSeconds)X(TapSeconds)X(RoadStepM)X(RoadWidthM)X(PathWear)X(PathHeal)X(BurnSeconds)X(SpreadPerSecond)X(SpreadM)\
-    X(FireHarm)X(HouseBurn)X(MostFires)X(RevealPerSecond)X(WitnessM)X(FearSeconds)
+    X(FireHarm)X(HouseBurn)X(MostFires)X(SwellM)X(SeamM)X(SaveM)X(VoiceTold)X(OmenStrikes)X(OmenFireM)X(RevealPerSecond)X(WitnessM)X(FearSeconds)
 struct FRules
 {
 #define X(Name) double Name=0;
@@ -30,15 +30,19 @@ struct FRules
     static const FRules& Shared(); // Content/Seed/Land/land.json
 };
 
-// The ground: a height for every place, sea level at zero.
+// The ground: a height for every place, sea level at zero. Two towns on one land each keep a grid round their own heart,
+// and both grids sample the same field, so the ground is one.
 struct FGround
 {
     static constexpr int Cells=240;
     double Extent=170,Cell=1;
     uint32 Key=0;
     EZone Zone=EZone::Coast;
+    FVector2D Span=FVector2D::ZeroVector;  // from the first town's heart to the second's; zero where one town stands alone
+    FVector2D Here=FVector2D::ZeroVector;  // this grid's middle, in metres from the first town's heart
+    double Swell=0;                        // the rise between the towns
     TArray<float> Heights;                 // (Cells+1)^2
-    void Lay(uint32 Key,EZone Zone,double Extent);
+    void Lay(uint32 Key,EZone Zone,double Extent,FVector2D Span=FVector2D::ZeroVector,FVector2D Here=FVector2D::ZeroVector,double Swell=0);
     double Shape(double X,double Y) const; // the field the grid samples
     double Height(double X,double Y) const;
     FVector At(double X,double Y,double Lift=0) const{return {X,Y,Height(X,Y)+Lift};}
@@ -59,9 +63,10 @@ struct FPerson
     FVector2D Goal=FVector2D::ZeroVector;
     TArray<FVector2D> Way;                 // corners left to walk, last is the goal
     float Dwell=0,Bob=0,Fear=0,Glow=0,Size=1;
-    uint8 Leg=0,Load=0;                    // which half of the errand; what is on their back (0 none, 1 wood, 2 stone, 3 food)
+    uint8 Leg=0,Load=0;                    // which half of the errand; what is on their back (0 none, 1 wood, 2 stone, 3 food, 4 all they own)
     EPose Pose=EPose::Walk;
     bool Seeks=true;                       // needs a goal
+    bool Moving=false;                     // walking over from the town they left, with what they own
 };
 enum class EThing:uint8 { None,Person,Tree,Rock,Pile,Orb,Meteor };
 struct FBody                               // something in the air, or rolling
@@ -74,7 +79,7 @@ struct FBody                               // something in the air, or rolling
     uint8 Look=0;
     int Bounces=0;
 };
-struct FFire {EThing Kind=EThing::None;int Index=-1;FVector P=FVector::ZeroVector;float Age=0,Next=0;}; // Kind None with Index>=0: a work
+struct FFire {EThing Kind=EThing::None;int Index=-1;FVector P=FVector::ZeroVector;float Age=0,Next=0;int32 God=1;}; // Kind None with Index>=0: a work; God: who set it
 struct FDome {FVector2D At;float Left=0,Radius=0;};
 enum class EFlash:uint8 { Puff,Spark,Heal,Bolt,Crater,Splash,Leaves,Heart,Raised,Gold,Called };
 struct FFlash {EFlash Kind=EFlash::Puff;FVector P=FVector::ZeroVector;float Age=0,Size=1;FLinearColor Tint=FLinearColor::White;bool Shown=false;};
@@ -107,8 +112,21 @@ struct FHand
 
 struct FVale
 {
+    static constexpr int32 Us=1;    // the god this hand is
     FFolkMap* Map=nullptr;
     int Village=-1;
+    // Two towns on one land: this one holds the other. Each keeps its own metres round its own heart, and does what happens
+    // on its side of the line between them; the hand and what flies pass over that line, and so do people who move.
+    TUniquePtr<FVale> Next;
+    FVale* First=nullptr;           // on the other town: the one that holds it
+    FVector2D Other=FVector2D::ZeroVector; // the other town's heart from here; zero when alone
+    bool Over=false;                // the hand is on the other town's side (its Hand is the live one)
+    FVale* Across() const{return First?First:Next.Get();}
+    bool Mine(FVector2D P,double Slack=0) const{return Other.IsZero()||(P|Other)<=.5*Other.SizeSquared()-Slack*Other.Size();} // on this side, by at least Slack
+    bool Ours() const{return V().God==Us;}
+    FVale& Grasp(){return Over&&Next?*Next:*this;}
+    const FVale& Grasp() const{return Over&&Next?*Next:*this;}
+    FHand Palm() const;             // the live hand, in this town's metres (its indices are Grasp's)
     double Part=0;                  // share of the local day gone
     double Speed=1;
     FGround Ground;
@@ -125,14 +143,19 @@ struct FVale
     TArray<FColor> Paint;           // the ground's paint: red path, green scorch, blue lush, alpha field
     bool PaintDirty=true;
 
-    bool Open(FFolkMap& Map,int Village);
+    bool Open(FFolkMap& Map,int Village,FVale* First=nullptr);
     void Step(double Dt,const FHandInput& In);
     FSettlement& V() const{return Map->Villages[Village];}
     const FFolkRules& Folk() const{return Map->Catalogue();}
     bool Night() const;
     double Hour() const;            // 0..24, the short night squeezed in
     double Grace() const;           // how the village holds this god, -1..1
-    double Prayer() const{return V().Prayer;}
+    double Prayer() const;          // what the towns that pray to us have given, and the most they can hold
+    double PrayerCap() const;
+    // What was heard and told at the last dawn: by slot, 1 for one known for speaking well of us, -1 for one who speaks against us;
+    // and of the grown, how many look to the god next door.
+    TArray<int8> Voice;
+    int Leaning=0,Grown=0;
     FVector2D Store() const{return {9,-7};}
     FVector2D Shore() const{return ShoreAt;}
     int SlotOf(int32 Id) const;
@@ -145,20 +168,36 @@ struct FVale
     uint8 CallAt(FVector2D At,int32 Person,ENear& Near) const;
     int WorkAt(FVector2D At,double Slack=0) const;
     double WorkShare(int Work) const;
-    void Say(const FString& Text){Notice=Text;NoticeFor=3.5f;}
+    void Say(const FString& Text){FVale& L=First?*First:*this;L.Notice=Text;L.NoticeFor=3.5f;}
     void Flash(EFlash Kind,const FVector& P,float Size=1,FLinearColor Tint=FLinearColor::White);
     void Cast(int Row,const FVector& At);
     void Brush(FVector2D At,double Radius,int Channel,double Amount,double Most=1);
     float PaintAt(FVector2D At,int Channel) const;
+    void Herald(const FGodAct& Deed); // another god's deed, seen
 private:
     FVector2D ShoreAt=FVector2D::ZeroVector;
     TArray<int32> Beside;            // next in the same neighbour bucket, while people make room
     TArray<uint8> Cost;             // the walking grid: 0 closed, else cost
     static constexpr int WalkCells=96;
-    int PathsLeft=0,SeenDay=-1,SeenWorks=-1,SeenRoads=-1;
+    int PathsLeft=0,SeenDay=-1,SeenWorks=-1,SeenRoads=-1,SeenDeed=-1;
+    int32 SeenGod=0,Blame=Us;       // Blame: whose doing the acts are that a fire logs
+    double Given=0;                 // handfuls brought from next door and not yet set down
+    TSet<int32> Saved;              // today
     bool WalksStale=true;
     double WearDebt=0,BurnDebt=0;
     void Lay();
+    void Wake(double Dt,double T);  // the day seen, and everyone's steps
+    void Pass(double Dt,double T);  // what flies, burns, grows and fades
+    void PassHand();
+    void PassBodies();
+    void Walkers();                 // people whose village changed walk over with what they own
+    void Listen();
+    bool Spend(double Prayer);
+    bool Sign(const TCHAR* Act,int32 Who=0);
+    TArray<int32> Residents(int Work) const;
+    void Rescue(const FFire& F);
+    void Dab(FVector2D At,double Radius,int Channel,double Amount,double Most);
+    bool Theirs();                  // says whose village this is when it is not ours to order
     void Reconcile(bool Now);       // trees, rocks, huts and heaps to the stocks they stand for
     void PaintRoads();
     void Walks();

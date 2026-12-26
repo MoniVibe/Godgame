@@ -20,7 +20,7 @@ float Settle(float T){const float Q=1-T;return 1-Q*Q*Q;}
 void AVale::DrawTray(FSheet& UI,AHearthHUD& Hud)
 {
     const auto& Works=Land.Folk().Works;
-    const auto& V=Land.V();
+    const auto& V=Home().V();
     double Wood=V.Goods[Biosphere::Matter::SubstanceIndex(&Biosphere::Matter::Wood)],Stone=0;
     for(int S=0;S<Biosphere::Matter::SubstanceCount;S++)if(FFolkWorks::Bin(S)==1)Stone+=V.Goods[S];
     const int N=FMath::Min<int>(Works.Rows.Num(),9);
@@ -67,7 +67,7 @@ void AVale::DrawTray(FSheet& UI,AHearthHUD& Hud)
 void AVale::DrawWheel(FSheet& UI)
 {
     const auto& R=FRules::Shared();
-    const auto& V=Land.V();
+    const double Prayer=Land.Prayer();
     const int N=FMath::Min<int>(R.Miracles.Num(),9);
     const float A=Settle(MenuOpen),Ring=148*(.55f+.45f*A),Orb=39,Edge=Ring+Orb+34;
     FVector2D C=MenuAt.X<0?FVector2D(UI.W*.5f,UI.H*.5f):MenuAt/UI.U;
@@ -94,7 +94,7 @@ void AVale::DrawWheel(FSheet& UI)
         const auto& Q=R.Miracles[K];
         const float T=-UE_PI*.5f+K*2*UE_PI/N-(1-A)*.7f,X=X0+Ring*FMath::Cos(T),Y=Y0+Ring*FMath::Sin(T);
         const float Hot=UI.Action(X-Orb,Y-Orb,Orb*2,Orb*2,DigitKey[K]),S=Orb+Hot*6;
-        const bool Can=V.Prayer>=Q.Cost;
+        const bool Can=Prayer>=Q.Cost;
         if(Hot>Most){Most=Hot;Over=K;}
         const FLinearColor Tone=Can?Q.Colour:FLinearColor(.25f,.28f,.34f);
         for(int J=4;J>0;J--)UI.Plate(X-S-J*4,Y-S-J*4,(S+J*4)*2,(S+J*4)*2,S+J*4,Tone.CopyWithNewOpacity((Can?.045f+.07f*Hot:.02f)*A),Tone.CopyWithNewOpacity((Can?.045f+.07f*Hot:.02f)*A));
@@ -111,7 +111,7 @@ void AVale::DrawWheel(FSheet& UI)
     }
     const float In=70;
     UI.Plate(X0-In,Y0-In,In*2,In*2,In,FLinearColor(.045f,.066f,.12f,.92f*A),FLinearColor(.012f,.02f,.045f,.95f*A));
-    const float Full=float(V.Prayer/FMath::Max(1.,Land.Map->PrayerCap(V)));
+    const float Full=float(Prayer/FMath::Max(1.,Land.PrayerCap()));
     UI.Arc(X0,Y0,In-4,0,360,Slate.CopyWithNewOpacity(.22f*A),4);
     UI.Arc(X0,Y0,In-4,-90,-90+360*FMath::Clamp(Full,0.f,1.f),Gold.CopyWithNewOpacity(A),4);
     if(Over>=0){
@@ -120,7 +120,7 @@ void AVale::DrawWheel(FSheet& UI)
         UI.Text(Q.Pour>0?TEXT("Hold to pour"):TEXT("Drop or throw"),X0,Y0+9,Theme.Caption,Slate.CopyWithNewOpacity(A),.5f);
         UI.Text(FString::Printf(TEXT("%.0f m"),Q.RadiusM*2),X0,Y0+27,Theme.Caption,Slate.CopyWithNewOpacity(A),.5f);
     }else{
-        UI.Text(FString::FormatAsNumber(FMath::FloorToInt(V.Prayer)),X0,Y0-8,Theme.Head*.9f,Ivory.CopyWithNewOpacity(A),.5f);
+        UI.Text(FString::FormatAsNumber(FMath::FloorToInt(Prayer)),X0,Y0-8,Theme.Head*.9f,Ivory.CopyWithNewOpacity(A),.5f);
         UI.Text(TEXT("Prayer"),X0,Y0+17,Theme.Small,Gold.CopyWithNewOpacity(A),.5f);
     }
 }
@@ -131,14 +131,18 @@ void AVale::Draw(AHearthHUD& Hud,int W,int H)
     const auto& R=FRules::Shared();
     const auto& Rules=Land.Folk();
     const auto& Works=Rules.Works;
-    const auto& V=Land.V();
-    const auto& Hd=Land.Hand;
+    const FVale& Own=Home();
+    const FVale& Here=Land.Grasp(); // the town the hand is over
+    const auto& V=Own.V();
+    const auto& Vh=Here.V();
+    const FHand Hd=Land.Palm();
+    const double Prayer=Land.Prayer();
     const float M=Theme.Margin;
     auto Rgb=[](FLinearColor C){const float T=FMath::Max3(C.R,C.G,C.B);C=C*(1/FMath::Max(.2f,T));C.A=1;return FMath::Lerp(C*C,Ivory,.10f).CopyWithNewOpacity(1);};
     auto Count=[](double N){return FString::FormatAsNumber(FMath::FloorToInt(N+.01));};
     // Top left: the village, its people, its regard.
     {
-        const double Hour=Land.Hour(),Grace=Land.Grace();
+        const double Hour=Land.Hour(),Grace=Own.Grace();
         UI.Card(M,M,286,104,Grace<-.1?Rose:Gold);
         UI.Text(FString::Printf(TEXT("%d people"),V.Living),M+20,M+27,Theme.Head*.82f,Ivory);
         UI.Icon(Land.Night()?EGlyph::Moon:EGlyph::Sun,M+262,M+26,21,Land.Night()?Slate:Gold);
@@ -148,20 +152,39 @@ void AVale::Draw(AHearthHUD& Hud,int W,int H)
         UI.Rect(M+20,M+77,246,4,Slate.CopyWithNewOpacity(.25f));
         const float Mid=M+143,Reach=float(Grace)*123;
         UI.Rect(FMath::Min(Mid,Mid+Reach),M+76,FMath::Max(2.f,FMath::Abs(Reach)),6,Grace<0?Rose:Gold);
+        // The village next door, and whom each side's grown people look to.
+        if(const FVale* O=Own.Across()){
+            const auto* God=Rules.Gods.Find(O->V().God);
+            const FLinearColor C=O->Ours()?Gold:God?God->Colour:Slate;
+            const float X=M+300;
+            UI.Card(X,M,236,104,C);
+            UI.Plate(X+20,M+21,12,12,6,C,C*.8f);
+            UI.Text(O->Ours()?FString(TEXT("Yours too")):FolkGod(Rules,O->V().God),X+42,M+27,Theme.Body*1.1f,Ivory);
+            UI.Text(FString::Printf(TEXT("%d people"),O->V().Living),X+216,M+27,Theme.Small,Slate,1);
+            if(!O->Ours()&&Own.Ours()){
+                UI.Text(FString::Printf(TEXT("%d lean to you"),O->Leaning),X+20,M+55,Theme.Small,Gold);
+                UI.Text(FString::Printf(TEXT("%d lean away"),Own.Leaning),X+216,M+55,Theme.Small,C,1);
+                // One bar for everyone: ours, ours who lean away, theirs who lean to us, theirs.
+                const float All=float(FMath::Max(1,Own.Grown+O->Grown)),Wide=196;
+                const TPair<int,FLinearColor> Part[]={{Own.Grown-Own.Leaning,Gold},{Own.Leaning,FMath::Lerp(Gold,C,.55f)*.75f},{O->Leaning,FMath::Lerp(C,Gold,.55f)*.75f},{O->Grown-O->Leaning,C}};
+                float Px=X+20;
+                for(const auto& Q:Part){const float W0=Wide*Q.Key/All;if(W0>0)UI.Rect(Px,M+76,FMath::Max(1.f,W0-1),6,Q.Value.CopyWithNewOpacity(1));Px+=W0;}
+            }
+        }
         UI.Text(Paused?TEXT("Paused"):Rate>1?FString::Printf(TEXT("x%d"),Rate):FString(),M+266,M+55,Theme.Small,Aqua,1);
     }
     // Top right: what is in store, and prayer.
     {
         double Stone=0;
         for(int S=0;S<Biosphere::Matter::SubstanceCount;S++)if(FFolkWorks::Bin(S)==1)Stone+=V.Goods[S];
-        const double Cap=Land.Map->PrayerCap(V);
+        const double Cap=Land.PrayerCap();
         const float X=UI.W-M-286;
         UI.Card(X,M,286,104,Aqua);
         const TPair<const TCHAR*,double> Store[]={{TEXT("Wood"),V.Goods[Biosphere::Matter::SubstanceIndex(&Biosphere::Matter::Wood)]},{TEXT("Stone"),Stone},{TEXT("Food"),V.Granary}};
         for(int K=0;K<3;K++){UI.Text(Store[K].Key,X+52+K*91,M+20,Theme.Caption,Slate,.5f);UI.Text(Count(Store[K].Value),X+52+K*91,M+42,Theme.Body*1.05f,Ivory,.5f);}
         UI.Text(TEXT("Prayer"),X+20,M+70,Theme.Small,Gold);
-        UI.Text(FString::Printf(TEXT("%s / %s"),*Count(V.Prayer),*Count(Cap)),X+266,M+70,Theme.Small,Ivory,1);
-        UI.Bar(X+20,M+88,246,float(V.Prayer/FMath::Max(1.,Cap)),Gold);
+        UI.Text(FString::Printf(TEXT("%s / %s"),*Count(Prayer),*Count(Cap)),X+266,M+70,Theme.Small,Ivory,1);
+        UI.Bar(X+20,M+88,246,float(Prayer/FMath::Max(1.,Cap)),Gold);
     }
     // At rest only two medallions; each opens its menu.
     {
@@ -191,7 +214,7 @@ void AVale::Draw(AHearthHUD& Hud,int W,int H)
     {
         float Y=M+128;
         for(int K=0;K<Works.Disciplines.Num();K++){
-            const int N=Land.CountCalled(K+1);
+            const int N=Own.CountCalled(K+1);
             if(!N)continue;
             UI.Plate(M+4,Y-6,12,12,6,Rgb(Works.Disciplines[K].Colour),Rgb(Works.Disciplines[K].Colour)*.8f);
             UI.Text(FString::Printf(TEXT("%s  %d"),*Works.Disciplines[K].Label,N),M+26,Y,Theme.Small,Ivory);
@@ -212,15 +235,15 @@ void AVale::Draw(AHearthHUD& Hud,int W,int H)
     // Beside the hand: what it is over, or what letting go would do.
     if(!PC||Menu!=EMenu::None)return;
     auto Spot=[&](const FVector& P,FVector2D& Out){return PC->ProjectWorldLocationToScreen(FVector(P.X*100,-P.Y*100,P.Z*100),Out);};
-    FString Big,Small;FLinearColor Tint=Ivory;FVector At=Hd.P;
+    FString Big,Small,Tale;FLinearColor Tint=Ivory;FVector At=Hd.P;
     auto Needs=[&](int I){
-        const auto& W=V.Works[I];const auto& Q=Works.Rows[W.Kind];
+        const auto& W=Vh.Works[I];const auto& Q=Works.Rows[W.Kind];
         return FString::Printf(TEXT("Wood %.0f/%.0f   Stone %.0f/%.0f   Work %.0f/%.0f"),W.Wood,Q.Wood,W.Stone,Q.Stone,W.Labour,Q.Labour);
     };
     auto What=[&](uint8 S,double N){return S==FGodAct::Food?Count(N)+TEXT(" food"):FString::Printf(TEXT("%.0f %s"),FMath::Max(1.,N),FFolkWorks::Bin(S)==0?TEXT("wood"):TEXT("stone"));};
     switch(Hd.Holds){
     case EThing::Person:{
-        Big=FolkName(Rules,V,Hd.Id,false);
+        Big=FolkName(Rules,Vh,Hd.Id,false);
         if(Hd.Near!=ENear::None){Small=(Hd.Calls?Works.Disciplines[Hd.Calls-1].Label:FString(TEXT("Free")))+TEXT(", by ")+NearWord(Hd.Near);Tint=Hd.Calls?Rgb(Works.Disciplines[Hd.Calls-1].Colour):Ivory;}
         break;
     }
@@ -229,27 +252,31 @@ void AVale::Draw(AHearthHUD& Hud,int W,int H)
         if(Hd.Site>=0){Small=Needs(Hd.Site);Tint=Gold;}
         break;
     default:
-        if(Hd.Tool==ETool::Place){Big=Works.Rows[Hd.Row].Label;Small=Hd.Fits?TEXT("Right click to lay out"):TEXT("No room here");Tint=Hd.Fits?Aqua:Rose;}
+        if(Hd.Tool==ETool::Place){Big=Works.Rows[Hd.Row].Label;Small=Hd.Fits?FString(TEXT("Right click to lay out")):Here.Ours()?FString(TEXT("No room here")):TEXT("They pray to ")+FolkGod(Rules,Vh.God);Tint=Hd.Fits?Aqua:Rose;}
         else if(Hd.Tool==ETool::Road){Big=TEXT("Road");Small=Hd.Drawing?FString():FString(TEXT("Hold right and draw"));}
-        else if(Hd.Tool==ETool::Miracle){const auto& Q=R.Miracles[Hd.Row];Big=Q.Label;Small=V.Prayer<Q.Cost?TEXT("Not enough prayer"):Q.Pour>0?TEXT("Hold right to pour"):TEXT("Right click, or flick to throw");Tint=V.Prayer<Q.Cost?Rose:Rgb(Q.Colour);}
-        else if(Hd.Hovers==EThing::Person&&V.Folk.IsValidIndex(Hd.HoverIndex)){
-            const auto& F=V.Folk[Hd.HoverIndex];
-            Big=FolkName(Rules,V,F.Life.Id,false);
+        else if(Hd.Tool==ETool::Miracle){const auto& Q=R.Miracles[Hd.Row];Big=Q.Label;Small=Prayer<Q.Cost?TEXT("Not enough prayer"):Q.Pour>0?TEXT("Hold right to pour"):TEXT("Right click, or flick to throw");Tint=Prayer<Q.Cost?Rose:Rgb(Q.Colour);}
+        else if(Hd.Hovers==EThing::Person&&Vh.Folk.IsValidIndex(Hd.HoverIndex)){
+            const auto& F=Vh.Folk[Hd.HoverIndex];
+            Big=FolkName(Rules,Vh,F.Life.Id,false);
             Small=F.Calling?Works.Disciplines[F.Calling-1].Label:FString();
             if(F.Days&&F.Option!=255)Small+=(Small.IsEmpty()?TEXT(""):TEXT(", "))+Rules.Policy.Options[F.Option].Label;
             if(F.Calling)Tint=Rgb(Works.Disciplines[F.Calling-1].Colour);
-            At=Land.People[Hd.HoverIndex].P+FVector(0,0,2);
-        }else if(Hd.Site>=0){Big=Works.Rows[V.Works[Hd.Site].Kind].Label;Small=Needs(Hd.Site);Tint=Gold;}
-        else if(Hd.Hovers==EThing::Pile)Big=Hd.HoverIndex==-1||(Hd.HoverIndex>=0&&FFolkWorks::Bin(Land.Piles[Hd.HoverIndex].What)==0)?TEXT("Wood"):Hd.HoverIndex==-3||(Hd.HoverIndex>=0&&Land.Piles[Hd.HoverIndex].What==FGodAct::Food)?TEXT("Food"):TEXT("Stone");
+            At=Here.People[Hd.HoverIndex].P+FVector(&Here==&Land?FVector2D::ZeroVector:Land.Other,2);
+            if(Here.People[Hd.HoverIndex].Moving){Small=TEXT("Moving here");Tint=Gold;}
+            // What they would tell of a god.
+            if(const auto* Story=Land.Map->StoryOf(Vh,F))Tale=FolkRemembers(Rules,Vh,*Story);
+        }else if(Hd.Site>=0){Big=Works.Rows[Vh.Works[Hd.Site].Kind].Label;Small=Needs(Hd.Site);Tint=Gold;}
+        else if(Hd.Hovers==EThing::Pile)Big=Hd.HoverIndex==-1||(Hd.HoverIndex>=0&&FFolkWorks::Bin(Here.Piles[Hd.HoverIndex].What)==0)?TEXT("Wood"):Hd.HoverIndex==-3||(Hd.HoverIndex>=0&&Here.Piles[Hd.HoverIndex].What==FGodAct::Food)?TEXT("Food"):TEXT("Stone");
         break;
     }
     FVector2D P;
     if(!Big.IsEmpty()&&Spot(At+FVector(0,0,1.5),P)){
         const float X=float(P.X)/UI.U+46,Y=float(P.Y)/UI.U-22;
-        const float Wide=FMath::Max(UI.Measure(Big,Theme.Body),UI.Measure(Small,Theme.Small))+28;
-        const float Tall=Small.IsEmpty()?32:52,X0=FMath::Min(X,UI.W-Wide-M);
+        const float Wide=FMath::Max3(UI.Measure(Big,Theme.Body),UI.Measure(Small,Theme.Small),UI.Measure(Tale,Theme.Small))+28;
+        const float Tall=(Small.IsEmpty()?32:52)+(Tale.IsEmpty()?0:20),X0=FMath::Min(X,UI.W-Wide-M);
         UI.Plate(X0,Y,Wide,Tall,8,FLinearColor(.02f,.03f,.06f,.66f),FLinearColor(.01f,.015f,.035f,.76f));
         UI.Text(Big,X0+14,Y+17,Theme.Body,Ivory);
         if(!Small.IsEmpty())UI.Text(Small,X0+14,Y+37,Theme.Small,Tint);
+        if(!Tale.IsEmpty())UI.Text(Tale,X0+14,Y+Tall-15,Theme.Small,Slate);
     }
 }

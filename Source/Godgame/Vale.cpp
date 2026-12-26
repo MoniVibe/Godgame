@@ -1,5 +1,7 @@
 #include "Vale.h"
 #include "ValeArt.h"
+#include "FolkNames.h"
+#include "UObject/UObjectGlobals.h"
 #include "Dom/JsonObject.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -71,30 +73,37 @@ const FRules& FRules::Shared()
 // ---- Ground ----
 double FGround::Shape(double X,double Y) const
 {
+    X+=Here.X;Y+=Here.Y;
     const FVector2D O(double(Key%977)*3.1,double(Key/977%977)*2.7);
     auto N=[&](double S,double A){return double(FMath::PerlinNoise2D(FVector2D(X,Y)/S+O*A));};
-    const double R=FMath::Sqrt(X*X+Y*Y);
+    // Two towns share one shelf: the shape is told from the nearest point of the line between their hearts.
+    double Px=X,Py=Y,Way=0;
+    if(!Span.IsZero()){Way=FMath::Clamp((X*Span.X+Y*Span.Y)/Span.SizeSquared(),0.,1.);Px-=Span.X*Way;Py-=Span.Y*Way;}
+    const double R=FMath::Sqrt(Px*Px+Py*Py);
     // A bowl open to the south: hills round the north, a bay below, the village on the shelf between.
-    const double A=FMath::Atan2(Y,X);
+    const double A=FMath::Atan2(Py,Px);
     const double Wild=N(74,.13)*13+N(31,.37)*5+N(12,.71)*1.3;
     const double Hills=Rise<double>(62.,150.,R+N(48,.29)*22)*(Rise<double>(-.55,.35,FMath::Sin(A)));
     double H=5.2+Wild*Rise<double>(34.,96.,R)+Hills*(24+20*FMath::Abs(N(58,.53)))+N(18,.9)*.45;
+    if(Way>0&&Way<1)H+=Swell*FMath::Square(FMath::Sin(Way*PI))*(.75+N(40,.21));
     // The bay, with a shore that wanders.
     const double Coast=-62+N(52,.17)*30+13*FMath::Cos(X*.021+double(Key%7));
-    H=FMath::Lerp(H,FMath::Max(-14.,(Y-Coast)*.16+.4),Rise<double>(-22.,22.,Coast+18-Y));
+    H=FMath::Lerp(H,FMath::Max(-14.,(Py-Coast)*.16+.4),Rise<double>(-22.,22.,Coast+18-Py));
     // The land ends in sea on every side but the hills.
-    const double Edge=FMath::Max(FMath::Abs(X),-Y);
+    const double Edge=FMath::Max(FMath::Abs(Px),-Py);
     H=FMath::Lerp(H,-12.,Rise<double>(Extent-34.,Extent-6.,Edge));
     return H;
 }
-void FGround::Lay(uint32 InKey,EZone InZone,double InExtent)
+void FGround::Lay(uint32 InKey,EZone InZone,double InExtent,FVector2D InSpan,FVector2D InHere,double InSwell)
 {
+    Span=InSpan;Here=InHere;Swell=InSwell;
     Key=InKey;Zone=InZone;Extent=InExtent;Cell=2*Extent/Cells;
     Heights.SetNumUninitialized((Cells+1)*(Cells+1));
     for(int J=0;J<=Cells;J++)for(int I=0;I<=Cells;I++)Heights[J*(Cells+1)+I]=float(Shape(I*Cell-Extent,J*Cell-Extent));
 }
 double FGround::Height(double X,double Y) const
 {
+    if(!Span.IsZero()&&(FMath::Abs(X)>Extent||FMath::Abs(Y)>Extent))return Shape(X,Y); // the other town's far side
     const double U=FMath::Clamp((X+Extent)/Cell,0.,Cells-.0001),W=FMath::Clamp((Y+Extent)/Cell,0.,Cells-.0001);
     const int I=int(U),J=int(W);
     const double A=U-I,B=W-J;
@@ -127,14 +136,23 @@ bool FGround::Hit(const FVector& O,const FVector& D,FVector& Out) const
     return false;
 }
 // ---- The land ----
-bool FVale::Open(FFolkMap& InMap,int InVillage)
+bool FVale::Open(FFolkMap& InMap,int InVillage,FVale* InFirst)
 {
     const auto& R=FRules::Shared();
     if(!R.Valid||!InMap.Catalogue().Valid||!InMap.Villages.IsValidIndex(InVillage))return false;
-    Map=&InMap;Village=InVillage;
+    Map=&InMap;Village=InVillage;First=InFirst;
+    if(Over)Hand=FHand{};
+    Next.Reset();Over=false;
     auto& S=V();
+    // The lower of a pair stands at the shared land's own middle; whole cells apart, so the two grids meet point for point.
+    const int Pair=Map->Villages.IsValidIndex(S.Neighbour)?S.Neighbour:INDEX_NONE;
+    const auto& Base=Pair>=0&&Pair<Village?Map->Villages[Pair]:S;
+    const double Cell=2*R.ExtentM/FGround::Cells;
+    const FVector2D Span=Pair>=0?FVector2D(FMath::RoundToDouble(Folk().Gods.ApartM/Cell),FMath::RoundToDouble(Folk().Gods.ApartNorthM/Cell))*Cell:FVector2D::ZeroVector;
+    const FVector2D Here=&Base==&S?FVector2D::ZeroVector:Span;
+    Other=&Base==&S?Span:-Span;
     Dice=FRandomStream(int32(S.Key^0x56414c45u));
-    Ground.Lay(S.Key,S.Zone,R.ExtentM);
+    Ground.Lay(Base.Key,Base.Zone,R.ExtentM,Span,Here,R.SwellM);
     Map->Reckon(S);
     Lay();
     Paint.Init(FColor(0,0,0,0),Splat*Splat);
@@ -151,8 +169,16 @@ bool FVale::Open(FFolkMap& InMap,int InVillage)
         const FVector2D H=HomeOf(I)+FVector2D(Dice.FRandRange(-4,4),Dice.FRandRange(-4,4));
         P.P=Ground.At(H.X,H.Y);
     }
-    SeenDay=Map->Day;
+    SeenDay=Map->Day;SeenGod=S.God;SeenDeed=Map->Deeds.IsEmpty()?INDEX_NONE:Map->Deeds[0].Day;
     Hand.P=Ground.At(0,0,8);Hand.Point=Ground.At(0,0);
+    if(Pair>=0&&!First){
+        Next=MakeUnique<FVale>();
+        if(!Next->Open(InMap,Pair,this))return false;
+        WalksStale=Next->WalksStale=true; // each walks round the other's houses
+        Next->PaintRoads();
+        Next->Listen();
+    }
+    if(!First)Listen();
     return true;
 }
 void FVale::Lay()
@@ -172,7 +198,7 @@ void FVale::Lay()
     for(int K=0;K<4000&&Huts.Num()<64;K++){
         const double A=D.FRand()*2*PI,Q=17+Huts.Num()*.62+D.FRand()*9;
         const FVector2D P(FMath::Cos(A)*Q,FMath::Sin(A)*Q);
-        if(!Ground.Dry(P.X,P.Y)||Ground.Normal(P.X,P.Y).Z<.93||FVector2D::Distance(P,Store())<12)continue;
+        if(!Mine(P,5)||!Ground.Dry(P.X,P.Y)||Ground.Normal(P.X,P.Y).Z<.93||FVector2D::Distance(P,Store())<12)continue;
         bool Ok=true;
         for(const auto& H:Huts)Ok&=FVector2D::Distance(H.At,P)>6.6;
         if(Ok)Huts.Add({P,float(FMath::RadiansToDegrees(A)+180+D.FRandRange(-14,14)),0,false});
@@ -180,7 +206,7 @@ void FVale::Lay()
     for(int K=0;K<9000&&Rocks.Num()<70;K++){
         const FVector2D P(D.FRandRange(-E,E),D.FRandRange(-E,E));
         const double Q=P.Size();
-        if(Q<46||!Ground.Dry(P.X,P.Y)||!Free(P,3.2)||FMath::PerlinNoise2D(P/26+FVector2D(V().Key%91,3))<.05)continue;
+        if(Q<46||!Mine(P,2)||!Ground.Dry(P.X,P.Y)||!Free(P,3.2)||FMath::PerlinNoise2D(P/26+FVector2D(V().Key%91,3))<.05)continue;
         Rocks.Add({P,float(D.FRandRange(.75f,1.7f)),float(D.FRandRange(0.f,360.f)),0,0,false});
     }
     // Woods: clumps by noise, a few lone trees in the village.
@@ -189,7 +215,7 @@ void FVale::Lay()
         const double Q=P.Size();
         if(Q>R.WoodsWithinM)continue;
         const double Clump=FMath::PerlinNoise2D(P/34+FVector2D(7,V().Key%83));
-        if(Q<24||!Ground.Dry(P.X,P.Y)||Ground.Height(P.X,P.Y)<1.7||Ground.Normal(P.X,P.Y).Z<.72)continue;
+        if(Q<24||!Mine(P,2)||!Ground.Dry(P.X,P.Y)||Ground.Height(P.X,P.Y)<1.7||Ground.Normal(P.X,P.Y).Z<.72)continue;
         if(D.FRand()>(Clump>.12?1.:Clump>-.05?.18:.02)*Rise<double>(24.,58.,Q)+.004||!Free(P,2.7))continue;
         Trees.Add({P,float(D.FRandRange(.72f,1.35f)),float(D.FRandRange(0.f,360.f)),0,uint8(D.RandRange(0,2)),false});
     }
@@ -272,6 +298,12 @@ void FVale::Reconcile(bool Now)
 }
 void FVale::Brush(FVector2D At,double Radius,int Channel,double Amount,double Most)
 {
+    Dab(At,Radius,Channel,Amount,Most);
+    // The two towns' paints meet at the line between them: a stroke near it, or past it, goes on both.
+    if(FVale* O=Across();O&&O->Paint.Num()&&!Mine(At,Radius+FRules::Shared().SeamM))O->Dab(At-Other,Radius,Channel,Amount,Most);
+}
+void FVale::Dab(FVector2D At,double Radius,int Channel,double Amount,double Most)
+{
     const double Px=2*Ground.Extent/Splat;
     const int I0=FMath::Max(0,int((At.X-Radius+Ground.Extent)/Px)),I1=FMath::Min(Splat-1,int((At.X+Radius+Ground.Extent)/Px)+1);
     const int J0=FMath::Max(0,int((At.Y-Radius+Ground.Extent)/Px)),J1=FMath::Min(Splat-1,int((At.Y+Radius+Ground.Extent)/Px)+1);
@@ -283,8 +315,8 @@ void FVale::Brush(FVector2D At,double Radius,int Channel,double Amount,double Mo
         uint8& B=Channel==0?C.R:Channel==1?C.G:Channel==2?C.B:C.A;
         // A brush only adds up to its own strength, so holding it still does not burn through; a negative one wipes.
         if(Amount>0&&B>=Most*255)continue;
-        const double Next=FMath::Min(B+Amount*F*255,Amount>0?Most*255:255.);
-        B=uint8(FMath::Clamp(FMath::RoundToInt(Next),0,255));
+        const double Full=FMath::Min(B+Amount*F*255,Amount>0?Most*255:255.);
+        B=uint8(FMath::Clamp(FMath::RoundToInt(Full),0,255));
     }
     PaintDirty=true;
 }
@@ -317,15 +349,17 @@ void FVale::Walks()
     const auto& R=FRules::Shared();
     const double C=2*Ground.Extent/WalkCells;
     Cost.SetNumUninitialized(WalkCells*WalkCells);
+    const FVale* O=Across();
+    auto Paved=[&](const FVale& L,FVector2D P){for(const auto& Q:L.V().Roads)if(Q.Off(P.X,P.Y)<C*.62)return true;return false;};
+    auto Built=[&](const FVale& L,FVector2D P){const int W=L.WorkAt(P,-1.2);return W>=0&&Folk().Works.Rows[L.V().Works[W].Kind].Effect!=EWorkEffect::Field;};
     for(int J=0;J<WalkCells;J++)for(int I=0;I<WalkCells;I++){
         const FVector2D P((I+.5)*C-Ground.Extent,(J+.5)*C-Ground.Extent);
         uint8 K=20;
         if(!Ground.Dry(P.X,P.Y))K=0;
         else{
             K=uint8(FMath::Clamp(20+60*(1-Ground.Normal(P.X,P.Y).Z)*3,20.,120.));
-            for(const auto& Q:V().Roads)if(Q.Off(P.X,P.Y)<C*.62){K=uint8(20/R.RoadGain*.7);break;}
-            const int W=WorkAt(P,-1.2);
-            if(W>=0&&Folk().Works.Rows[V().Works[W].Kind].Effect!=EWorkEffect::Field)K=0;
+            if(Paved(*this,P)||(O&&Paved(*O,P-Other)))K=uint8(20/R.RoadGain*.7);
+            if(Built(*this,P)||(O&&Built(*O,P-Other)))K=0;
         }
         Cost[J*WalkCells+I]=K;
     }
@@ -381,7 +415,7 @@ double FVale::Hour() const
 }
 double FVale::Grace() const
 {
-    const int32 God=TieTarget(ETieTarget::God,1);
+    const int32 God=TieTarget(ETieTarget::God,Us);
     double Sum=0;
     for(const auto& T:V().Ties)if(T.Target==God)Sum+=T.Strength;
     return V().Living?FMath::Clamp(Sum/V().Living/350.,-1.,1.):0.;
@@ -403,7 +437,7 @@ bool FVale::Do(EFolkGift Gift,double Amount,int32 Who,uint8 What,FVector2D A,FVe
     FGodAct Act;
     const int Row=Folk().Gift(Gift);
     if(Row<0)return false;
-    Act.Village=Village;Act.Act=uint8(Row);Act.Amount=Amount;Act.Who=Who;Act.What=What;
+    Act.Village=Village;Act.Act=uint8(Row);Act.Amount=Amount;Act.Who=Who;Act.What=What;Act.God=Blame;
     Act.X=float(A.X);Act.Y=float(A.Y);Act.X2=float(B.X);Act.Y2=float(B.Y);
     return Map->Give(Act);
 }
@@ -412,19 +446,49 @@ void FVale::Step(double Dt,const FHandInput& In)
     if(!Map)return;
     const auto& R=FRules::Shared();
     Dt=FMath::Clamp(Dt,0.,.1);
-    Seconds+=Dt;
     NoticeFor=FMath::Max(0.f,NoticeFor-float(Dt));
     // The village's day is the far simulation's: at each dawn it lives one, and the land shows the day it chose.
     Part+=Dt*Speed/R.DaySeconds;
     while(Part>=1){Part-=1;Map->Advance(Map->Day+1);}
+    const bool Dawned=SeenDay!=Map->Day;
+    if(Next){
+        Next->Part=Part;Next->Speed=Speed;
+        if(Dawned)Walkers();
+        if(WalksStale||Next->WalksStale)WalksStale=Next->WalksStale=true;
+    }
+    const double T=Dt*FMath::Min(Speed,4.);
+    FVale* Towns[]={this,Next.Get()};
+    for(FVale* L:Towns)if(L)L->Wake(Dt,T);
+    if(Dawned&&Map->Deeds.Num()&&Map->Deeds[0].Day!=SeenDeed){
+        SeenDeed=Map->Deeds[0].Day;
+        if(Map->Day-SeenDeed<=1)for(const auto& D:TArray<FGodAct>(Map->Deeds))for(FVale* L:Towns)if(L&&L->Village==D.Village)L->Herald(D);
+    }
+    FHandInput There=In;
+    if(Over)There.Origin-=FVector(Other,0);
+    Grasp().MoveHand(Dt,There);
+    for(FVale* L:Towns)if(L)L->Pass(Dt,T);
+    if(Next){PassHand();PassBodies();}
+}
+void FVale::Wake(double Dt,double T)
+{
+    Seconds+=Dt;
     if(SeenDay!=Map->Day){
-        SeenDay=Map->Day;Reconcile(false);
+        SeenDay=Map->Day;Reconcile(false);Listen();
+        if(SeenGod!=V().God){
+            // The village has turned.
+            SeenGod=V().God;
+            const auto* G=Folk().Gods.Find(SeenGod);
+            Flash(EFlash::Gold,Ground.At(0,0),26,G?G->Colour:FLinearColor::White);
+            Say(Ours()?FString(TEXT("The village next door turns to you")):TEXT("Your village turns to ")+FolkGod(Folk(),SeenGod));
+        }
         for(auto& P:People)if(P.Pose==EPose::Walk||P.Pose==EPose::Work)P.Seeks=true;
     }
     if(WalksStale)Walks();
-    const double T=Dt*FMath::Min(Speed,4.);
     MovePeople(T);
-    MoveHand(Dt,In);
+}
+void FVale::Pass(double Dt,double T)
+{
+    const auto& R=FRules::Shared();
     MoveBodies(T);
     Burn(T);
     for(int I=0;I<Shown.Num();I++){
@@ -436,7 +500,7 @@ void FVale::Step(double Dt,const FHandInput& In)
         if(Was<1&&Shown[I]>=1&&V().Works[I].Stands()){
             const auto& W=V().Works[I];
             Flash(EFlash::Raised,Ground.At(W.X,W.Y),float(Folk().Works.Rows[W.Kind].RadiusM));
-            Say(Folk().Works.Rows[W.Kind].Label+TEXT(" finished"));
+            if(Ours())Say(Folk().Works.Rows[W.Kind].Label+TEXT(" finished"));
         }
     }
     const float Grow=float(Dt/R.GrowSeconds);
@@ -453,6 +517,173 @@ void FVale::Step(double Dt,const FHandInput& In)
         for(auto& C:Paint){C.R=uint8(FMath::Max(0,C.R-Off));C.G=uint8(FMath::Max(0,C.G-Off/2));}
         PaintRoads();
     }
+}
+// ---- Two towns ----
+FHand FVale::Palm() const
+{
+    FHand H=Grasp().Hand;
+    if(Over){const FVector By(Other,0);H.P+=By;H.Point+=By;H.RoadFrom+=Other;}
+    return H;
+}
+double FVale::Prayer() const
+{
+    double N=0;
+    for(const FVale* L:{this,(const FVale*)Across()})if(L&&L->Ours())N+=L->V().Prayer;
+    return N;
+}
+double FVale::PrayerCap() const
+{
+    double N=0;
+    for(const FVale* L:{this,(const FVale*)Across()})if(L&&L->Ours())N+=Map->PrayerCap(L->V());
+    return N;
+}
+bool FVale::Spend(double N)
+{
+    if(Prayer()+1.e-4<N)return false;
+    FVale* Pays[]={this,Across()};
+    for(FVale* L:Pays)if(L&&L->Ours()&&N>1.e-6){
+        const double Q=FMath::Min(N,L->V().Prayer);
+        if(Q>0&&L->Do(EFolkGift::Spend,Q))N-=Q;
+    }
+    return N<1.e-3;
+}
+bool FVale::Sign(const TCHAR* Id,int32 Who)
+{
+    FGodAct A;
+    const int Row=Folk().Gift(Id);
+    if(Row<0)return false;
+    A.Village=Village;A.Act=uint8(Row);A.Amount=Folk().Acts[Row].Amount;A.Who=Who;A.God=Blame;
+    return Map->Give(A);
+}
+bool FVale::Theirs()
+{
+    if(Ours())return false;
+    Say(TEXT("They pray to ")+FolkGod(Folk(),V().God));
+    return true;
+}
+void FVale::Listen()
+{
+    const auto& S=V();
+    const auto& G=Folk().Gods;
+    const FVale* O=Across();
+    const int32 Them=O?O->V().God:S.God;
+    Voice.Init(0,S.Folk.Num());Leaning=Grown=0;Saved.Reset();
+    for(int I=0;I<S.Folk.Num();I++){
+        const auto& F=S.Folk[I];
+        if(!F.Alive()||!Map->Adult(F))continue;
+        Grown++;
+        if(Them!=S.God)Leaning+=Map->Lean(S,F,Them)>Map->Lean(S,F,S.God);
+        if(G.Told>=0&&(F.Flags&FFolk::MemoryFlag))for(const auto& M:S.MemoriesOf(F.Life.Id))
+            if(M.Row==G.Told&&M.About==Us&&M.Count+1>=FRules::Shared().VoiceTold&&Map->Day-Map->Lived(M)<Map->Lasts(F,M.Row))
+                Voice[I]=Map->StoredToward(S,F,TieTarget(ETieTarget::God,Us))>=0?1:-1;
+    }
+}
+void FVale::Walkers()
+{
+    // Who stands where, before either town looks at its new list.
+    struct FAt {FPerson P;const FVale* From;};
+    TMap<int32,FAt> Was;
+    FVale* Towns[]={this,Next.Get()};
+    for(FVale* L:Towns)for(const auto& P:L->People)if(P.Id)Was.Add(P.Id,{P,L});
+    int Came=0,Went=0;
+    for(FVale* L:Towns){
+        const auto& Folk_=L->V().Folk;
+        if(L->People.Num()<Folk_.Num())L->People.SetNum(Folk_.Num());
+        for(int I=0;I<L->People.Num();I++){
+            const int32 Id=Folk_.IsValidIndex(I)&&Folk_[I].Alive()?Folk_[I].Life.Id:0;
+            const FAt* A=Id?Was.Find(Id):nullptr;
+            if(A&&A->From!=L){
+                auto& P=L->People[I];
+                P=A->P;
+                const FVector2D At=XY(P.P)+L->Other;
+                P.P=L->Ground.At(At.X,At.Y);P.V=FVector::ZeroVector;P.Way.Reset();
+                P.Pose=EPose::Walk;P.Seeks=true;P.Moving=true;P.Dwell=P.Fear=0;P.Leg=1;P.Load=4;
+                (L->Ours()?Came:Went)++;
+            }else if(const int32 Old=L->People[I].Id;Old&&Old!=Id){
+                // Gone from this place: not dead, if the other town has them.
+                const FVale* O=L->Across();
+                if(O->SlotOf(Old)>=0||L->SlotOf(Old)>=0)L->People[I]=FPerson{};
+            }
+        }
+    }
+    if(V().God==Next->V().God)return;
+    if(Came)Say(FString::Printf(TEXT("%d %s over to live with you"),Came,Came==1?TEXT("comes"):TEXT("come")));
+    else if(Went)Say(FString::Printf(TEXT("%d %s you for %s"),Went,Went==1?TEXT("leaves"):TEXT("leave"),*FolkGod(Folk(),(Ours()?Next->V():V()).God)));
+}
+void FVale::PassHand()
+{
+    FVale &A=Grasp(),&B=*A.Across();
+    auto& H=A.Hand;
+    // Someone held stays of their own town; a road or a press is finished where it was begun.
+    if(A.Mine(XY(H.Point),-1)||H.Holds==EThing::Person||H.Drawing||(H.Held&&H.Tool!=ETool::Miracle))return;
+    if(H.Holds!=EThing::None){
+        if(!A.Do(EFolkGift::Carry,H.Amount,0,H.What))return;
+        const double N=H.Amount/(H.What==FGodAct::Food?FRules::Shared().ScoopFood:FRules::Shared().ScoopSamples);
+        B.Given+=N;A.Given=FMath::Max(0.,A.Given-N);
+    }
+    const FVector By(A.Other,0);
+    B.Hand=H;
+    B.Hand.P-=By;B.Hand.Point-=By;B.Hand.Hovers=EThing::None;B.Hand.HoverIndex=B.Hand.Site=-1;
+    H=FHand{};
+    Over=!Over;
+}
+void FVale::PassBodies()
+{
+    for(FVale* A:{this,Next.Get()})for(int K=A->Bodies.Num()-1;K>=0;K--){
+        FBody B=A->Bodies[K];
+        if(B.Kind==EThing::Person||A->Mine(XY(B.P),-1))continue;
+        FVale& To=*A->Across();
+        if(B.Kind==EThing::Tree||B.Kind==EThing::Rock||B.Kind==EThing::Pile){
+            if(B.Amount>0&&!A->Do(EFolkGift::Carry,B.Amount,0,B.What))continue;
+            const double N=B.Amount/(B.What==FGodAct::Food?FRules::Shared().ScoopFood:FRules::Shared().ScoopSamples);
+            To.Given+=N;A->Given=FMath::Max(0.,A->Given-N);
+        }
+        A->Bodies.RemoveAt(K);
+        B.P-=FVector(A->Other,0);
+        To.Bodies.Add(B);
+    }
+}
+void FVale::Herald(const FGodAct& D)
+{
+    // The other god's deeds are the village's already; this is how they look.
+    const auto& R=FRules::Shared();
+    const auto& Row=Folk().Acts[D.Act];
+    const auto* G=Folk().Gods.Find(D.God);
+    const FLinearColor Tint=G?G->Colour:FLinearColor::White;
+    auto Near=[&](double From,double To){
+        for(int K=0;K<24;K++){
+            const double A=Dice.FRand()*2*PI,Q=Dice.FRandRange(From,To);
+            const FVector2D P(FMath::Cos(A)*Q,FMath::Sin(A)*Q);
+            if(Ground.Dry(P.X,P.Y)&&WorkAt(P,1)<0&&Mine(P))return P;
+        }
+        return FVector2D(5,4);
+    };
+    switch(Row.Effect){
+    case EFolkGift::Granary:{
+        const FVector2D At=Near(9,18);
+        Piles.Add({At,FGodAct::Food,D.Amount});
+        Flash(EFlash::Gold,Ground.At(At.X,At.Y),8,Tint);
+        break;
+    }
+    case EFolkGift::Rain: for(int K=0;K<3;K++)Rains.Add({Near(14,60),9});break;
+    case EFolkGift::Mend: case EFolkGift::Ease: Flash(EFlash::Heal,Ground.At(0,0),16,Tint);break;
+    case EFolkGift::Sign:{
+        // The first strike looks for a house. What burns is that god's doing, and is held against it.
+        const TGuardValue<int32> Whose(Blame,D.God);
+        for(int K=0;K<int(R.OmenStrikes);K++){
+            FVector2D At=Near(16,48);
+            TArray<int> Homes;
+            for(int I=0;I<V().Works.Num();I++)if(V().Works[I].Done&&V().Works[I].Stands()&&V().Works[I].Wood>0)Homes.Add(I);
+            if(!K&&Homes.Num()){const auto& W=V().Works[Homes[Dice.RandRange(0,Homes.Num()-1)]];At={W.X,W.Y};}
+            Flash(EFlash::Bolt,Ground.At(At.X,At.Y),float(R.OmenFireM),Tint);
+            if(Shielded(At)){Flash(EFlash::Spark,Ground.At(At.X,At.Y,6),3,Tint);continue;}
+            Ignite(At,R.OmenFireM);Frighten(At,18);
+        }
+        break;
+    }
+    default: break;
+    }
+    if(Ours()&&D.God!=Us)Say(FolkGod(Folk(),D.God)+TEXT(": ")+Row.Label);
 }
 // ---- People ----
 FVector2D FVale::HomeOf(int Slot) const
@@ -480,6 +711,7 @@ FVector2D FVale::ErrandGoal(int Slot,bool& Outward)
     const auto Act=F.Days&&F.Option!=255?Folk().Act[F.Option]:EFolkAct::None;
     const bool Back=P.Leg&1;
     P.Load=0;
+    if(P.Moving){P.Load=4;Outward=false;return Ring(Home,1.2);} // their new door first, whatever the hour
     if(Night()&&Act!=EFolkAct::Worship){Outward=false;return Ring(Home,1.2);}
     auto Nearest=[&](auto& List,auto Fits){
         // One of the nearest few, so a crew spreads along a wood's edge.
@@ -531,7 +763,7 @@ FVector2D FVale::ErrandGoal(int Slot,bool& Outward)
         return Ring(Home,2.5+Dice.FRand()*5);
     case EFolkAct::Explore: for(int K=0;K<8;K++){const FVector2D G=Ring({0,0},Dice.FRandRange(80,140));if(Ground.Dry(G.X,G.Y))return G;}break;
     case EFolkAct::Study: return Ring(Store(),5.5);
-    case EFolkAct::Make: return Ring(Home,2.2);
+    case EFolkAct::Make: case EFolkAct::Move: return Ring(Home,2.2); // at the bench, or packing
     case EFolkAct::Rest: Outward=false;return Dice.FRand()<.6?Ring(Home,2):Ring({0,0},7);
     default: break;
     }
@@ -587,17 +819,18 @@ void FVale::MovePeople(double Dt)
         FVector2D Want=Left>.01?To/Left*Mps:FVector2D::ZeroVector;
         const FVector2D Vel=FMath::Lerp(XY(P.V),Want,FMath::Clamp(Dt*6,0.,1.));
         P.V=FVector(Vel.X,Vel.Y,0);
-        FVector2D Next=At+Vel*Dt;
-        if(!Ground.Dry(Next.X,Next.Y)&&Ground.Dry(At.X,At.Y)){Next=At;P.Seeks=true;}
-        P.P=Ground.At(Next.X,Next.Y);
+        FVector2D Step=At+Vel*Dt;
+        if(!Ground.Dry(Step.X,Step.Y)&&Ground.Dry(At.X,At.Y)){Step=At;P.Seeks=true;}
+        P.P=Ground.At(Step.X,Step.Y);
         // Feet wear a path: where many walk, a way appears.
-        if(Trod<.62f&&Dice.FRand()<Dt*2.2)Brush(Next,.8,0,R.PathWear,.7);
+        if(Trod<.62f&&Dice.FRand()<Dt*2.2)Brush(Step,.8,0,R.PathWear,.7);
         if(Left<1.4&&P.Way.Num()<=1){
             P.Way.Reset();P.V=FVector::ZeroVector;
             const auto Act=F->Days&&F->Option!=255?Folk().Act[F->Option]:EFolkAct::None;
             const bool Asleep=Dark&&Act!=EFolkAct::Worship;
             P.Pose=EPose::Work;
             P.Dwell=float(Asleep?20:R.DwellSeconds*(Act==EFolkAct::Worship?6:Dice.FRandRange(.6f,1.7f)));
+            if(P.Moving&&P.Fear<=0){P.Moving=false;P.Load=0;P.Glow=1.6f;}
             if(P.Load&&(P.Leg&1))P.Load=0;
         }
     }

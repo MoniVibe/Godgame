@@ -56,6 +56,28 @@ void AVale::Film(const FString& Take,double Seconds,float Dt)
         UE_LOG(LogTemp,Display,TEXT("Land film village day=%d living=%d works=%d/%d called prayer=%.0f grace=%.2f"),Land.Map->Day,Land.V().Living,Up,Land.V().Works.Num(),Land.V().Prayer,Land.Grace());
     };
     auto Still=[&](double Part,FVector2D F,double D,double Y,double P){Land.Part=Part;Focus=F;Distance=Near=D;Yaw=Y;Pitch=P;};
+    // Lives on until a household packs and crosses to the side asked for (0 ours, 1 theirs, -1 either), then lets them set out.
+    auto Depart=[&](int Side,int Most){
+        if(!Land.Next)return false;
+        const FVale* To[]={&Land,Land.Next.Get()};
+        for(int D=0;D<Most;D++){
+            const int Was[]={To[0]->V().Arrivals,To[1]->V().Arrivals};
+            Land.Map->Advance(Land.Map->Day+1);
+            const bool Came[]={To[0]->V().Arrivals>Was[0],To[1]->V().Arrivals>Was[1]};
+            Land.Step(.02,Aim(FVector2D(Land.Palm().Point),false));
+            if(Side<0?Came[0]||Came[1]:Came[Side]){UE_LOG(LogTemp,Display,TEXT("Land film departure day=%d to_ours=%d to_theirs=%d"),Land.Map->Day,Came[0],Came[1]);return true;}
+        }
+        return false;
+    };
+    // Whom the hand looks at: someone out of doors near a place, in the first town's metres.
+    auto Someone=[&](FVector2D Near0,bool Moving){
+        FVector2D Best=Near0;double Q=1e9;
+        for(const FVale* L:{(const FVale*)&Land,(const FVale*)Land.Next.Get()})if(L)for(const auto& P:L->People)if(P.Id&&P.Size>.9f&&(!Moving||P.Moving)){
+            const FVector2D At=FVector2D(P.P)+(L==&Land?FVector2D::ZeroVector:Land.Other);
+            if(const double D=FVector2D::Distance(At,Near0);D<Q){Q=D;Best=At;}
+        }
+        return Best;
+    };
     if(!Reel){
         Reel=MakeShared<FReel>();
         Help=false;
@@ -65,7 +87,7 @@ void AVale::Film(const FString& Take,double Seconds,float Dt)
         if(Take!=TEXT("landnew")){Grown(true);}
         Rate=1;Land.Speed=1;
         Still(.30,{0,6},88,90,34);
-        if(Take==TEXT("landsheet")){Reel->Cues.Add_GetRef({}).For=1e9;Reel->Cues[0].Hand=[](double){return FVector2D(9,7);};}
+        if(Take==TEXT("landsheet")||Take==TEXT("landtwo")){Reel->Cues.Add_GetRef({}).For=1e9;Reel->Cues[0].Hand=[](double){return FVector2D(9,7);};}
         else if(Take==TEXT("landdusk"))Still(.752,{-8,26},70,150,4);
         else if(Take==TEXT("landnight"))Still(.93,{4,8},70,80,30);
         else if(Take==TEXT("landclose"))Still(.24,{6,2},30,70,30);
@@ -141,6 +163,39 @@ void AVale::Film(const FString& Take,double Seconds,float Dt)
             // Night by the fire, then morning over the village.
             View(Cue(5,Go({7,9}),{},[this]{Rate=2;}),{0,4},52,100,24);
             View(Cue(12,Go({4,12}),{},[this]{Rate=4;}),{0,6},104,122,22);
+        }else if(Take==TEXT("landrival")&&Land.Next){
+            const FVector2D Far=Land.Other,Mid=Far*.5;
+            auto Miracle=[&](const TCHAR* Id){const int M=R.Miracle(Id);return [this,M]{CloseMenu();Land.Pick(ETool::Hand);if(Land.Grasp().Hand.Tool!=ETool::Miracle||Land.Grasp().Hand.Row!=M)Land.Pick(ETool::Miracle,M);};};
+            auto Empty=[this]{Land.Pick(ETool::Hand);};
+            // 1: from home over to the other town, and one of its people.
+            View(Cue(4,Go({6,10})),{4,10},74,84,31);
+            View(Cue(5,Go(Mid)),Mid+FVector2D(0,-6),150,88,30);
+            View(Cue(4,Go(Far+FVector2D(6,14))),Far+FVector2D(0,8),70,96,30);
+            View(Cue(4,[this,Someone,Far](double T){return FMath::Lerp(Reel->Last,Someone(Far+FVector2D(4,16),false),Rise<double>(0.,.4,T));}),Far+FVector2D(4,14),44,96,34);
+            // 2: food from our store, carried over and set down among them.
+            const FVector2D Food=Land.Store()+FVector2D(3.5,0),Gift=Far+FVector2D(4,20);
+            View(Cue(3,Go(Food),[](double T){return T>.55;}),Food,48,80,34);
+            View(Cue(4,Go(Gift)),Gift,58,92,30);
+            Cue(.9,Go(Gift),Tap);
+            View(Cue(3,Go(Gift+FVector2D(9,3))),Gift,40,98,30);
+            // 3: plenty and rain over them.
+            Cue(1,Go(Far+FVector2D(0,6)),{},Miracle(TEXT("plenty")));
+            View(Cue(1.1,Go(Far+FVector2D(0,6)),Tap),Far+FVector2D(0,6),66,90,30);
+            View(Cue(3.4,Go(Far+FVector2D(12,10)),{},Empty),Far+FVector2D(0,8),66,100,28);
+            // 4: Orrun's answer over our town, and our rain on it.
+            auto Lit=[this]{const FVale& L=Land;FVector2D At(20,20);if(L.Fires.Num())At=FVector2D(L.Fires[0].P);return At;};
+            View(Cue(4,Go({10,6}),{},[this]{
+                FGodAct Omen;Omen.Act=uint8(Land.Folk().Gift(TEXT("omen")));Omen.God=2;Omen.Village=Land.Village;Omen.Amount=1;
+                if(Land.Map->Give(Omen)){Omen.Day=Land.Map->Day;Land.Herald(Omen);}
+            }),{0,10},84,84,28);
+            Cue(1,[Lit](double){return Lit();},{},[this]{Land.Pick(ETool::Hand);Land.Pick(ETool::Miracle,FRules::Shared().Miracle(TEXT("rain")));});
+            View(Cue(5,[this,Lit](double T){return FMath::Lerp(FVector2D(Land.Palm().Point),Lit(),.2);},[](double T){return T<.97;}),{8,14},62,84,30);
+            // 5: those who have made up their minds walk over.
+            View(Cue(2,Go({20,8}),{},[this,Empty,Depart]{Empty();Depart(0,160);Land.Part=.30;}),Far+FVector2D(-10,6),60,150,24);
+            View(Cue(7,[Someone,Far](double){return Someone(Far*.8,true)+FVector2D(-5,-5);},{},[this]{Rate=2;}),Far*.75,64,170,24);
+            View(Cue(8,[Someone,Mid](double){return Someone(Mid,true)+FVector2D(-5,-5);}),Mid,66,176,24);
+            View(Cue(8,[Someone](double){return Someone({20,4},true)+FVector2D(4,4);}),{24,6},70,150,26);
+            View(Cue(7,Go({30,20}),{},[this]{Rate=4;Land.Part=.62;}),Mid+FVector2D(0,-10),170,92,27);
         }else if(Take==TEXT("landfire")){
             View(Cue(.1,Go({0,0}),{},[this]{const auto& Q=FRules::Shared();FVector2D T(30,30);for(const auto& K:Land.Trees)if(K.Stands&&K.At.Size()>40){T=K.At;break;}Focus=T;Distance=Near=46;Pitch=24;Land.Cast(Q.Miracle(TEXT("fire")),Land.Ground.At(T.X,T.Y));}),{1e9,0},0,1e9,0);
             Cue(100,Go({20,20}));
@@ -161,9 +216,24 @@ void AVale::Film(const FString& Take,double Seconds,float Dt)
         }
         if(Menu!=EMenu::None)MenuOpen=1;
     }
+    if(Take==TEXT("landtwo")&&Land.Next){
+        const int View=int(Seconds*30+.5)/10,Frame=int(Seconds*30+.5)%10;
+        const FVector2D Far=Land.Other;
+        auto& Hand=Reel->Cues[0].Hand;
+        CloseMenu();
+        switch(View%6){
+        case 0:Still(.33,Far*.5+FVector2D(0,4),190,90,33);break;
+        case 1:Still(.33,Far+FVector2D(0,6),84,90,34);break;
+        case 2:Still(.33,Far+FVector2D(2,12),46,90,34);Hand=[Someone,Far](double){return Someone(Far+FVector2D(3,14),false);};break;
+        case 3:if(!Frame&&Seconds>0){Hand=[](double){return FVector2D(9,7);};Depart(-1,200);for(int K=0;K<260;K++){Land.Part=.3;Land.Step(.05,Aim({9,7},false));}}
+            {const FVector2D At=Someone(Far*.5,true);Still(.30,At,34,120,26);}break;
+        case 4:Still(.33,Far*.5+FVector2D(0,2),70,90,30);break;
+        default:Still(.93,Far*.5+FVector2D(0,6),170,84,28);break;
+        }
+    }
     auto& Q=*Reel;
     if(Q.At<0||(Q.Gone>=Q.Cues[Q.At].For&&Q.At+1<Q.Cues.Num())){
-        if(Q.At>=0)Q.Last=FVector2D(Land.Hand.Point.X,Land.Hand.Point.Y);
+        if(Q.At>=0)Q.Last=FVector2D(Land.Palm().Point);
         UE_LOG(LogTemp,Display,TEXT("Land film cue=%d at=%.1f holds=%d amount=%.1f tool=%d row=%d site=%d prayer=%.0f fires=%d roads=%d thrown=%d hour=%.1f"),Q.At+1,Seconds,int(Land.Hand.Holds),Land.Hand.Amount,int(Land.Hand.Tool),Land.Hand.Row,Land.Hand.Site,Land.V().Prayer,Land.Fires.Num(),Land.V().Roads.Num(),Land.Thrown,Land.Hour());
         Q.Gone=0;++Q.At;
         if(Q.Cues[Q.At].Start)Q.Cues[Q.At].Start();

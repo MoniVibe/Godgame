@@ -16,6 +16,7 @@ bool FVale::Shielded(FVector2D At) const
 }
 void FVale::Pick(ETool Tool,int Row)
 {
+    if(Over&&Next){Next->Pick(Tool,Row);return;}
     if(Hand.Held&&Hand.Holds!=EThing::None)return; // finish the throw first
     const bool Same=Hand.Tool==Tool&&Hand.Row==Row&&Tool!=ETool::Hand;
     Hand.Tool=Same?ETool::Hand:Tool;Hand.Row=Row;Hand.Drawing=false;
@@ -25,6 +26,7 @@ bool FVale::CanPlace(int Row,FVector2D At) const
     const auto& Rows=Folk().Works.Rows;
     if(!Rows.IsValidIndex(Row))return false;
     const double Q=Rows[Row].RadiusM;
+    if(!Ours()||!Mine(At,Q))return false;
     if(At.Size()<Q+7||FVector2D::Distance(At,Store())<Q+4)return false;
     double Low=1e9,High=-1e9;
     for(int K=0;K<8;K++){
@@ -39,6 +41,7 @@ bool FVale::CanPlace(int Row,FVector2D At) const
 uint8 FVale::CallAt(FVector2D At,int32 Person,ENear& Near) const
 {
     const auto& Rows=Folk().Works.Rows;
+    if(!Ours()){Near=ENear::None;const int I=SlotOf(Person);return I>=0?V().Folk[I].Calling:0;} // a god calls only its own
     auto WorkNear=[&](double Reach,auto Fits){
         for(const auto& W:V().Works)if(W.Stands()&&Fits(W,Rows[W.Kind].Effect)&&FVector2D::Distance(At,{W.X,W.Y})<Rows[W.Kind].RadiusM+Reach)return true;
         return false;
@@ -238,9 +241,9 @@ void FVale::MoveHand(double Dt,const FHandInput& In)
     const bool Down=In.Hold&&!Hand.Held,Up=!In.Hold&&Hand.Held;
     const double Lift=Hand.Holds!=EThing::None?R.LiftM:Hand.Tool==ETool::Miracle?R.LiftM*.9:1.8;
     const FVector To=Hand.Point+FVector(0,0,Lift);
-    const FVector Next=FMath::Lerp(Hand.P,To,1-FMath::Exp(-Dt*16));
-    Hand.V=FMath::Lerp(Hand.V,(Next-Hand.P)/Dt,1-FMath::Exp(-Dt*12)); // the last tenth of a second is the throw
-    Hand.P=Next;
+    const FVector Go=FMath::Lerp(Hand.P,To,1-FMath::Exp(-Dt*16));
+    Hand.V=FMath::Lerp(Hand.V,(Go-Hand.P)/Dt,1-FMath::Exp(-Dt*12)); // the last tenth of a second is the throw
+    Hand.P=Go;
     Hand.Grip=FMath::FInterpTo(Hand.Grip,Hand.Holds!=EThing::None?1.f:In.Hold?.8f:Hand.Hovers!=EThing::None?.25f:0.f,float(Dt),14);
     Hand.Held=In.Hold;Hand.Pouring=false;
     if(In.Hold)Hand.HeldFor+=Dt;
@@ -267,7 +270,7 @@ void FVale::MoveHand(double Dt,const FHandInput& In)
     }
     case ETool::Road:{
         // Hold and draw: a road follows the hand in short pieces, joining an end or a building it starts beside.
-        if(Down){
+        if(Down&&!Theirs()){
             Hand.Drawing=Ground.Dry(G.X,G.Y);Hand.RoadFrom=G;
             double Best=5;
             for(const auto& Q:V().Roads)for(const FVector2D& P:{FVector2D(Q.X,Q.Y),FVector2D(Q.X2,Q.Y2)})if(const double D=FVector2D::Distance(P,G);D<Best){Best=D;Hand.RoadFrom=P;}
@@ -304,12 +307,12 @@ void FVale::MoveHand(double Dt,const FHandInput& In)
                 Flash(EFlash::Raised,Ground.At(G.X,G.Y),float(Folk().Works.Rows[Hand.Row].RadiusM)*.7f);
                 Say(Folk().Works.Rows[Hand.Row].Label+TEXT(" laid out"));
                 Hand.Tool=ETool::Hand;Hand.Held=true;Hand.Grabbed=true;
-            }else Say(TEXT("No room here"));
+            }else if(!Theirs())Say(TEXT("No room here"));
         }
         break;
     }
     case ETool::Raze:
-        if(Down)if(const int W=WorkAt(G);W>=0){
+        if(Down)if(const int W=WorkAt(G);W>=0&&!Theirs()){
             const FVector At3=Ground.At(V().Works[W].X,V().Works[W].Y);
             if(Do(EFolkGift::Raze,1,W)){Flash(EFlash::Puff,At3,5,FLinearColor(.7f,.6f,.5f));Shown[W]=0;WalksStale=true;Paint.Init(FColor(0,0,0,0),Splat*Splat);PaintRoads();Reconcile(false);Hand.Tool=ETool::Hand;}
         }
@@ -318,7 +321,7 @@ void FVale::MoveHand(double Dt,const FHandInput& In)
     case ETool::Miracle:{
         const auto& M=R.Miracles[Hand.Row];
         const double Reach=M.RadiusM;
-        if(Down){Hand.HeldFor=0;Hand.Owed=0;Hand.Fits=V().Prayer>=M.Cost&&(M.Pour<=0||Do(EFolkGift::Spend,M.Cost));if(!Hand.Fits)Say(TEXT("Not enough prayer"));}
+        if(Down){Hand.HeldFor=0;Hand.Owed=0;Hand.Fits=Prayer()>=M.Cost&&(M.Pour<=0||Spend(M.Cost));if(!Hand.Fits)Say(TEXT("Not enough prayer"));}
         if(M.Pour>0&&In.Hold&&Hand.Fits){
             // Poured: rain falls where the hand goes, for as long as there is prayer to pay for it.
             Hand.Owed+=Dt;Hand.Pouring=true;
@@ -326,7 +329,7 @@ void FVale::MoveHand(double Dt,const FHandInput& In)
             for(auto& C:Rains)if(FVector2D::Distance(C.At,G)<Reach*.5){C.Left=FMath::Max(C.Left,2.5f);C.At=FMath::Lerp(C.At,G,FMath::Min(1.,Dt*3));Near=true;}
             if(!Near)Rains.Add({G,2.5f});
             if(Hand.Owed>=.5){
-                if(!Do(EFolkGift::Spend,M.Pour*Hand.Owed)){Hand.Fits=false;Say(TEXT("The prayer has run out"));}
+                if(!Spend(M.Pour*Hand.Owed)){Hand.Fits=false;Say(TEXT("The prayer has run out"));}
                 else Do(EFolkGift::Rain,M.Amount*Hand.Owed);
                 Hand.Owed=0;
             }
@@ -334,12 +337,12 @@ void FVale::MoveHand(double Dt,const FHandInput& In)
         if(Up){
             if(M.Pour<=0&&Hand.Fits){
                 const bool Flick=Hand.V.Size2D()>R.SafeMps*.8;
-                if(Flick&&Do(EFolkGift::Spend,M.Cost)){
+                if(Flick&&Spend(M.Cost)){
                     FBody B;B.Kind=EThing::Orb;B.Id=Hand.Row;B.P=Hand.P;
                     FVector Out=Hand.V*R.ThrowGain;Out.Z=FMath::Max(Out.Z,0.)+Out.Size2D()*.42;
                     B.V=Out.GetClampedToMaxSize(R.ThrowMostMps);
                     Bodies.Add(B);Thrown++;
-                }else if(!Flick&&Do(EFolkGift::Spend,M.Cost))Cast(Hand.Row,Hand.Point);
+                }else if(!Flick&&Spend(M.Cost))Cast(Hand.Row,Hand.Point);
             }
             Hand.Fits=false;Hand.HeldFor=0;
         }
@@ -354,6 +357,7 @@ void FVale::Cast(int Row,const FVector& At3)
     const auto& R=FRules::Shared();
     const auto& M=R.Miracles[Row];
     const FVector2D At=XY(At3);
+    if(!Mine(At)){Across()->Cast(Row,At3-FVector(Other,0));return;}
     if(M.Id==TEXT("rain")){Rains.Add({At,6});Do(EFolkGift::Rain,M.Amount*5);}
     else if(M.Id==TEXT("fire")){
         if(Shielded(At)){Flash(EFlash::Spark,At3+FVector(0,0,3),3,M.Colour);return;}
@@ -404,10 +408,38 @@ void FVale::Break(int Work,double Percent)
     if(!V().Works.IsValidIndex(Work)||!V().Works[Work].Stands()||Percent<3)return;
     const auto& W=V().Works[Work];
     const bool Whole=W.Done;
+    const auto Lived=Whole?Residents(Work):TArray<int32>();
     Do(EFolkGift::Break,FMath::Min(Percent,100.),Work);
     Flash(EFlash::Puff,Ground.At(W.X,W.Y,1.5),3,FLinearColor(.7f,.62f,.5f));
-    if(Whole)Say(Folk().Works.Rows[W.Kind].Label+TEXT(" broken; it needs rebuilding"));
+    if(Whole&&!W.Done)for(const int32 Id:Lived)Sign(TEXT("home-lost"),Id); // whose roof it was remember it for themselves
+    if(Whole&&Ours())Say(Folk().Works.Rows[W.Kind].Label+TEXT(" broken; it needs rebuilding"));
     WalksStale=true;
+}
+TArray<int32> FVale::Residents(int Work) const
+{
+    TArray<int32> Out;
+    const auto& W=V().Works[Work];
+    const auto& Row=Folk().Works.Rows[W.Kind];
+    if(W.Done&&Row.Effect==EWorkEffect::Beds)for(int I=0;I<V().Folk.Num();I++)
+        if(V().Folk[I].Alive()&&FVector2D::Distance(HomeOf(I),{W.X,W.Y})<Row.RadiusM+2)Out.Add(V().Folk[I].Life.Id);
+    return Out;
+}
+void FVale::Rescue(const FFire& F)
+{
+    // A fire some other god set, put out by our rain or under our dome: whoever it was coming for knows who saved them.
+    const FVector2D At=XY(F.P);
+    TArray<int32> Who;
+    if(F.Kind==EThing::None&&V().Works.IsValidIndex(F.Index))Who=Residents(F.Index);
+    for(const auto& P:People)if(P.Id&&FVector2D::Distance(XY(P.P),At)<FRules::Shared().SaveM)Who.AddUnique(P.Id);
+    int N=0;
+    for(const int32 Id:Who){
+        bool Told=false;
+        Saved.Add(Id,&Told);
+        if(Told||!Sign(TEXT("save"),Id))continue;
+        N++;
+        if(const int I=SlotOf(Id);People.IsValidIndex(I))People[I].Glow=2;
+    }
+    if(N)Say(FString::Printf(TEXT("%d saved from the fire"),N));
 }
 void FVale::Frighten(FVector2D At,double Radius)
 {
@@ -426,7 +458,7 @@ void FVale::Witness(FVector2D At,bool Kind)
     // Only a deed someone was near enough to see is talked of; then the whole village hears.
     int Saw=0;
     for(const auto& P:People)Saw+=P.Id&&FVector2D::Distance(XY(P.P),At)<FRules::Shared().WitnessM;
-    if(Saw>1)if(const int Row=Folk().Gift(Kind?TEXT("kindness"):TEXT("cruelty"));Row>=0)Map->Give(Village,Row);
+    if(Saw>1)if(const int Row=Folk().Gift(Kind?TEXT("kindness"):TEXT("cruelty"));Row>=0)Map->Give(Village,Row,Blame);
 }
 // ---- Flight ----
 void FVale::Impact(FBody& B,double Fast)
@@ -494,6 +526,8 @@ void FVale::Settle(FBody& B)
         break;
     default: break;
     }
+    // Goods brought over from the other town and left with people who pray to someone else: seen, it is a kindness.
+    if(Given>=1&&(B.Kind==EThing::Pile||B.Kind==EThing::Tree||B.Kind==EThing::Rock)){Given=0;if(!Ours())Witness(At,true);}
 }
 void FVale::MoveBodies(double Dt)
 {
@@ -591,19 +625,21 @@ void FVale::Ignite(FVector2D At,double Radius)
     auto Lit=[&](EThing Kind,int Index){for(const auto& F:Fires)if(F.Kind==Kind&&F.Index==Index)return true;return false;};
     if(Shielded(At))return;
     for(int I=0;I<Trees.Num()&&Fires.Num()<R.MostFires;I++)if(Trees[I].Stands&&FVector2D::Distance(Trees[I].At,At)<Radius&&!Lit(EThing::Tree,I))
-        Fires.Add({EThing::Tree,I,Ground.At(Trees[I].At.X,Trees[I].At.Y),0,Dice.FRand()});
-    if(const int W=WorkAt(At,Radius*.4);W>=0&&V().Works[W].Wood>0&&!Lit(EThing::None,W))Fires.Add({EThing::None,W,Ground.At(V().Works[W].X,V().Works[W].Y,2),0,0});
-    if(Radius>2&&Fires.Num()<R.MostFires)Fires.Add({EThing::Orb,-1,Ground.At(At.X,At.Y),0,0}); // a patch of grass
+        Fires.Add({EThing::Tree,I,Ground.At(Trees[I].At.X,Trees[I].At.Y),0,Dice.FRand(),Blame});
+    if(const int W=WorkAt(At,Radius*.4);W>=0&&V().Works[W].Wood>0&&!Lit(EThing::None,W))Fires.Add({EThing::None,W,Ground.At(V().Works[W].X,V().Works[W].Y,2),0,0,Blame});
+    if(Radius>2&&Fires.Num()<R.MostFires)Fires.Add({EThing::Orb,-1,Ground.At(At.X,At.Y),0,0,Blame}); // a patch of grass
 }
 void FVale::Burn(double Dt)
 {
     const auto& R=FRules::Shared();
     for(int I=Fires.Num()-1;I>=0;I--){
         FFire F=Fires[I];
+        const TGuardValue<int32> Whose(Blame,F.God);
         F.Age+=float(Dt);F.Next-=float(Dt);
         const FVector2D At=XY(F.P);
         bool Out=Shielded(At);
         for(const auto& C:Rains)Out|=FVector2D::Distance(C.At,At)<R.Miracles[FMath::Max(0,R.Miracle(TEXT("rain")))].RadiusM;
+        if(Out&&F.God!=Us){const TGuardValue<int32> Ours_(Blame,Us);Rescue(F);}
         const double Last=F.Kind==EThing::Orb?R.BurnSeconds*.45:R.BurnSeconds;
         if(!Out&&F.Next<=0){
             F.Next=1;

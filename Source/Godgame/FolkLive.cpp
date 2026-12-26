@@ -33,7 +33,7 @@ void AGenesis::SettleFolk()
         M=FFolkMap{};M.File=File;M.Protected=M.WriteFailed=true;
         UE_LOG(LogTemp,Warning,TEXT("Incompatible folk record preserved %s"),*File);
     }
-    const int Sites=M.Found(*this,FolkVillages,FolkMembers);
+    const int Sites=M.Found(*this,FolkVillages,FolkMembers,0,nullptr,FFolkRules::Shared().Gods.PerLand);
     M.Seed=Seed;M.World=ActiveWorld;M.Myr=AgeMyr;M.Star=Luminosity;FolkLiving=M.Living();
     UE_LOG(LogTemp,Display,TEXT("Folk founded world=%d sites=%d villages=%d living=%d day=%.2f"),ActiveWorld,Sites,M.Villages.Num(),M.Living(),SystemDays);
     if(!M.Villages.IsEmpty()&&!M.File.IsEmpty()&&!M.Protected&&(M.WriteFailed=!M.Save()))

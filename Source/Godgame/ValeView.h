@@ -55,6 +55,7 @@ public:
     FVector2D Focus=FVector2D(0,2),Drift=FVector2D::ZeroVector;
     double Distance=88,Yaw=90,Pitch=36,Near=88; // Yaw: the way it faces, degrees from east; Near eases to Distance
     void Look();
+    const Vale::FVale& Home() const{const auto* O=Land.Across();return !Land.Ours()&&O&&O->Ours()?*O:Land;} // the town that prays to us
     Vale::FHandInput Aim(FVector2D Ground,bool Hold) const; // the hand's words for a point on the land, from this camera
     int Rate=1;bool Paused=false,Help=false;
     // The two menus: miracles open as a wheel about the hand, building as a tray from below. One at a time.
@@ -90,7 +91,7 @@ private:
     UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Shields;
     UPROPERTY() TMap<FName,TObjectPtr<UMaterialInstanceDynamic>> Skin;
     UPROPERTY() TMap<FName,FLandBatch> Batch;
-    UPROPERTY() TObjectPtr<UTexture2D> Paint;
+    UPROPERTY() TArray<TObjectPtr<UTexture2D>> Paint; // a town each
     UPROPERTY() TArray<TObjectPtr<UTextureRenderTarget2D>> Picture; // a portrait of each building, taken of the building itself
     UPROPERTY() TArray<TObjectPtr<AActor>> Hid;
     TWeakObjectPtr<AActor> Before;
@@ -104,10 +105,16 @@ private:
     double GrabZ=0;
     int SavedDay=-1;
     FString Label;
+    // Two towns are drawn one after the other, each in its own metres; Shift is where the one being drawn stands.
+    FVector2D Shift=FVector2D::ZeroVector;
+    FVector Out(const FVector& P) const;
+    FTransform Set(const FVector& At,double Turn=0,double Scale=1) const;
+    void EachTown(TFunctionRef<void(Vale::FVale& Town,int Index)> Draw);
     bool Build();
-    UMaterialInstanceDynamic* Mid(const TCHAR* Name);
+    UMaterialInstanceDynamic* Mid(const TCHAR* Name,int Town=0); // the ground and the grass of each town wear its own paint
     FLandBatch& Add(FName Name,UStaticMesh* Mesh,UMaterialInterface* Material,bool Shadow=true);
     void BuildGround();
+    FBox2D Bounds() const;                // both towns' grids
     double Hill(double X,double Y) const; // the land past its north edge
     void ScatterGrass();
     void Show(float Dt);

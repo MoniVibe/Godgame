@@ -27,6 +27,7 @@ struct FFolkGods
 {
     TArray<FGodRow> Rows;
     int PerLand=1;
+    double ApartM=0,ApartNorthM=0; // from the first village's hearth to the second's: east and north
     double AweWeight=0,AweScale=0;int AweAxis=-1;
     int MoveFrom=1000;
     double FoodDays=1,Food=0,Beds=0,Beauty=0,BeautyFull=1,Follow=0;

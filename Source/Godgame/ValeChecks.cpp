@@ -18,8 +18,8 @@ struct FRig
 {
     FFolkMap Map;
     FVale L;
-    explicit FRig(int Members=120){
-        Map.Found(*LandWorld,1,Members,0);
+    explicit FRig(int Members=120,int Towns=1){
+        Map.Found(*LandWorld,Towns,Members,0,nullptr,Towns);
         L.Open(Map,0);
     }
     FHandInput Over(FVector2D At,bool Hold) const{
@@ -28,10 +28,11 @@ struct FRig
     void Run(double Seconds,FVector2D At,bool Hold=false){for(double T=0;T<Seconds;T+=Frame)L.Step(Frame,Over(At,Hold));}
     void Tap(FVector2D At){Run(.8,At);Run(.1,At,true);Run(.1,At);}
     double Matter() const{
-        const auto& V=Map.Villages[0];
         double N=0;
-        for(int S=0;S<Biosphere::Matter::SubstanceCount;S++)N+=double(V.Ground[S])+V.Goods[S]+V.Hand[S];
-        for(const auto& W:V.Works)if(W.Stands())N+=W.Wood+W.Stone;
+        for(const auto& V:Map.Villages){
+            for(int S=0;S<Biosphere::Matter::SubstanceCount;S++)N+=double(V.Ground[S])+V.Goods[S]+V.Hand[S];
+            for(const auto& W:V.Works)if(W.Stands())N+=W.Wood+W.Stone;
+        }
         return N;
     }
     FVector2D Clear(int Row) const{
@@ -223,6 +224,87 @@ bool FLandCheck::RunTest(const FString& Params)
         auto Bytes=[](FFolkMap& M){TArray<uint8> Out;FMemoryWriter W(Out);M.Write(W);return Out;};
         TestTrue(TEXT("The hand's acts replay to the same village"),A.Map.Acts.Num()==B.Map.Acts.Num()&&Bytes(A.Map)==Bytes(B.Map));
         TestTrue(TEXT("The map stays valid"),A.Map.Valid());
+    }
+    // i. Two towns on one land: one ground, a hand that crosses with what it holds, people who walk over, and whose doing a fire is.
+    {
+        FRig A(120,2);
+        if(!TestTrue(TEXT("The land holds both towns"),A.L.Next&&A.L.Next->Map&&A.L.Next->People.Num()>0))return false;
+        FVale& B=*A.L.Next;
+        const auto& G=A.L.Ground;
+        const int Di=FMath::RoundToInt(A.L.Other.X/G.Cell),Dj=FMath::RoundToInt(A.L.Other.Y/G.Cell),Row=FGround::Cells+1;
+        int Met=0,Off=0;
+        for(int J=0;J<Row;J++)for(int I=0;I<Row;I++)if(I-Di>=0&&I-Di<Row&&J-Dj>=0&&J-Dj<Row){Met++;Off+=FMath::Abs(G.Heights[J*Row+I]-B.Ground.Heights[(J-Dj)*Row+I-Di])>.001f;}
+        int Dry=0;for(int K=0;K<24;K++)Dry+=B.Ground.Dry(FMath::Cos(K*PI/12)*20,FMath::Sin(K*PI/12)*20);
+        TestTrue(TEXT("Both towns stand on the same ground"),Met>10000&&!Off);
+        TestEqual(TEXT("The other town stands on dry land"),Dry,24);
+        int Both=0;
+        for(const auto& T:A.L.Trees)Both+=!A.L.Mine(T.At);
+        for(const auto& T:B.Trees)Both+=!B.Mine(T.At);
+        TestEqual(TEXT("Each tree is one town's"),Both,0);
+        // A bundle taken from our store and set down by theirs.
+        const double Before=A.Matter();
+        const FVector2D Heap=A.L.Store()+FVector2D(-3.5,0),There=A.L.Other+B.Store()+FVector2D(0,3);
+        A.L.V().Goods[WoodS]+=40;
+        for(int K=0;K<1200&&A.L.Hand.Hovers!=EThing::Pile;K++)A.L.Step(Frame,A.Over(Heap,false));
+        A.Run(1,Heap,true);A.Run(.1,Heap);
+        const double Has=A.L.Hand.Amount;
+        const float Theirs=B.V().Goods[WoodS];
+        A.Run(1.5,There);
+        TestTrue(TEXT("The hand crosses with what it holds"),Has>0&&A.L.Over&&B.Hand.Holds!=EThing::None&&B.Hand.Amount==Has&&A.L.V().Hand[WoodS]==0&&FMath::Abs(B.V().Hand[WoodS]-Has)<.01);
+        A.Tap(There);A.Run(2,There+FVector2D(0,12));
+        TestTrue(TEXT("Set down there it is theirs"),B.Hand.Holds==EThing::None&&B.V().Goods[WoodS]>Theirs+Has*.9);
+        TestTrue(TEXT("Nothing is made or lost between them"),FMath::Abs(A.Matter()-Before-40)<.1);
+        // Miracles over them are paid by those who pray to us; what stands there is not ours to order.
+        A.L.V().Prayer=200;B.V().Prayer=50;
+        const int Rain=R.Miracle(TEXT("rain")),Bolt=R.Miracle(TEXT("bolt"));
+        A.L.Pick(ETool::Miracle,Bolt);A.Run(.6,A.L.Other+FVector2D(40,20));A.Tap(A.L.Other+FVector2D(40,20));
+        TestTrue(TEXT("Our people pay for a miracle over theirs"),A.L.V().Prayer<200&&B.V().Prayer>=50);
+        A.L.Pick(ETool::Hand);
+        int Room=0;for(int K=0;K<200;K++)Room+=B.CanPlace(Rules.Works.Row(TEXT("house")),{K%20*6.-60,K/20*8.-20});
+        TestEqual(TEXT("Nothing is laid out for people who pray to another"),Room,0);
+        A.Run(1,{0,20});
+        TestTrue(TEXT("The hand comes home"),!A.L.Over);
+        // What is thrown over the line lands there.
+        FBody Stone;Stone.Kind=EThing::Rock;Stone.P=FVector(A.L.Other*.5-FVector2D(12,0),20);Stone.V=FVector(30,0,6);Stone.What=uint8(Biosphere::Matter::SubstanceIndex(&Biosphere::Matter::Stone));Stone.Amount=0;
+        A.L.Bodies.Add(Stone);A.Run(.8,{0,20});
+        TestTrue(TEXT("A thrown rock flies over the line"),A.L.Bodies.IsEmpty()&&B.Bodies.Num()==1);
+        A.Run(6,{0,20});
+        // Someone moves: they set out from where they stood, with a pack, and reach a new door.
+        const int Slot=B.V().Folk.IndexOfByPredicate([&](const FFolk& F){return F.Alive()&&A.Map.Adult(F);});
+        const int32 Id=B.V().Folk[Slot].Life.Id;
+        const FVector2D Stood=FVector2D(B.People[Slot].P)+A.L.Other;
+        const int All=A.Map.Living(),Went=A.Map.Cross(1,0,Id);
+        A.Map.Advance(A.Map.Day+1);A.L.Step(Frame,A.Over({0,20},false));
+        const int New=A.L.SlotOf(Id);
+        if(TestTrue(TEXT("Who moves lives here now"),Went>0&&New>=0&&B.SlotOf(Id)<0&&FMath::Abs(A.Map.Living()-All)<6)){
+            TestTrue(TEXT("They set out from where they stood"),A.L.People[New].Moving&&A.L.People[New].Load==4&&FVector2D::Distance(FVector2D(A.L.People[New].P),Stood)<12);
+            double Took=0;
+            for(;Took<200&&A.L.People[New].Moving;Took+=1)A.Run(1,{0,20});
+            UE_LOG(LogTemp,Display,TEXT("Land moved household=%d walked_s=%.0f from=%.0f m"),Went,Took,Stood.Size());
+            TestTrue(TEXT("They reach their new door"),!A.L.People[New].Moving&&A.L.Mine(FVector2D(A.L.People[New].P)));
+        }
+        // The other god's sign sets fires among us; our rain puts them out, and those near remember who came.
+        const int Sign=A.Map.Catalogue().Gift(TEXT("omen")),Save=A.Map.Catalogue().Gift(TEXT("save"));
+        int Kept=0,Lit=0;
+        for(int Try=0;Try<6&&!Kept;Try++){
+            FGodAct Omen;Omen.Act=uint8(Sign);Omen.Village=0;Omen.God=2;Omen.Amount=1;Omen.Day=A.Map.Day;
+            A.L.Herald(Omen);
+            Lit+=A.L.Fires.Num();
+            for(const auto& F:A.L.Fires)TestEqual(TEXT("A fire knows who set it"),F.God,2);
+            const auto Burning=A.L.Fires;
+            for(const auto& F:Burning)A.L.Cast(Rain,F.P);
+            A.Run(.5,{0,20});
+            for(const auto& Act:A.Map.Acts)Kept+=Act.Act==Save&&Act.God==FVale::Us;
+            A.Run(8,{0,20});
+        }
+        UE_LOG(LogTemp,Display,TEXT("Land omen fires=%d saved=%d"),Lit,Kept);
+        TestTrue(TEXT("Those near a fire we put out know who saved them"),Kept>0);
+        TestTrue(TEXT("Both towns stay valid"),A.Map.Valid());
+        double Cost=FPlatformTime::Seconds();
+        for(int K=0;K<300;K++)A.L.Step(Frame,A.Over({K*.3,0},false));
+        Cost=(FPlatformTime::Seconds()-Cost)*1000/300;
+        UE_LOG(LogTemp,Display,TEXT("Land pair step mean_ms=%.3f"),Cost);
+        TestTrue(TEXT("A frame of two towns stays small"),Cost<6);
     }
     // h. What a frame costs with a full village (reported; only a wide guard is asserted).
     {

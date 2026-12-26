@@ -64,7 +64,7 @@ bool FFolkGods::Parse(const FString& Text,const FFolkRules& R,FString& Error)
         *Telling=Moving?Block(TEXT("telling")):nullptr,*Turning=Telling?Block(TEXT("turning")):nullptr,*Reigns=Turning&&Root->HasField(TEXT("reign"))?Block(TEXT("reign")):nullptr;
     if(!Turning||(!Reigns&&Root->HasField(TEXT("reign"))))return false;
     FString Name;
-    if(!Whole(*Land,TEXT("land"),TEXT("perLand"),1,2,PerLand))return false;
+    if(!Whole(*Land,TEXT("land"),TEXT("perLand"),1,2,PerLand)||!Num(*Land,TEXT("land"),TEXT("apartM"),60,1000,ApartM)||!Num(*Land,TEXT("land"),TEXT("apartNorthM"),-1000,1000,ApartNorthM))return false;
     if(PerLand>Rows.Num())return Fail(TEXT("land"),TEXT("perLand"),TEXT("needs a god for each village"));
     if(!Num(*Fear,TEXT("awe"),TEXT("weight"),0,1000,AweWeight)||!Num(*Fear,TEXT("awe"),TEXT("scale"),-1,1,AweScale))return false;
     if(!Fear->TryGetStringField(TEXT("axis"),Name)||(AweAxis=FFolkTies::AxisOf(Name))<0)return Fail(TEXT("awe"),TEXT("axis"),TEXT("unknown axis ")+Name);

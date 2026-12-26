@@ -510,6 +510,10 @@ int FFolkMap::Found(const AGenesis& P,int Count,int Members,int Salt,const FFolk
             // A pair shares the land: the first keeps the first god, the other the second.
             V.God=Rules->Gods.Rows[FMath::Min(Index%PerLand,Rules->Gods.Rows.Num()-1)].Id;
             if((Index^1)<Count)V.Neighbour=Index^1;
+            if(Index&1){
+                const FVector East=(FVector::UpVector^V.Direction).GetSafeNormal(),North=V.Direction^East;
+                V.Direction=(V.Direction+(East*Rules->Gods.ApartM+North*Rules->Gods.ApartNorthM)/Radius).GetSafeNormal();
+            }
         }
         V.Key=uint32(Seed)*0x9e3779b9u^uint32(Index+1)*0x85ebca6bu^uint32(Salt)*0xc2b2ae35u;
         FRandomStream R(int32(V.Key));
