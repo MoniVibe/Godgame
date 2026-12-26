@@ -1,0 +1,79 @@
+#pragma once
+#include "Folk.h"
+#include "Dom/JsonObject.h"
+
+namespace Biosphere
+{
+// Role indices address the sheet. Only a stable resident id crosses Advance.
+using FStoryRow=TSharedPtr<FJsonObject>;
+struct FStoryBook
+{
+    FSoulPolicy Policy;
+    FStoryRow Rules,Sheet;
+    TMap<FString,FStoryRow> Tags,Crafts,Things,Ways,Natures,Places,Seats;
+    TArray<FStoryRow> Cast,Wants,Outcomes,Variants;
+    TArray<FString> Roles,Villages,Axes,Positive,Negative;
+    TMap<FString,int> Worth;
+    FString Error;
+    static FString Folder();
+    static FStoryRow Read(const FString& Text);
+    bool Load(const FFolkRules& R,const FString& File,const FString& Text,const FString& Variant=FString());
+    int Law(const FString& Field) const{return int(Rules->GetNumberField(Field));}
+    FString Label(const FString& Id) const;
+};
+struct FStoryBelief { bool Yes; int Source,Day,Cause; };
+struct FStoryWant
+{
+    FString Goal,Verb;
+    int For=-1,Cause=-1,Worth=0,Deal=-1;
+};
+struct FStoryNeed
+{
+    FString Kind,Item,Fact;
+    int Other=-1;
+};
+struct FStoryBeat
+{
+    int Day,Actor,Other,Cause;
+    FString Verb,Text,Axis,Pole,Item;
+    int Margin=0;
+    bool Open=true,False=false,Mattered=false,Choice=false;
+    bool operator==(const FStoryBeat&) const=default;
+};
+struct FStoryPerson
+{
+    int Id=0,Village=-1,Slot=-1,Coins=0,Next=0,Captor=-1;
+    FString Name,Soul;
+    TMap<FString,FStoryBelief> Beliefs;
+    TMap<FString,int> Tags; // source of the effect, for control
+    TMap<FString,int> Progress,Attempts;
+    TSet<FString> Tried;
+    bool Alive() const{return Slot>=0;}
+};
+struct FStoryItem { int Owner=-1,Maker=-1; FString Place,Nature; };
+struct FFolkStory
+{
+    FFolkMap& Map;
+    const FStoryBook& Book;
+    TArray<FStoryPerson> People;
+    TMap<FString,FStoryItem> Items;
+    TArray<FStoryBeat> Beats;
+    TArray<FRandomStream> Streams;
+    int FalseBeliefs=0;
+    FFolkStory(FFolkMap& M,const FStoryBook& B):Map(M),Book(B){}
+    bool Cast(FString& Error);
+    void Locate();
+    void Advance();
+    FSettlement& Village(int A) const{return Map.Villages[People[A].Village];}
+    FFolk& Folk(int A) const{return Village(A).Folk[People[A].Slot];}
+    FRandomStream& Dice(int A){return Streams[People[A].Village];}
+    int Role(const FString& Id) const{return Book.Roles.IndexOfByKey(Id);}
+    const FString& Id(int A) const{return Book.Roles[A];}
+    int Regard(int A,int B) const;
+    bool True(const FString& Fact) const;
+    bool Believes(int A,const FString& Fact) const;
+    void Learn(int A,const FString& Fact,bool Yes=true,int Source=-1,int Cause=-1);
+    TArray<FStoryWant> Wants(int A) const;
+    FStoryNeed Need(int A,const FStoryWant& Want) const;
+};
+}

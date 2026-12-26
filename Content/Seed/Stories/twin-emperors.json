@@ -1,0 +1,60 @@
+{
+  "id": "twin-emperors",
+  "label": "Two brothers, one crown",
+  "days": 45,
+  "runs": 100,
+  "villages": [
+    {"id":"court","granary":1800},
+    {"id":"vale","granary":800}
+  ],
+  "cast": [
+    {"id":"elder","label":"The ailing emperor","village":"court","adult":true,"sex":0,"soulQ":{"war":80,"bold":250,"good":100,"law":80},"spreadQ":820,"tags":["ailing"],"purse":28,"regard":{"twin":100,"magister":220}},
+    {"id":"twin","label":"His brother","village":"court","adult":true,"sex":0,"twin":"elder","soulQ":{"war":100,"good":-220,"law":-120,"auth":480,"bold":100},"spreadQ":950,"purse":22,"regard":{"elder":60}},
+    {"id":"magister","label":"The magister","village":"court","adult":true,"stat":"wits","soulQ":{"good":-100,"law":0,"pure":-300,"auth":320,"spirit":100},"spreadQ":950,"crafts":["heartwright"],"purse":10},
+    {"id":"smith","label":"The smith","village":"vale","adult":true,"sex":0,"parent":true,"soulQ":{"good":180,"law":200},"spreadQ":800,"crafts":["forge"],"tags":["outlaw"],"purse":5},
+    {"id":"child","label":"The smith’s child","village":"vale","childOf":"smith"},
+    {"id":"scout","label":"The scout","village":"vale","adult":true,"stat":"might","soulQ":{"bold":600},"spreadQ":500,"purse":3}
+  ],
+  "things": [
+    {"id":"heart"},
+    {"id":"spring"},
+    {"id":"hammer","at":"ruin"}
+  ],
+  "places": [
+    {"id":"ruin","dc":10}
+  ],
+  "seats": [
+    {"id":"crown","label":"the crown","holders":["elder","twin"],"name":"elder"}
+  ],
+  "knows": [
+    {"who":["elder","twin"],"fact":"craft:magister:heartwright"},
+    {"who":["twin"],"fact":"craft:smith:forge"},
+    {"who":["smith","scout"],"fact":"at:hammer:ruin"},
+    {"who":["twin"],"fact":"tag:smith:outlaw"},
+    {"who":["twin","magister"],"fact":"tag:elder:ailing"}
+  ],
+  "outcomes": [
+    {"id":"bound","label":"A puppet on the throne","all":["tag:elder:bound"]},
+    {"id":"possessed","label":"A spirit wears the crown","all":["tag:elder:possessed"]},
+    {"id":"flaw","label":"A fragile reprieve","all":["tag:elder:flaw"]},
+    {"id":"saved","label":"A sound heart","all":["!dead:elder","!tag:elder:ailing"]},
+    {"id":"usurped","label":"A brother takes power","all":["alone:twin:crown","did:twin:oust:elder"]},
+    {"id":"hoard","label":"The work was withheld","all":["dead:elder","has:magister:heart"]},
+    {"id":"tooLate","label":"The hammer came too late","all":["dead:elder","has:smith:hammer"]},
+    {"id":"lost","label":"Lost on the road","all":["dead:elder","did:smith:go:smith"]},
+    {"id":"secret","label":"The secret was kept","all":["dead:elder","did:twin:withhold:magister"]},
+    {"id":"death","label":"Death before relief","all":["dead:elder"]},
+    {"id":"waiting","label":"Still waiting","all":[]}
+  ],
+  "variants": [
+    {"id":"kind","label":"A kind brother","set":{"cast.1.soulQ.good":1000}},
+    {"id":"honest","label":"An honest magister","set":{"cast.2.soulQ":{"law":1000,"good":1000,"pure":1000}}},
+    {"id":"unknown","label":"No one knows the smith","set":{"knows.1.who":[]}},
+    {"id":"public","label":"Everyone knows the smith","set":{"knows.1.who":["*"]}},
+    {"id":"equipped","label":"The smith has the hammer","set":{"things.2":{"id":"hammer","owner":"smith"}}},
+    {"id":"deadly","label":"A deadly ruin","set":{"places.0.dc":24}},
+    {"id":"hostile","label":"The brother hates his twin","set":{"cast.1.regard.elder":-1000}},
+    {"id":"hungry","label":"The valley is hungry","set":{"villages.1.granary":0}},
+    {"id":"bold","label":"A warlike patient","set":{"cast.0.soulQ":{"war":1000,"bold":1000,"law":-850,"good":-900}}}
+  ]
+}

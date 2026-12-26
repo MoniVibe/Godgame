@@ -412,6 +412,7 @@ struct FFolkDayPart
 struct FRoofKin { TMap<int32,int16> ByMother,ByFather; bool Built=false; void Build(const struct FFolkMap& M,const FSettlement& V); };
 struct FFolkMap
 {
+    friend struct FFolkStory;
     int Seed=0,World=-1,DaysPerYear=0,Day=0,Next=1;
     double Epoch=0,LocalDay=1,Radius=1;
     double Myr=0,Star=0; // geological age (Myr) and luminosity the map was founded under; part of its save key
