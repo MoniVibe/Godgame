@@ -26,6 +26,9 @@ The field notes below also reference local captures, benchmarks and a sibling Fi
 call people by where you set them down, and work seven miracles paid in prayer. Design, controls, rules and debts:
 [docs/GODS_HAND.md](docs/GODS_HAND.md). Check: `Godgame.Genesis.Land`.
 
+A second village stands on the same land under its own god, Orrun. People form their own opinion of each god, tell each
+other, and move to the town they would rather live in; a village can turn. Check: `Godgame.Genesis.FolkGods`.
+
 ## Persistent grazing ranges
 
 In the Development Editor game, visit Haven and press **Y** to follow a herd, **X** to cycle ranges and **U** for the year view. **Left Shift + F2** while following a herd permanently removes all regional wolves on the current planet. The change saves immediately. **P** pauses. The regional census advances on forward solar time, including travel in the system after discovery. Moving the sky back does not undo deaths or repeat meals. The census resumes once time passes the last simulated date. Very large jumps catch up in bounded batches.

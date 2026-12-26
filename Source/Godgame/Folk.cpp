@@ -1984,7 +1984,8 @@ int FFolkMap::Urgency(const FSettlement& V,const FFolk& F,int Option,int& Subjec
     case EFolkAct::Worship: // drawn by the regard they hold the god in
         return V.Altars&&V.Prayer<PrayerCap(V)?FMath::Clamp(Rules->Works.WorshipUrgeQ+StoredToward(V,F,TieTarget(ETieTarget::God,V.God)),0,1000):INDEX_NONE;
     case EFolkAct::Move:{
-        if(!V.Beyond.Living)return INDEX_NONE;
+        // Home is weighed now and then, each on their own day (staggered decisions, Calvo 1983).
+        if(!V.Beyond.Living||(uint32(Day)+FolkMix(uint32(F.Life.Id)))%uint32(Rules->Gods.ReviewDays))return INDEX_NONE;
         const int P=Pull(V,F);
         return P>=Rules->Gods.MoveFrom?FMath::Min(P,1000):INDEX_NONE;
     }
@@ -3311,6 +3312,14 @@ bool FFolkMap::Save()
     const auto Tmp=File+TEXT(".tmp");
     return !Out.IsError()&&Files.MakeDirectory(*FPaths::GetPath(File),true)&&
         FFileHelper::SaveArrayToFile(Bytes,*Tmp)&&Files.Move(*File,*Tmp,true,false,false,true);
+}
+FString FFolkMap::SetAside(const FString& File)
+{
+    uint32 Tag=0;
+    if(const TUniquePtr<FArchive> In(IFileManager::Get().CreateFileReader(*File));In&&In->TotalSize()>=16)*In<<Tag;
+    if((Tag>>8)!=(FolkFormat>>8)||Tag==FolkFormat)return {};
+    const FString To=FPaths::GetBaseFilename(File,false)+TEXT(".FOL")+FString::Chr(TCHAR(Tag&0xff))+TEXT(".bin");
+    return !IFileManager::Get().FileExists(*To)&&IFileManager::Get().Move(*To,*File,false)?To:FString();
 }
 bool FFolkMap::Restore()
 {

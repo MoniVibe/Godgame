@@ -19,6 +19,7 @@ TArray<uint8> GodBytes(FFolkMap& M){TArray<uint8> Out;FMemoryWriter W(Out);M.Wri
 struct FGodRun
 {
     int Moved[2]{},Turned=0,Heard=0,Told=0,Lean[2]{},Living[2]{},Deeds=0;
+    double Rush=0; // the largest share of a village that left it on one day
     bool Valid=true;
 };
 FGodRun Live(FFolkMap& M,int Days,TFunctionRef<void(FFolkMap&,int)> Hand)
@@ -29,7 +30,9 @@ FGodRun Live(FFolkMap& M,int Days,TFunctionRef<void(FFolkMap&,int)> Hand)
     int Last=-1;
     for(int D=0;D<Days;D++){
         Hand(M,D);
+        TArray<TPair<int,int>> Was;for(const auto& V:M.Villages)Was.Add({V.Living,V.Departures});
         M.Advance(M.Day+1);
+        for(int I=0;I<Was.Num();I++)if(Was[I].Key>=60)Out.Rush=FMath::Max(Out.Rush,double(M.Villages[I].Departures-Was[I].Value)/Was[I].Key);
         if(D%10==9)Out.Valid&=M.Valid();
         if(D%30==4)for(int Side=0;Side<2;Side++){
             double Q[8]{};int N=0,Over=0;
@@ -57,8 +60,8 @@ FGodRun Live(FFolkMap& M,int Days,TFunctionRef<void(FFolkMap&,int)> Hand)
 }
 void Say(const TCHAR* Name,const FGodRun& R)
 {
-    UE_LOG(LogTemp,Display,TEXT("Folk gods %s to_ours=%d to_theirs=%d turned=%d lean_to_us=%d/%d living=%d/%d heard=%d tellers=%d deeds=%d valid=%d"),
-        Name,R.Moved[0],R.Moved[1],R.Turned,R.Lean[0],R.Lean[1],R.Living[0],R.Living[1],R.Heard,R.Told,R.Deeds,R.Valid);
+    UE_LOG(LogTemp,Display,TEXT("Folk gods %s to_ours=%d to_theirs=%d turned=%d lean_to_us=%d/%d living=%d/%d heard=%d tellers=%d deeds=%d rush=%.2f valid=%d"),
+        Name,R.Moved[0],R.Moved[1],R.Turned,R.Lean[0],R.Lean[1],R.Living[0],R.Living[1],R.Heard,R.Told,R.Deeds,R.Rush,R.Valid);
 }
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFolkGodsCheck,"Godgame.Genesis.FolkGods",EAutomationTestFlags::ClientContext|EAutomationTestFlags::ProductFilter)
@@ -131,6 +134,7 @@ bool FFolkGodsCheck::RunTest(const FString& Params)
     TestTrue(TEXT("Left alone, villages much alike keep their people"),None.Moved[0]+None.Moved[1]<Pairs*2*Members/20);
     TestTrue(TEXT("The loved god draws people over"),Love.Moved[0]>=None.Moved[0]+Pairs);
     TestTrue(TEXT("The feared god draws people over"),Fear.Moved[0]>=None.Moved[0]+Pairs);
+    TestTrue(TEXT("People leave a household at a time, not all at once"),FMath::Max3(Love.Rush,Fear.Rush,Hate.Rush)<=.15);
     TestTrue(TEXT("A god who kills its own drives some of them off"),Hate.Moved[1]>None.Moved[1]);
     TestTrue(TEXT("The story of one saved person spreads by telling"),Story.Heard>=Pairs&&!None.Heard);
     TestTrue(TEXT("The other god acts for itself"),None.Deeds>0);

@@ -417,6 +417,7 @@ Add a dated line when a lane changes hands.
 - No Claude builder is writing in any checkout. Every working tree was clean when this was written.
 - 2026-12-20. Codex took custody at `98c0a1e` on the existing villager, animal and close-view branches. The first two tasks are the one-worker budget and the century wolf collapse (§7). Keep the view unchanged for these comparisons. Merge, push and cleanup remain with Claude.
 - 2026-12-26. The owner asked Claude for the god's hand (Black & White 2 play). `Vale*` files, `FolkHands.cpp`, `Content/Seed/Land` and `Content/Hearth/Land` are Claude's lane; see `docs/GODS_HAND.md`. Claude merges and pushes this work. Biology and evolution stay as they are on the owner's word.
+- 2026-12-26. Same lane, next step: the other village. `FolkGods.*` and `folk-gods.json` are Claude's too.
 
 ## 12. Evidence on disk
 

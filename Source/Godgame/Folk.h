@@ -569,6 +569,7 @@ struct FFolkMap
     void Write(FArchive& Ar);
     bool Save();
     bool Restore();
+    static FString SetAside(const FString& File); // renames a record of an older format; where it went, empty when it was left alone
     friend FArchive& operator<<(FArchive& Ar,FFolkMap& M);
     int Age(const FFolk& F) const{return Day-F.Life.Born;}
     // Age of the body in local days: lived days at the person's pace of ageing. Life stages and age risk read it.

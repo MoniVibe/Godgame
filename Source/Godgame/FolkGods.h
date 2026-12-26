@@ -29,7 +29,7 @@ struct FFolkGods
     int PerLand=1;
     double ApartM=0,ApartNorthM=0; // from the first village's hearth to the second's: east and north
     double AweWeight=0,AweScale=0;int AweAxis=-1;
-    int MoveFrom=1000;
+    int MoveFrom=1000,ReviewDays=1; // ReviewDays: how often a person weighs leaving home
     double FoodDays=1,Food=0,Beds=0,Beauty=0,BeautyFull=1,Follow=0;
     double TellShare=0,Stranger=0;int TellLeast=0,Told=-1; // Told: the memory row a teller keeps
     double TurnShare=1;int TurnLean=0,TurnDays=1;

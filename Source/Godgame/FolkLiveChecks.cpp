@@ -105,6 +105,14 @@ bool FFolkLiveCheck::RunTest(const FString& Params)
         TestFalse(TEXT("Damaged file is refused"),Damaged.Restore());
         Damaged.Protected=true;
         TestFalse(TEXT("Protected file is never overwritten"),Damaged.Save());
+        TestTrue(TEXT("Damaged file stays where it is"),FFolkMap::SetAside(File).IsEmpty()&&IFileManager::Get().FileExists(*File));
+        // A record of an older make steps aside whole, and leaves its place free for the new people.
+        const FString Old=FPaths::GetBaseFilename(File,false)+TEXT("_older.bin");
+        Bytes[0]='C';
+        FFileHelper::SaveArrayToFile(Bytes,*Old);
+        const FString Aside=FFolkMap::SetAside(Old);
+        TestTrue(TEXT("Older record steps aside"),Aside.EndsWith(TEXT(".FOLC.bin"))&&IFileManager::Get().FileSize(*Aside)==Bytes.Num()&&!IFileManager::Get().FileExists(*Old));
+        if(!Aside.IsEmpty())IFileManager::Get().Delete(*Aside);
         UE_LOG(LogTemp,Display,TEXT("Folk live save file=%s bytes=%lld"),*File,IFileManager::Get().FileSize(*File));
     }
 

@@ -69,7 +69,7 @@ bool FFolkGods::Parse(const FString& Text,const FFolkRules& R,FString& Error)
     if(!Num(*Fear,TEXT("awe"),TEXT("weight"),0,1000,AweWeight)||!Num(*Fear,TEXT("awe"),TEXT("scale"),-1,1,AweScale))return false;
     if(!Fear->TryGetStringField(TEXT("axis"),Name)||(AweAxis=FFolkTies::AxisOf(Name))<0)return Fail(TEXT("awe"),TEXT("axis"),TEXT("unknown axis ")+Name);
     Ids+=Name+TEXT("|");
-    if(!Whole(*Moving,TEXT("moving"),TEXT("from"),1,1000,MoveFrom)||!Num(*Moving,TEXT("moving"),TEXT("foodDays"),1,1000,FoodDays)||!Num(*Moving,TEXT("moving"),TEXT("food"),0,1000,Food)||
+    if(!Whole(*Moving,TEXT("moving"),TEXT("from"),1,1000,MoveFrom)||!Whole(*Moving,TEXT("moving"),TEXT("reviewDays"),1,1000,ReviewDays)||!Num(*Moving,TEXT("moving"),TEXT("foodDays"),1,1000,FoodDays)||!Num(*Moving,TEXT("moving"),TEXT("food"),0,1000,Food)||
        !Num(*Moving,TEXT("moving"),TEXT("beds"),0,1000,Beds)||!Num(*Moving,TEXT("moving"),TEXT("beauty"),0,1000,Beauty)||!Num(*Moving,TEXT("moving"),TEXT("beautyFull"),.1,1e4,BeautyFull)||
        !Num(*Moving,TEXT("moving"),TEXT("follow"),0,2,Follow))return false;
     if(!Num(*Telling,TEXT("telling"),TEXT("share"),0,1,TellShare)||!Num(*Telling,TEXT("telling"),TEXT("stranger"),0,1,Stranger)||!Whole(*Telling,TEXT("telling"),TEXT("least"),1,1000,TellLeast))return false;

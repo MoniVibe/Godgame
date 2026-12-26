@@ -57,13 +57,13 @@ void AVale::Film(const FString& Take,double Seconds,float Dt)
     };
     auto Still=[&](double Part,FVector2D F,double D,double Y,double P){Land.Part=Part;Focus=F;Distance=Near=D;Yaw=Y;Pitch=P;};
     // Lives on until a household packs and crosses to the side asked for (0 ours, 1 theirs, -1 either), then lets them set out.
-    auto Depart=[&](int Side,int Most){
+    auto Depart=[&](int Side,int Most,int Least=1){
         if(!Land.Next)return false;
         const FVale* To[]={&Land,Land.Next.Get()};
         for(int D=0;D<Most;D++){
             const int Was[]={To[0]->V().Arrivals,To[1]->V().Arrivals};
             Land.Map->Advance(Land.Map->Day+1);
-            const bool Came[]={To[0]->V().Arrivals>Was[0],To[1]->V().Arrivals>Was[1]};
+            const bool Came[]={To[0]->V().Arrivals>=Was[0]+Least,To[1]->V().Arrivals>=Was[1]+Least};
             Land.Step(.02,Aim(FVector2D(Land.Palm().Point),false));
             if(Side<0?Came[0]||Came[1]:Came[Side]){UE_LOG(LogTemp,Display,TEXT("Land film departure day=%d to_ours=%d to_theirs=%d"),Land.Map->Day,Came[0],Came[1]);return true;}
         }
@@ -174,7 +174,8 @@ void AVale::Film(const FString& Take,double Seconds,float Dt)
             View(Cue(4,[this,Someone,Far](double T){return FMath::Lerp(Reel->Last,Someone(Far+FVector2D(4,16),false),Rise<double>(0.,.4,T));}),Far+FVector2D(4,14),44,96,34);
             // 2: food from our store, carried over and set down among them.
             const FVector2D Food=Land.Store()+FVector2D(3.5,0),Gift=Far+FVector2D(4,20);
-            View(Cue(3,Go(Food),[](double T){return T>.55;}),Food,48,80,34);
+            View(Cue(3,Go(Food)),Food,48,80,34);
+            Cue(1.8,Go(Food),[this](double T){const auto& H=Land.Grasp().Hand;return T<.92&&(H.Held||H.Hovers==EThing::Pile);}); // whoever stands on the heap is left alone
             View(Cue(4,Go(Gift)),Gift,58,92,30);
             Cue(.9,Go(Gift),Tap);
             View(Cue(3,Go(Gift+FVector2D(9,3))),Gift,40,98,30);
@@ -188,10 +189,10 @@ void AVale::Film(const FString& Take,double Seconds,float Dt)
                 FGodAct Omen;Omen.Act=uint8(Land.Folk().Gift(TEXT("omen")));Omen.God=2;Omen.Village=Land.Village;Omen.Amount=1;
                 if(Land.Map->Give(Omen)){Omen.Day=Land.Map->Day;Land.Herald(Omen);}
             }),{0,10},84,84,28);
-            Cue(1,[Lit](double){return Lit();},{},[this]{Land.Pick(ETool::Hand);Land.Pick(ETool::Miracle,FRules::Shared().Miracle(TEXT("rain")));});
+            Cue(1.4,[Lit](double){return Lit();},{},[this]{Land.Pick(ETool::Hand);Land.Pick(ETool::Miracle,FRules::Shared().Miracle(TEXT("rain")));});
             View(Cue(5,[this,Lit](double T){return FMath::Lerp(FVector2D(Land.Palm().Point),Lit(),.2);},[](double T){return T<.97;}),{8,14},62,84,30);
             // 5: those who have made up their minds walk over.
-            View(Cue(2,Go({20,8}),{},[this,Empty,Depart]{Empty();Depart(0,160);Land.Part=.30;}),Far+FVector2D(-10,6),60,150,24);
+            View(Cue(2,Go({20,8}),{},[this,Empty,Depart]{Empty();Depart(0,160,10);Land.Part=.30;}),Far+FVector2D(-10,6),60,150,24);
             View(Cue(7,[Someone,Far](double){return Someone(Far*.8,true)+FVector2D(-5,-5);},{},[this]{Rate=2;}),Far*.75,64,170,24);
             View(Cue(8,[Someone,Mid](double){return Someone(Mid,true)+FVector2D(-5,-5);}),Mid,66,176,24);
             View(Cue(8,[Someone](double){return Someone({20,4},true)+FVector2D(4,4);}),{24,6},70,150,26);
@@ -234,7 +235,7 @@ void AVale::Film(const FString& Take,double Seconds,float Dt)
     auto& Q=*Reel;
     if(Q.At<0||(Q.Gone>=Q.Cues[Q.At].For&&Q.At+1<Q.Cues.Num())){
         if(Q.At>=0)Q.Last=FVector2D(Land.Palm().Point);
-        UE_LOG(LogTemp,Display,TEXT("Land film cue=%d at=%.1f holds=%d amount=%.1f tool=%d row=%d site=%d prayer=%.0f fires=%d roads=%d thrown=%d hour=%.1f"),Q.At+1,Seconds,int(Land.Hand.Holds),Land.Hand.Amount,int(Land.Hand.Tool),Land.Hand.Row,Land.Hand.Site,Land.V().Prayer,Land.Fires.Num(),Land.V().Roads.Num(),Land.Thrown,Land.Hour());
+        UE_LOG(LogTemp,Display,TEXT("Land film cue=%d at=%.1f holds=%d amount=%.1f tool=%d row=%d site=%d prayer=%.0f fires=%d roads=%d thrown=%d hour=%.1f"),Q.At+1,Seconds,int(Land.Grasp().Hand.Holds),Land.Grasp().Hand.Amount,int(Land.Grasp().Hand.Tool),Land.Grasp().Hand.Row,Land.Grasp().Hand.Site,Land.V().Prayer,Land.Fires.Num(),Land.V().Roads.Num(),Land.Thrown,Land.Hour());
         Q.Gone=0;++Q.At;
         if(Q.Cues[Q.At].Start)Q.Cues[Q.At].Start();
     }

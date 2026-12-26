@@ -30,8 +30,10 @@ void AGenesis::SettleFolk()
             if(M.Through()>SystemDays){SystemDays=M.Through();AdvanceSystem(0);}
             return;
         }
-        M=FFolkMap{};M.File=File;M.Protected=M.WriteFailed=true;
-        UE_LOG(LogTemp,Warning,TEXT("Incompatible folk record preserved %s"),*File);
+        // A record of an older make steps aside under its own name, so the new people can be kept; a damaged one is never touched.
+        const FString Aside=FFolkMap::SetAside(File);
+        M=FFolkMap{};M.File=File;M.Protected=M.WriteFailed=Aside.IsEmpty();
+        UE_LOG(LogTemp,Warning,TEXT("Incompatible folk record preserved %s"),Aside.IsEmpty()?*File:*Aside);
     }
     const int Sites=M.Found(*this,FolkVillages,FolkMembers,0,nullptr,FFolkRules::Shared().Gods.PerLand);
     M.Seed=Seed;M.World=ActiveWorld;M.Myr=AgeMyr;M.Star=Luminosity;FolkLiving=M.Living();

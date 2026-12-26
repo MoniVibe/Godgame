@@ -8,7 +8,7 @@
   ],
   "land": {"perLand": 2, "apartM": 150, "apartNorthM": 12},
   "awe": {"weight": 14, "axis": "bold", "scale": -0.6},
-  "moving": {"from": 320, "foodDays": 12, "food": 130, "beds": 150, "beauty": 200, "beautyFull": 24, "follow": 0.5},
+  "moving": {"from": 320, "reviewDays": 12, "foodDays": 12, "food": 130, "beds": 150, "beauty": 200, "beautyFull": 24, "follow": 0.5},
   "telling": {"share": 0.35, "stranger": 0.35, "least": 4},
   "turning": {"share": 0.6, "lean": 200, "days": 5}
 }
