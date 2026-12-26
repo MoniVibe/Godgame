@@ -19,7 +19,7 @@ namespace Biosphere
 // year unless a name says otherwise. First-pass balance.
 struct FFolkLaw
 {
-    static constexpr int ClimateSamples=12,NearbySources=4,MaxProducts=16,MaxActs=9,Events=12; // Events: ring per village
+    static constexpr int ClimateSamples=12,NearbySources=4,MaxProducts=16,MaxActs=48,KeyedActs=9,Events=12; // Events: ring per village
     // Founding sites: kilometres, metres, attempts.
     double SpacingKm=160,MinHeightM=1,ExploreRadiusKm=45;
     int SiteAttempts=60000;
@@ -81,9 +81,9 @@ inline constexpr FFolkLaw FolkLaw{};
 // for a day (whom: the ties file's visit seek row, else a sampled neighbour the visitor does not resent).
 // Watch: keep an eye on one's own store; Confront: face the one who wronged you; Forgive: let a wrong go; Drive: drive
 // someone off; Force: take food openly by force; Amends and Stand: the answers of one confronted (make the wrong good, or
-// stand one's ground).
+// stand one's ground). Works: a day on what the village is building together; Worship: a day at a shrine (FolkHands.cpp).
 enum class EFolkAct:uint8 { None,Forage,Gather,Study,Make,Build,Teach,Learn,Rest,Court,Raise,Explore,Share,Keep,Ask,Give,Refuse,Take,Leave,Seize,Visit,Decline,
-    Watch,Confront,Forgive,Drive,Force,Amends,Stand };
+    Watch,Confront,Forgive,Drive,Force,Amends,Stand,Works,Worship };
 enum class EFolkEffect:uint8 { Tools,Baskets,Keep,Shelter };
 // Age and Mishap were dice causes; bodies replaced them and they stay zero. A body death names what landed
 // last: an injury, wear of age or a sickness; the ledger keeps the capacity and the part that failed.
@@ -97,13 +97,19 @@ struct FFolkProduct
     uint32 Materials=0; // bit per substance whose study list holds Study
 };
 // A god act from folk-acts.json: which stock of a village it changes and by how much.
-enum class EFolkGift:uint8 { Ground,Granary,Mend };
+// The rest are what a god does with the hand (docs/GODS_HAND.md): move stocks through the hand (take, put, pour), lay out and
+// undo works and roads, call a person to a discipline, hurt or heal one person, rain, burn, break, spend prayer, and a sign
+// (a deed only seen: no stock changes, only regard).
+enum class EFolkGift:uint8 { Ground,Granary,Mend,Take,Put,Pour,Place,Raze,Road,Call,Harm,Ease,Rain,Burn,Break,Spend,Sign };
+enum class EFolkFelt:uint8 { None,One,All }; // whose regard an act moves
 struct FFolkActRow
 {
     FString Id,Label,Unit;
     EFolkGift Effect=EFolkGift::Ground;
     int Substance=-1; // Matter::Substances index for ground
     double Amount=0;  // samples for ground, food units for granary, percent of every wound, bleed and sickness eased for mend
+    bool Hand=false,Told=true; // Hand: done in the land view with its own amount, no number key; Told: the village feed mentions it
+    EFolkFelt Felt=EFolkFelt::All;
 };
 // One logged act. The log replays: the same seed with the same log gives the same history.
 struct FGodAct
@@ -116,7 +122,64 @@ struct FGodAct
     uint8 Act=0;           // folk-acts.json row
     double Amount=0;       // in the row's unit, as given
     int32 God=1;           // who acted; many gods may share a galaxy
-    friend FArchive& operator<<(FArchive& Ar,FGodAct& A){return Ar<<A.Day<<A.Village<<A.Act<<A.Amount<<A.God;}
+    // A hand act's particulars. What: a substance (Food for food), a work kind or a discipline; Who: a person id, a work index
+    // or a place (EHandPlace); X, Y to X2, Y2: metres east and north of the village's heart (a road's ends; X2 a work's turn in degrees).
+    static constexpr uint8 Food=255;
+    uint8 What=0;
+    int32 Who=0;
+    float X=0,Y=0,X2=0,Y2=0;
+    friend FArchive& operator<<(FArchive& Ar,FGodAct& A){return Ar<<A.Day<<A.Village<<A.Act<<A.Amount<<A.God<<A.What<<A.Who<<A.X<<A.Y<<A.X2<<A.Y2;}
+};
+enum class EHandPlace:int32 { Land,Store }; // where a hand act takes from or puts to: what stands on the land, or the village's gathered goods
+// folk-works.json: what a god may call a person to, what a village builds together, and what prayer brings.
+struct FFolkDiscipline
+{
+    FString Id,Label;
+    FLinearColor Colour=FLinearColor::White; // the view's bead colour
+    TArray<TPair<int,int>> Options;          // option, worth added in thousandths
+    uint32 Gather=0;                         // bit per substance this calling looks for
+    int Tilt(int Option) const{for(const auto& O:Options)if(O.Key==Option)return O.Value;return 0;}
+};
+enum class EWorkEffect:uint8 { Beds,Keep,Field,Altar,Learn };
+struct FFolkWorkRow
+{
+    FString Id,Label;
+    double Wood=0,Stone=0,Labour=0,Amount=0,RadiusM=5;
+    EWorkEffect Effect=EWorkEffect::Beds;
+    double Needs(int Bin) const{return Bin?Stone:Wood;}
+};
+struct FFolkWorks
+{
+    int UrgeQ=0,WorksUrgeQ=0,WorshipUrgeQ=0;
+    double Enough=0,CarryPerDay=0,HaulGain=0,JoinM=0;
+    double PrayerStart=0,PrayerCap=0,PrayerPerAltar=0,PrayerWorship=0,PrayerTrickle=0;
+    TArray<FFolkDiscipline> Disciplines;
+    TArray<FFolkWorkRow> Rows;
+    FString Ids;
+    bool Parse(const FString& Text,TFunctionRef<int(const FString&)> OptionOf,FString& Error);
+    int Discipline(const TCHAR* Id) const{return Disciplines.IndexOfByPredicate([&](const FFolkDiscipline& D){return D.Id==Id;})+1;} // 0 none
+    int Row(const TCHAR* Id) const{return Rows.IndexOfByPredicate([&](const FFolkWorkRow& D){return D.Id==Id;});}
+    // Which of a work's two materials a substance is: 0 wood, 1 stone, -1 neither.
+    static int Bin(int Substance){return !(Substance>=0&&Substance<Matter::SubstanceCount)?-1:Matter::Substances[Substance]==&Matter::Wood?0:Matter::Substances[Substance]->Source==Matter::ESource::Mineral?1:-1;}
+};
+// One thing a village is building or has built, where it stands. Saved with the village; far days and the land view both work on it.
+struct FFolkWork
+{
+    static constexpr uint8 Razed=255;
+    static constexpr int Most=250;
+    uint8 Kind=Razed;
+    bool Done=false;
+    float X=0,Y=0,Turn=0,Wood=0,Stone=0,Labour=0; // metres from the heart, degrees, samples in place, person-days put in
+    bool Stands() const{return Kind!=Razed;}
+    float& In(int Bin){return Bin?Stone:Wood;}
+    float In(int Bin) const{return Bin?Stone:Wood;}
+    friend FArchive& operator<<(FArchive& Ar,FFolkWork& W){return Ar<<W.Kind<<W.Done<<W.X<<W.Y<<W.Turn<<W.Wood<<W.Stone<<W.Labour;}
+};
+struct FFolkRoad
+{
+    float X=0,Y=0,X2=0,Y2=0;
+    double Off(double AtX,double AtY) const; // metres from its centre line
+    friend FArchive& operator<<(FArchive& Ar,FFolkRoad& R){return Ar<<R.X<<R.Y<<R.X2<<R.Y2;}
 };
 // Loaded once per data folder: the shared SoulSketcher contract plus the folk catalogue, products,
 // god acts, genes, traits and kinds.
@@ -129,6 +192,7 @@ struct FFolkRules
     FFolkMind Mind;   // needs, mood and memories (folk-needs.json, folk-mind.json)
     FFolkNames Names; // folk-names.json; read by the view only
     FFolkSheet Sheet; // folk-stats.json: the stat sheet and callings; read by the view, the life story and check rows
+    FFolkWorks Works;   // folk-works.json: disciplines, buildings, prayer
     FFolkChecks Checks; // folk-checks.json: intent and attempt (no rows: the step before it)
     uint8 Plan[FFolkCaps::Kinds]{};      // body plan of each kind
     uint8 NameTable[FFolkCaps::Kinds]{}; // name table of each kind
@@ -158,6 +222,9 @@ struct FFolkRules
     static const FFolkRules& From(const FString& Folder);
     static bool Load(const FString& Folder,FFolkRules& Out);
     static int ActIndex(const FString& Name); // EFolkAct by its data name, -1 if none
+    int Gift(const TCHAR* Id) const{return Acts.IndexOfByPredicate([&](const FFolkActRow& A){return A.Id==Id;});}
+    int Gift(EFolkGift Effect) const{return Acts.IndexOfByPredicate([&](const FFolkActRow& A){return A.Effect==Effect;});}
+    int Keyed() const{int N=0;while(N<Acts.Num()&&N<FFolkLaw::KeyedActs&&!Acts[N].Hand)N++;return N;} // rows with a number key
 };
 // FResident is the far-level individual. Folk keep its meaning: Id, mother
 // (Parent), Born (local day), Lean (unfed days) and Damage.
@@ -187,8 +254,10 @@ struct FFolk
     uint8 Pick=255,Runner=255,Reason=uint8(ESoulReason::NoOptions); // receipt: option ids (255 none) and ESoulReason
     uint8 Mouths=0,Feeding=0; // dependants' rations drawn on this pantry yesterday and today, in tenths of a ration
     uint8 Kind=0;                          // folk-kinds.json row
+    uint8 Calling=0;                       // the discipline a god called them to (folk-works.json row + 1), 0 none
     uint8 Cover=255;                       // derived, not saved: the share of their household with a bed (x255), rebuilt each day and on restore
     uint8 Genes[FFolkCaps::Genes][2]{};    // copy 0 from the mother, copy 1 from the father; read only at conception
+    static constexpr uint8 WakeFlag=1;     // in Flags: something happened to them; they decide again on their next day
     static constexpr uint8 BodyFlag=16;    // in Flags: the person has marks in the village list (the village's Bodies hold what they can do)
     static constexpr uint8 TieFlag=32;     // in Flags: the person holds stored ties in the village list
     static constexpr uint8 MemoryFlag=64;  // in Flags: the person holds memories in the village list
@@ -237,6 +306,13 @@ struct FSettlement
     double ForageCap=0,Forage=0,Granary=0,Beds=0,Keep=0;
     float Ground[Matter::SubstanceCount]{}; // exposed and finite
     float Goods[Matter::SubstanceCount]{};  // gathered, ready to use
+    // A god's hand over this village: what it holds, what is being built, roads, and the prayer miracles are paid with.
+    float Hand[Matter::SubstanceCount]{};   // samples in the hand
+    double HandFood=0,Prayer=0;
+    bool Touched=false;                     // a god has laid a hand here: prayer is counted from then on
+    TArray<FFolkWork> Works;                // indices stay; a work undone keeps its row as Razed
+    TArray<FFolkRoad> Roads;
+    int Altars=0,Learning=0;double Haul=1;  // derived from Works and Roads (Reckon); not saved
     TArray<FFolk> Folk;
     TArray<int16> Vacant;
     TArray<FFolkDeath> Dead; // ledger of everyone who died here, sorted by id
@@ -334,7 +410,11 @@ struct FFolkMap
     // A god's act on a village, recorded in the log and applied now. Changes a stock only (and, through the ties
     // file's act rows, the regard of the people it touched toward that god).
     bool Give(int Village,int Act,int32 God=1);
+    bool Give(FGodAct Act); // the same with particulars; false when it cannot be done now (nothing to take, no prayer, ...)
+    bool Can(const FGodAct& Act) const;
     void Land(); // applies logged acts whose day has come
+    double PrayerCap(const FSettlement& V) const;
+    void Reckon(FSettlement& V) const; // Altars, Learning and Haul from what stands and the roads
     // Hooks, not saved. Audit sees every decision after its receipt is stored, with the choices it
     // weighed and its situation (FFolkRules situation index, -1 for a reply to someone's offer).
     // Dying sees a death before it is applied.
@@ -478,6 +558,14 @@ struct FFolkMap
     // A check's modifier: the row's weighted stat points as an ability modifier, the trade's skill, the doing modifiers (public: the rolls gate reads it).
     int Mod(const FSettlement& V,const FFolk& F,const FCheckRow& C,int Trade=-1) const;
 private:
+    // Hands (FolkHands.cpp).
+    void LandHand(FSettlement& V,const FGodAct& A,const FFolkActRow& Row,TArray<int16>& Eased);
+    int OpenWork(const FSettlement& V,const FFolk& F) const;      // the site a builder can do something on today, -1 none
+    int CalledGather(const FSettlement& V,const FFolk& F) const;  // the substance a calling looks for, -1 none
+    void WorkOn(FSettlement& V,FFolk& F,double Yield,double Carry);
+    void Raise(FSettlement& V,int Work);                          // finishes a work whose materials and labour are in
+    void Unmake(FSettlement& V,int Work);                         // its effect ends
+    void Pray(FSettlement& V) const;                              // the day's trickle, and the cap
     void Live(FSettlement& V,FFolkDayPart& Part);   // the village part of a day: everything up to the births
     void Bear(FSettlement& V,FFolkDayPart& Part);   // the births (ids given out in the ordered part) and the day's tail
     void Each(void (FFolkMap::*Step)(FSettlement&,FFolkDayPart&)); // one step over every village, on the workers
@@ -556,7 +644,7 @@ private:
     bool Catch(FSettlement& V,int Slot,int Illness,int32 From,FRandomStream* Dice=nullptr); // true when they died of it
     bool Injure(FSettlement& V,int Slot,bool Grown,FRandomStream& Dice,int Row=-1,int Doing=-2); // Row: an injury row by index (fights); Doing: the option it happened in (-2: what they are doing)
     bool WearDown(FSettlement& V,int Slot,int Lived,FRandomStream& Dice);
-    void Mend(FSettlement& V,double Share,TArray<int16>& Eased); // Eased: the slots whose bodies it eased
+    void Mend(FSettlement& V,double Share,TArray<int16>& Eased,int32 Only=0); // Eased: the slots whose bodies it eased
     double InjuryChance(const FFolk& F,bool Grown) const;
     double InjuryChance(const FFolk& F,bool Grown,int Act,double Exposure) const; // a checked deed: its row's daily chance x days of exposure
     double WearAt(int Lived,int Row) const; // daily wear steps of one row at a body age in days

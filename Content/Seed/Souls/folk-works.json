@@ -1,0 +1,28 @@
+{
+  "schemaKind": "GodgameFolkWorksV1",
+  "schemaVersion": 1,
+  "$comment": "What a village builds together and what a god may call a person to (docs/GODS_HAND.md). disciplines: a calling adds the listed worth (thousandths) to options the person already weighs, they always notice those options, and that work presses on them at least urgeQ; their soul still chooses, so hunger, fear and grudges can win. gather lists the substances a calling looks for (a Matter.h name, or mineral for every mineral). works: a site takes wood (Heartwood samples) and stone (any mineral, samples) from the village's gathered goods or from a god's hand, and labour (person-days of an ordinary day's building). effect when it stands: beds = sleeping places for the households worst off, keep = food units kept from spoiling, field = food units added to the land's standing forage, altar = people may worship here, learn = worth added to teaching and learning. radiusM is the ground it takes. haul: a day's carrying gains this share when every standing work lies within joinM of a road. prayer is what miracles are paid with: the day's worship, and a trickle from everyone who holds a god dear. First-pass numbers.",
+  "urgeQ": 700,
+  "enoughGoods": 220,
+  "worksUrgeQ": 420,
+  "worshipUrgeQ": 160,
+  "carryPerDay": 5,
+  "haul": { "gain": 0.35, "joinM": 14 },
+  "prayer": { "start": 160, "cap": 240, "perAltar": 260, "worship": 14, "trickle": 0.25 },
+  "disciplines": [
+    { "id": "farmer", "label": "Farmer", "colour": [0.95, 0.70, 0.16], "options": { "forage": 340 } },
+    { "id": "forester", "label": "Forester", "colour": [0.20, 0.62, 0.24], "options": { "gather": 360 }, "gather": ["Heartwood"] },
+    { "id": "miner", "label": "Miner", "colour": [0.42, 0.52, 0.66], "options": { "gather": 360 }, "gather": ["mineral"] },
+    { "id": "builder", "label": "Builder", "colour": [0.93, 0.38, 0.12], "options": { "works": 380, "build-shelter": 160 } },
+    { "id": "teacher", "label": "Teacher", "colour": [0.52, 0.30, 0.86], "options": { "teach": 340, "study": 180 } },
+    { "id": "parent", "label": "Parent", "colour": [0.95, 0.36, 0.55], "options": { "court": 300, "raise-child": 320 } },
+    { "id": "worshipper", "label": "Worshipper", "colour": [0.98, 0.93, 0.72], "options": { "worship": 400 } }
+  ],
+  "works": [
+    { "id": "house", "label": "House", "wood": 12, "stone": 6, "labour": 9, "effect": "beds", "amount": 9, "radiusM": 5.5 },
+    { "id": "storehouse", "label": "Storehouse", "wood": 16, "stone": 8, "labour": 12, "effect": "keep", "amount": 700, "radiusM": 7.5 },
+    { "id": "field", "label": "Field", "wood": 4, "stone": 0, "labour": 8, "effect": "field", "amount": 900, "radiusM": 11 },
+    { "id": "school", "label": "School", "wood": 14, "stone": 14, "labour": 14, "effect": "learn", "amount": 70, "radiusM": 7.5 },
+    { "id": "shrine", "label": "Shrine", "wood": 8, "stone": 26, "labour": 18, "effect": "altar", "amount": 1, "radiusM": 9 }
+  ]
+}

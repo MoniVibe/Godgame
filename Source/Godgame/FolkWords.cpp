@@ -77,6 +77,15 @@ FString FolkEventWords(const FFolkMap& M,const FSettlement& V,const FFolkEvent& 
     case EFolkEvent::Act:{
         if(!R.Acts.IsValidIndex(E.Detail))return TEXT("A god acted");
         const auto& Row=R.Acts[E.Detail];
+        if(Row.Hand){
+            // A hand act names what it touched: the person, the building or the discipline.
+            const FGodAct* A=M.Acts.IsValidIndex(E.Who)?&M.Acts[E.Who]:nullptr;
+            FString On;
+            if(A&&Row.Felt==EFolkFelt::One)On=FolkName(R,V,A->Who);
+            if(A&&Row.Effect==EFolkGift::Call)On+=A->What&&R.Works.Disciplines.IsValidIndex(A->What-1)?TEXT(", ")+R.Works.Disciplines[A->What-1].Label:TEXT(", free again");
+            if(A&&(Row.Effect==EFolkGift::Place)&&R.Works.Rows.IsValidIndex(A->What))On=R.Works.Rows[A->What].Label;
+            return On.IsEmpty()?Row.Label:Row.Label+TEXT(": ")+On;
+        }
         const double Amount=M.Acts.IsValidIndex(E.Who)?M.Acts[E.Who].Amount:Row.Amount;
         return FString::Printf(TEXT("%s: %s %s%s%s"),*Row.Label,*FolkWhole(Amount),*Row.Unit,Row.Substance>=0?TEXT(" of "):TEXT(""),
             Row.Substance>=0?Matter::Substances[Row.Substance]->Name:TEXT(""));

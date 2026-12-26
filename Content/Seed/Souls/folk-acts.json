@@ -1,10 +1,25 @@
 {
   "schemaKind": "GodgameFolkActsV1",
   "schemaVersion": 1,
-  "$comment": "God acts on a village (AGENTS.md law 6: gods nudge, they do not puppet). An act changes a stock of the village and never a person's task, knowledge or soul. effect: ground = exposed samples of substance (a Matter.h FSubstance name) land on the village's ground; granary = food units go into the village granary; mend = bodies only: every wound, bleed and sickness in the village loses amount percent of its severity (scars, losses and wear stay). amount is per act, in the unit named. Rows are numbered by order: the live panel gives row 1 with key 1 and so on (at most 9 rows). First-pass amounts.",
+  "$comment": "God acts on a village (AGENTS.md law 6: gods nudge, they do not puppet). An act changes a stock of the village and never a person's task, knowledge or soul. effect: ground = exposed samples of substance (a Matter.h FSubstance name) land on the village's ground; granary = food units go into the village granary; mend = bodies only: every wound, bleed and sickness in the village loses amount percent of its severity (scars, losses and wear stay). amount is per act, in the unit named. Rows are numbered by order: the live panel gives row 1 with key 1 and so on (at most 9 keyed rows, first in the file). hand rows are what a god does with the hand in the land view (docs/GODS_HAND.md); they have no key, carry their own amount, person, place and substance in the log, and felt names whose regard moves (none, one: the person touched, all: everyone in the village), told whether the village's feed mentions it. First-pass amounts.",
   "acts": [
     { "id": "meteor-gift", "label": "Meteor gift", "effect": "ground", "substance": "Nickel iron", "amount": 150, "unit": "samples" },
     { "id": "plenty", "label": "Plenty", "effect": "granary", "amount": 2500, "unit": "food units" },
-    { "id": "mending", "label": "Mending", "effect": "mend", "amount": 60, "unit": "percent eased" }
+    { "id": "mending", "label": "Mending", "effect": "mend", "amount": 60, "unit": "percent eased" },
+    { "id": "hand-take", "label": "Taken up", "effect": "take", "amount": 1, "unit": "samples", "hand": true, "felt": "none", "told": false },
+    { "id": "hand-put", "label": "Set down", "effect": "put", "amount": 1, "unit": "samples", "hand": true, "felt": "none", "told": false },
+    { "id": "hand-pour", "label": "Poured out", "effect": "pour", "amount": 1, "unit": "samples", "hand": true, "felt": "none", "told": false },
+    { "id": "lay-out", "label": "A site laid out", "effect": "place", "amount": 1, "unit": "sites", "hand": true, "felt": "none", "told": true },
+    { "id": "raze", "label": "A work undone", "effect": "raze", "amount": 1, "unit": "works", "hand": true, "felt": "none", "told": true },
+    { "id": "road", "label": "A road drawn", "effect": "road", "amount": 1, "unit": "roads", "hand": true, "felt": "none", "told": false },
+    { "id": "calling", "label": "Called", "effect": "call", "amount": 1, "unit": "calls", "hand": true, "felt": "one", "told": true },
+    { "id": "harm", "label": "Hurt by a god", "effect": "harm", "amount": 1, "unit": "percent", "hand": true, "felt": "one", "told": true },
+    { "id": "ease", "label": "Healed by a god", "effect": "ease", "amount": 1, "unit": "percent eased", "hand": true, "felt": "one", "told": true },
+    { "id": "rain", "label": "Rain", "effect": "rain", "amount": 1, "unit": "percent of the land", "hand": true, "felt": "all", "told": true },
+    { "id": "burn", "label": "Burnt", "effect": "burn", "amount": 1, "unit": "samples", "hand": true, "felt": "none", "told": false },
+    { "id": "break", "label": "A work broken", "effect": "break", "amount": 1, "unit": "percent of the work", "hand": true, "felt": "all", "told": true },
+    { "id": "offering", "label": "Prayer spent", "effect": "spend", "amount": 1, "unit": "prayer", "hand": true, "felt": "none", "told": false },
+    { "id": "kindness", "label": "A kindness seen", "effect": "sign", "amount": 1, "unit": "deeds", "hand": true, "felt": "all", "told": false },
+    { "id": "cruelty", "label": "A cruelty seen", "effect": "sign", "amount": 1, "unit": "deeds", "hand": true, "felt": "all", "told": false }
   ]
 }

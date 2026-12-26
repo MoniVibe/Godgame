@@ -177,7 +177,7 @@ float AGenesis::DrawFolkHistory(Illumination::FSheet& UI,float X,float Y,float B
     const float CX=X+W-Pad-CW-28; // room at the right for each chart's top and bottom figure
     auto Xof=[&](double Day){return CX+CW*float((Day-First)/FMath::Max(1.,double(Last-First)));};
     // God acts on this village since watching began.
-    TArray<TPair<int,int>> Gifts;for(const auto& A:M.Acts)if(A.Village==FolkVisit&&A.Day>=H.Since)Gifts.Add({A.Day,A.Act});
+    TArray<TPair<int,int>> Gifts;for(const auto& A:M.Acts)if(A.Village==FolkVisit&&A.Day>=H.Since&&!(M.Catalogue().Acts.IsValidIndex(A.Act)&&M.Catalogue().Acts[A.Act].Hand))Gifts.Add({A.Day,A.Act});
     const FLinearColor Bar=FLinearColor::FromSRGBColor(L.HistoryBar),Line=FLinearColor::FromSRGBColor(L.HistoryInk),Gift=FLinearColor::FromSRGBColor(L.HistoryGift);
     int Row=0;
     auto Frame=[&](const FString& Label,const FString& Figure,float& RY,float& RH){

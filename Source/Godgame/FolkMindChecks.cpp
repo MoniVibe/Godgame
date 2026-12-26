@@ -1337,7 +1337,7 @@ bool FFolkMindCheck::RunTest(const FString& Params)
         TestTrue(TEXT("Restored timeline continues identically"),Same&&After.Valid());
         TArray<uint8> File;
         FFileHelper::LoadFileToArray(File,*Before.File);
-        const bool Tag=File.Num()>4&&File[0]==0x42&&File[1]==0x4c&&File[2]==0x4f&&File[3]==0x46;
+        const bool Tag=File.Num()>4&&File[0]==0x43&&File[1]==0x4c&&File[2]==0x4f&&File[3]==0x46;
         const FString Old=Dir/TEXT("FolkA.bin");
         File[0]=0x41; // "FOLA" little-endian: 41 4c 4f 46
         FFileHelper::SaveArrayToFile(File,*Old);
@@ -1348,9 +1348,9 @@ bool FFolkMindCheck::RunTest(const FString& Params)
         TArray<uint8> Now;FFileHelper::LoadFileToArray(Now,*Old);
         int Living=0;for(const auto& V:Before.Villages)Living+=V.Living;
         int MemEnd=0;for(const auto& V:Before.Villages)MemEnd+=V.Memories.Num();
-        UE_LOG(LogTemp,Display,TEXT("Folk mind save tag=FOLB tag_ok=%d memories=%d holders=%d bytes=%d restored=%d old_file tag=FOLA refused=%d protected_not_written=%d untouched=%d sizeof_folk=%d budget=256 bytes_per_memory=%d memories_per_person=%.2f bytes_per_person=%.1f cap=%d"),
+        UE_LOG(LogTemp,Display,TEXT("Folk mind save tag=FOLC tag_ok=%d memories=%d holders=%d bytes=%d restored=%d old_file tag=FOLA refused=%d protected_not_written=%d untouched=%d sizeof_folk=%d budget=256 bytes_per_memory=%d memories_per_person=%.2f bytes_per_person=%.1f cap=%d"),
             Tag,Memories,Holders,File.Num(),Restored,Refused,Kept,Now==File,int(sizeof(FFolk)),int(sizeof(FFolkMemory)),double(MemEnd)/FMath::Max(1,Living),double(MemEnd)*sizeof(FFolkMemory)/FMath::Max(1,Living),Mind.Cap);
-        TestTrue(TEXT("Saves carry the FOLB tag"),Tag);
+        TestTrue(TEXT("Saves carry the FOLC tag"),Tag);
         TestTrue(TEXT("An old FOLA file is refused and left untouched"),Refused&&Kept&&Now==File);
         TestTrue(TEXT("The person record stays within 256 bytes"),sizeof(FFolk)<=256);
         TestTrue(TEXT("A memory is at most 12 bytes"),sizeof(FFolkMemory)<=12);

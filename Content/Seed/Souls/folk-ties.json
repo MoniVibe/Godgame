@@ -44,6 +44,13 @@
     { "id": "plenty", "on": "act", "act": "plenty", "holder": "done", "toward": "god", "amount": 400, "need": "food", "low": 0.1, "axis": "spirit", "scale": 0.8 },
     { "id": "mending", "on": "act", "act": "mending", "holder": "done", "toward": "god", "amount": 350, "need": "eased", "low": 0.0, "axis": "spirit", "scale": 0.8 },
     { "id": "meteor-gift", "on": "act", "act": "meteor-gift", "holder": "done", "toward": "god", "amount": 40, "need": "none", "low": 1.0, "axis": "spirit", "scale": 0.8 },
+    { "id": "called", "on": "act", "act": "calling", "holder": "done", "toward": "god", "amount": 60, "need": "none", "low": 1.0, "axis": "spirit", "scale": 0.8 },
+    { "id": "harmed", "on": "act", "act": "harm", "holder": "done", "toward": "god", "amount": -420, "need": "none", "low": 1.0, "axis": "spirit", "scale": 0.0 },
+    { "id": "eased", "on": "act", "act": "ease", "holder": "done", "toward": "god", "amount": 380, "need": "none", "low": 1.0, "axis": "spirit", "scale": 0.8 },
+    { "id": "rained", "on": "act", "act": "rain", "holder": "done", "toward": "god", "amount": 90, "need": "food", "low": 0.3, "axis": "spirit", "scale": 0.8 },
+    { "id": "broken", "on": "act", "act": "break", "holder": "done", "toward": "god", "amount": -70, "need": "none", "low": 1.0, "axis": "spirit", "scale": 0.0 },
+    { "id": "kindness", "on": "act", "act": "kindness", "holder": "done", "toward": "god", "amount": 35, "need": "none", "low": 1.0, "axis": "spirit", "scale": 0.8 },
+    { "id": "cruelty", "on": "act", "act": "cruelty", "holder": "done", "toward": "god", "amount": -60, "need": "none", "low": 1.0, "axis": "spirit", "scale": 0.0 },
     { "id": "hosted", "on": "visited", "holder": "done", "toward": "other", "amount": 70, "esteem": 0.15, "axis": "xeno", "scale": -0.4, "house": 0.0, "village": 0.05 },
     { "id": "visitor", "on": "visited", "holder": "doer", "toward": "other", "amount": 50, "axis": "good", "scale": 0.3, "house": 0.0, "village": 0.0 }
   ],

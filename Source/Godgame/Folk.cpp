@@ -17,16 +17,19 @@ namespace Biosphere
 namespace
 {
 // KinHungry: a dependant went unfed yesterday; KinHungryNow: today, so far.
-constexpr uint8 EventFlag=1,SurplusFlag=2,KinHungryFlag=4,KinHungryNowFlag=8,NoOption=255;
+constexpr uint8 EventFlag=FFolk::WakeFlag,SurplusFlag=2,KinHungryFlag=4,KinHungryNowFlag=8,NoOption=255;
 const TCHAR* ActNames[]={TEXT("none"),TEXT("forage"),TEXT("gather"),TEXT("study"),TEXT("make"),TEXT("build"),TEXT("teach"),
     TEXT("learn"),TEXT("rest"),TEXT("court"),TEXT("raise"),TEXT("explore"),TEXT("share"),TEXT("keep"),
     TEXT("ask"),TEXT("give"),TEXT("refuse"),TEXT("take"),TEXT("leave"),TEXT("seize"),TEXT("visit"),TEXT("decline"),
-    TEXT("watch"),TEXT("confront"),TEXT("forgive"),TEXT("drive"),TEXT("force"),TEXT("amends"),TEXT("stand")};
-static_assert(UE_ARRAY_COUNT(ActNames)==int(EFolkAct::Stand)+1);
-static_assert(int(EFolkAct::Stand)<32); // per-act tables hold 32
+    TEXT("watch"),TEXT("confront"),TEXT("forgive"),TEXT("drive"),TEXT("force"),TEXT("amends"),TEXT("stand"),TEXT("works"),TEXT("worship")};
+static_assert(UE_ARRAY_COUNT(ActNames)==int(EFolkAct::Worship)+1);
+static_assert(int(EFolkAct::Worship)<32); // per-act tables hold 32
 constexpr int MeterFull=FMindCaps::Full; // a meter at its top (ticks x 256)
 const TCHAR* EffectNames[]={TEXT("tools"),TEXT("baskets"),TEXT("keep"),TEXT("shelter")};
-const TCHAR* GiftNames[]={TEXT("ground"),TEXT("granary"),TEXT("mend")};
+const TCHAR* GiftNames[]={TEXT("ground"),TEXT("granary"),TEXT("mend"),TEXT("take"),TEXT("put"),TEXT("pour"),TEXT("place"),TEXT("raze"),TEXT("road"),
+    TEXT("call"),TEXT("harm"),TEXT("ease"),TEXT("rain"),TEXT("burn"),TEXT("break"),TEXT("spend"),TEXT("sign")};
+static_assert(UE_ARRAY_COUNT(GiftNames)==int(EFolkGift::Sign)+1);
+const TCHAR* FeltNames[]={TEXT("none"),TEXT("one"),TEXT("all")};
 // The trait rule beside each body-fed rule (Count: no trait feeds it).
 constexpr EFolkScale TraitOf[]={EFolkScale::Yield,EFolkScale::Yield,EFolkScale::Yield,EFolkScale::Making,EFolkScale::Finding,
     EFolkScale::Tiredness,EFolkScale::Rations,EFolkScale::Learning,EFolkScale::Learning,EFolkScale::Count,EFolkScale::Count,
@@ -176,9 +179,18 @@ static bool LoadRules(FFolkRules& R,const FString& Folder,FString& Error)
             for(int S=0;S<Matter::SubstanceCount;S++)if(Substance==Matter::Substances[S]->Name)A.Substance=S;
             if(A.Substance<0){Error=A.Id+TEXT(" substance");return false;}
         }
+        Row->TryGetBoolField(TEXT("hand"),A.Hand);Row->TryGetBoolField(TEXT("told"),A.Told);
+        if(A.Hand!=(A.Effect>EFolkGift::Mend)){Error=A.Id+TEXT(" hand: a hand row needs a hand effect, and only they do");return false;}
+        if(FString Felt;Row->TryGetStringField(TEXT("felt"),Felt)){
+            const int W=Named(FeltNames,Felt);
+            if(W<0){Error=A.Id+TEXT(" felt: needs none, one or all");return false;}
+            A.Felt=EFolkFelt(W);
+        }
         Ids+=FString::Printf(TEXT("%s:%d:%d|"),*A.Id,Kind,A.Substance);
         R.Acts.Add(A);
     }
+    if(!ReadSeed(Folder,TEXT("folk-works.json"),Text,Error)||!R.Works.Parse(Text,[&R](const FString& Name){return R.Policy.Find(Name);},Error))return false;
+    Ids+=R.Works.Ids;
     // Heredity: genes and traits, then kinds.
     FString Kinds;
     if(!ReadSeed(Folder,TEXT("folk-genes.json"),Text,Error)||!ReadSeed(Folder,TEXT("folk-kinds.json"),Kinds,Error)||
@@ -251,7 +263,7 @@ static bool LoadRules(FFolkRules& R,const FString& Folder,FString& Error)
             for(const auto& T:S.Traits)Ids+=FString::Printf(TEXT("t%d:%g|"),T.Key,T.Value);
             for(const auto& C:S.Capacities)Ids+=FString::Printf(TEXT("c%d:%g|"),C.Key,C.Value);
         }
-    }else for(int O=0;O<R.Act.Num();O++)if(R.Act[O]>=EFolkAct::Watch&&R.Act[O]!=EFolkAct::Amends&&R.Act[O]!=EFolkAct::Stand)
+    }else for(int O=0;O<R.Act.Num();O++)if(R.Act[O]>=EFolkAct::Watch&&R.Act[O]<EFolkAct::Amends)
     {Error=FString::Printf(TEXT("folk-situations.json: %s: act: %s needs check rows (folk-checks.json)"),*R.Policy.Options[O].Id,ActNames[int(R.Act[O])]);return false;}
     // Names are not rules: their syllables stay out of the catalogue, so renaming a people never refuses a save.
     R.Catalog=FCrc::StrCrc32(*Ids);
@@ -285,7 +297,7 @@ FArchive& operator<<(FArchive& Ar,FFolk& F)
     for(auto& V:F.Skill)Ar<<V;
     for(auto& V:F.Handled)Ar<<V;
     Ar<<F.Sex<<F.Option<<F.Days<<F.Subject<<F.Tired<<F.Cold<<F.Tools<<F.Baskets<<F.Care<<F.Flags<<F.Wait<<F.Pick<<F.Runner<<F.Reason
-        <<F.Mouths<<F.Feeding<<F.House<<F.Kind<<F.Standing<<F.Mood<<F.Raised;
+        <<F.Mouths<<F.Feeding<<F.House<<F.Kind<<F.Calling<<F.Standing<<F.Mood<<F.Raised;
     for(auto& M:F.Meter)Ar<<M;
     // Trait bytes are derived from the genes and rebuilt on restore.
     for(auto& G:F.Genes)Ar<<G[0]<<G[1];
@@ -309,6 +321,14 @@ FArchive& operator<<(FArchive& Ar,FSettlement& S)
     Ar<<S.ForageCap<<S.Forage<<S.Granary<<S.Beds<<S.Keep;
     for(auto& V:S.Ground)Ar<<V;
     for(auto& V:S.Goods)Ar<<V;
+    for(auto& V:S.Hand)Ar<<V;
+    Ar<<S.HandFood<<S.Prayer<<S.Touched;
+    int Works=S.Works.Num(),Roads=S.Roads.Num();
+    Ar<<Works<<Roads;
+    if(Works<0||Works>FFolkWork::Most||Roads<0||Roads>1<<16){Ar.SetError();return Ar;}
+    if(Ar.IsLoading()){S.Works.SetNum(Works);S.Roads.SetNum(Roads);}
+    for(auto& W:S.Works)Ar<<W;
+    for(auto& R:S.Roads)Ar<<R;
     Ar<<S.Founders<<S.Living<<S.Births;
     for(auto& V:S.Deaths)Ar<<V;
     Ar<<S.Hungry<<S.Stored;
@@ -449,7 +469,7 @@ int FFolkMap::Found(const AGenesis& P,int Count,int Members,int Salt,const FFolk
         if(H.Trees>0)V.Ground[Matter::SubstanceIndex(&Matter::Wood)]+=float(Matter::Wood.SamplesPerSite*L.StockPerSample*H.Trees);
         V.ForageCap=L.ForageUnits*FMath::Clamp(H.ForageRate/L.ReferenceForageRate,L.MinForageScale,L.MaxForageScale)*
             FMath::Clamp(S.Rain/L.RainReference,.5,1.5)*Rules->ForageScale;
-        V.Forage=V.ForageCap;
+        V.Forage=V.ForageCap;V.Prayer=Rules->Works.PrayerStart;
         // Deposits within walking range that an explorer can find. Real samples of the planet.
         for(int J=0;J<FFolkLaw::NearbySources;J++){
             V.Sources[J]=NoOption;
@@ -934,7 +954,7 @@ void FFolkMap::Heal(FSettlement& V,FRandomStream& Dice)
     for(int16 S:Dirty)if(V.Folk[S].Alive())Settle(V,S,EDeath::Sickness);
     for(const auto& C:Catches)if(V.Folk[C.Slot].Alive())Catch(V,C.Slot,C.Row,C.From);
 }
-void FFolkMap::Mend(FSettlement& V,double Share,TArray<int16>& Eased)
+void FFolkMap::Mend(FSettlement& V,double Share,TArray<int16>& Eased,int32 Only)
 {
     const auto& A=Rules->Body;
     TArray<int16,TInlineAllocator<64>> Dirty;
@@ -943,7 +963,7 @@ void FFolkMap::Mend(FSettlement& V,double Share,TArray<int16>& Eased)
     int Out=0;
     for(int I=0;I<L.Num();I++){
         FFolkMark M=L[I];
-        if(M.Kind==EMark::Wound||M.Kind==EMark::Bleed||M.Kind==EMark::Sick){
+        if((!Only||M.Who==Only)&&(M.Kind==EMark::Wound||M.Kind==EMark::Bleed||M.Kind==EMark::Sick)){
             if(const auto* B=V.Bodies.Find(M.Who);B&&(Dirty.IsEmpty()||Dirty.Last()!=B->Slot))Dirty.Add(B->Slot);
             M.Severity=uint8(FMath::RoundToInt(M.Severity*(1.-Share)));
             Tally().Mended++;
@@ -1929,9 +1949,16 @@ int FFolkMap::Urgency(const FSettlement& V,const FFolk& F,int Option,int& Subjec
     // Foraging is worth what is standing within reach (the same reach Work gathers by), and only while the
     // household's larder is below comfort: nobody strips the commons to fill a full pantry.
     case EFolkAct::Forage:{
-        return V.Forage>=L.RationUnits&&HungerQ>0?FMath::RoundToInt(HungerQ*FMath::Clamp(V.Forage/(V.ForageCap*L.DepletionCover),0.,1.)):INDEX_NONE;
+        // One called to the land works it past their own larder (the surplus is theirs to share or keep).
+        const int Press=F.Calling&&Rules->Works.Disciplines[F.Calling-1].Tilt(Option)>0?FMath::Max(HungerQ,Rules->Works.UrgeQ):HungerQ;
+        return V.Forage>=L.RationUnits&&Press>0?FMath::RoundToInt(Press*FMath::Clamp(V.Forage/(V.ForageCap*L.DepletionCover),0.,1.)):INDEX_NONE;
     }
-    case EFolkAct::Gather: return (Subject=ChooseGather(V,F,Urge))>=0?Urge:INDEX_NONE;
+    case EFolkAct::Gather:
+        if(F.Calling)if(const int S=CalledGather(V,F);S>=0){Subject=S;return Rules->Works.UrgeQ;}
+        return (Subject=ChooseGather(V,F,Urge))>=0?Urge:INDEX_NONE;
+    case EFolkAct::Works: return (Subject=OpenWork(V,F))>=0?Rules->Works.WorksUrgeQ:INDEX_NONE;
+    case EFolkAct::Worship: // drawn by the regard they hold the god in
+        return V.Altars&&V.Prayer<PrayerCap(V)?FMath::Clamp(Rules->Works.WorshipUrgeQ+StoredToward(V,F,TieTarget(ETieTarget::God,1)),0,1000):INDEX_NONE;
     case EFolkAct::Study: return (Subject=ChooseStudy(V,F))>=0?Need(V,F,Rules->Need[Option]):INDEX_NONE;
     case EFolkAct::Make: return (Subject=ChooseMake(V,F,Urge))>=0?Urge:INDEX_NONE;
     case EFolkAct::Build:{
@@ -2231,6 +2258,7 @@ bool FFolkMap::Start(FSettlement& V,int Slot,int Option,int Subject,FRandomStrea
     };
     switch(Rules->Act[Option]){
     case EFolkAct::Gather: case EFolkAct::Study: F.Subject=uint8(Subject);break;
+    case EFolkAct::Works: if(!V.Works.IsValidIndex(Subject))return false;F.Subject=uint8(Subject);break;
     case EFolkAct::Make:{
         const int Row=Subject;
         if(Row<0)return false;
@@ -2457,11 +2485,14 @@ void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
                 if(!Tilted)continue;
             }
             Subjects[C.Option]=INDEX_NONE;
-            const int Urge=Urgency(V,F,C.Option,Subjects[C.Option],Food);
+            int Urge=Urgency(V,F,C.Option,Subjects[C.Option],Food);
             if(Urge<0)continue;
+            // A god's calling: worth added to what they already weigh, always noticed, pressing at least so much. Never a pick.
+            const int Call=F.Calling?Rules->Works.Disciplines[F.Calling-1].Tilt(C.Option):0;
+            if(Call)Urge=FMath::Max(Urge,Rules->Works.UrgeQ);
             // Group ties tilt it; so do the mood and what the person still feels about their past (folk-mind.json).
             // Unnoticed options cost nothing more: noticing comes before the worth is weighed.
-            if(Notice&&K.NoticeDc[C.Option]>=0){
+            if(Notice&&!Call&&K.NoticeDc[C.Option]>=0){
                 if(Sees==MAX_int32){Sees=Mod(V,F,*Notice);SeeDie=Dice.RandRange(1,K.Die);}
                 const auto R=K.Read(SeeDie,Sees,K.NoticeDc[C.Option]-K.NeedEase*Urge/1000);
                 Tally().Checks[int(ECheckUse::Notice)][int(R.Degree)]++;
@@ -2470,6 +2501,8 @@ void FFolkMap::Decide(FSettlement& V,int Slot,FRandomStream& Dice)
                 Tally().Roll[int(EFolkRoll::Noticed)]++;
             }
             if(!Prompted)Tilted=Tilt(F,C.Option,Mem);
+            Tilted+=Call;
+            if(V.Learning&&(Rules->Act[C.Option]==EFolkAct::Teach||Rules->Act[C.Option]==EFolkAct::Learn))Tilted+=V.Learning; // a school stands
             int Worth=FMath::Clamp(Scaled(C.Worth,Urge)+Shift(V,F,C.Option,INDEX_NONE)+Tilted,0,1000);
             if(Judge&&K.Judged[C.Option]){
                 if(Weighs==MAX_int32)Weighs=Mod(V,F,*Judge);
@@ -2571,7 +2604,7 @@ double FFolkMap::Work(FSettlement& V,int Slot,FRandomStream& Dice)
         F.Handled[S]=uint8(FMath::Min(255,F.Handled[S]+FMath::RoundToInt(Count)));
         Reveal(V,F,S);
     };
-    const double Carry=1.+(F.Baskets?Rules->Bonus[int(EFolkEffect::Baskets)]:0.);
+    const double Carry=(1.+(F.Baskets?Rules->Bonus[int(EFolkEffect::Baskets)]:0.))*V.Haul; // roads shorten every trip
     // A checked deed: the stats and skill its row names enter through the check, so its yield keeps only tools,
     // tiredness and the mood (the trait, body and skill factors of Output go). Its degree is what the day brings.
     auto Tooled=[&](EBodyRule Rule){return (1.+(F.Tools?Rules->Bonus[int(EFolkEffect::Tools)]:0.))*(1.-F.Tired/255.*L.TiredDrag)*Moved(F,Rule);};
@@ -2627,6 +2660,20 @@ double FFolkMap::Work(FSettlement& V,int Slot,FRandomStream& Dice)
         break;
     }
     case EFolkAct::Build: Handle(F.Subject,1);Practice(F,TradeOfSubstance(F.Subject));Wear(F.Tools);if(K.Find(ECheckUse::Build))Exposure=0;break;
+    case EFolkAct::Works:{
+        const int Trade=TradeOfSubstance(Matter::SubstanceIndex(&Matter::Wood));
+        double Yield,Gain=1;
+        if(const auto* C=K.Find(ECheckUse::Build)){
+            const auto& D=C->Of(Check(V,F,*C,Trade,C->Dc,Dice).Degree);
+            Yield=D.Yield*Tooled(EBodyRule::Building);Gain=D.Skill;
+        }else Yield=Output(F,Trade,EBodyRule::Building);
+        WorkOn(V,F,Yield,Carry);
+        Practice(F,Trade,Gain);Wear(F.Tools);
+        break;
+    }
+    case EFolkAct::Worship:
+        if(V.Altars)V.Prayer+=Rules->Works.PrayerWorship*(1.+FMath::Max(0,StoredToward(V,F,TieTarget(ETieTarget::God,1)))/1000.);
+        break;
     case EFolkAct::Raise:
         if(V.Folk.IsValidIndex(F.Target)){
             auto& C=V.Folk[F.Target];
@@ -2935,6 +2982,7 @@ void FFolkMap::Bear(FSettlement& V,FFolkDayPart& Part)
         F.Mouths=F.Feeding;F.Feeding=0;
         F.Flags=uint8((F.Flags&~(KinHungryFlag|KinHungryNowFlag))|(F.Flags&KinHungryNowFlag?KinHungryFlag:0));
     }
+    if(V.Touched)Pray(V);
     V.Hungry=float(Part.Hungry)/FMath::Max(1,V.Living);
     V.Stored=float(Part.Stored);
 }
@@ -3037,8 +3085,16 @@ void FFolkMap::Advance(int Goal)
 bool FFolkMap::Give(int Village,int Act,int32 God)
 {
     const auto& R=Catalogue();
-    if(!R.Valid||!Villages.IsValidIndex(Village)||!R.Acts.IsValidIndex(Act)||God<1||God>=1<<28)return false;
-    Acts.Add({Day,Village,uint8(Act),R.Acts[Act].Amount,God});
+    if(!R.Acts.IsValidIndex(Act))return false;
+    FGodAct A;
+    A.Village=Village;A.Act=uint8(Act);A.Amount=R.Acts[Act].Amount;A.God=God;
+    return Give(A);
+}
+bool FFolkMap::Give(FGodAct A)
+{
+    A.Day=Day;
+    if(!Can(A))return false;
+    Acts.Add(A);
     Land();
     return true;
 }
@@ -3057,11 +3113,12 @@ void FFolkMap::Land()
         case EFolkGift::Ground: V.Ground[Row.Substance]+=float(A.Amount);break;
         case EFolkGift::Granary: V.Granary+=A.Amount;break;
         case EFolkGift::Mend: Mend(V,FMath::Clamp(A.Amount/100.,0.,1.),Eased);break; // bodies only: wounds, bleeds and sickness eased
+        default: LandHand(V,A,Row,Eased);break;
         }
-        Note(V,EFolkEvent::Act,Applied-1,A.Act,A.God);
+        if(Row.Told)Note(V,EFolkEvent::Act,Applied-1,A.Act,A.God);
         // Belief earned by the act (Black and White): every person it touches, by their need as it lands.
         if(!R.Ties.On[int(ETieEvent::Act)].IsEmpty())
-            for(int I=0;I<V.Folk.Num();I++)if(V.Folk[I].Alive())Happen(V,ETieEvent::Act,INDEX_NONE,I,A.God,Eased.Contains(int16(I))?1.:0.,A.Act);
+            for(int I=0;I<V.Folk.Num()&&Row.Felt!=EFolkFelt::None;I++)if(V.Folk[I].Alive()&&(Row.Felt==EFolkFelt::All||V.Folk[I].Life.Id==A.Who))Happen(V,ETieEvent::Act,INDEX_NONE,I,A.God,Eased.Contains(int16(I))?1.:0.,A.Act);
     }
 }
 bool FFolkMap::Valid() const
@@ -3072,7 +3129,7 @@ bool FFolkMap::Valid() const
     for(int I=0;I<Acts.Num();I++){
         const auto& A=Acts[I];
         if(!Villages.IsValidIndex(A.Village)||!R.Acts.IsValidIndex(A.Act)||!FMath::IsFinite(A.Amount)||A.Amount<0||A.God<1||A.God>=1<<28||
-           (I&&A.Day<Acts[I-1].Day)||(I<Applied&&A.Day>Day))return false;
+           (I&&A.Day<Acts[I-1].Day)||(I<Applied&&A.Day>Day)||!FMath::IsFinite(A.X)||!FMath::IsFinite(A.Y)||!FMath::IsFinite(A.X2)||!FMath::IsFinite(A.Y2))return false;
     }
     TBitArray<> Seen(false,Next);
     int People=0; // with marks, against the derived bodies
@@ -3081,7 +3138,14 @@ bool FFolkMap::Valid() const
         if(!FMath::IsFinite(V.Forage)||V.Forage<0||V.Forage>V.ForageCap*1.000001||!FMath::IsFinite(V.Granary)||V.Granary<0||
            !FMath::IsFinite(V.Beds)||V.Beds<0||!FMath::IsFinite(V.Keep)||V.Keep<0||V.Births<0||V.Founders<0)return false;
         for(int S=0;S<Matter::SubstanceCount;S++)
-            if(!FMath::IsFinite(V.Ground[S])||V.Ground[S]<-1.e-3f||!FMath::IsFinite(V.Goods[S])||V.Goods[S]<-1.e-3f)return false;
+            if(!FMath::IsFinite(V.Ground[S])||V.Ground[S]<-1.e-3f||!FMath::IsFinite(V.Goods[S])||V.Goods[S]<-1.e-3f||!FMath::IsFinite(V.Hand[S])||V.Hand[S]<-1.e-3f)return false;
+        if(!FMath::IsFinite(V.HandFood)||V.HandFood<0||!FMath::IsFinite(V.Prayer)||V.Prayer<0||V.Works.Num()>FFolkWork::Most)return false;
+        for(const auto& W:V.Works){
+            if(!W.Stands())continue;
+            if(!R.Works.Rows.IsValidIndex(W.Kind)||!FMath::IsFinite(W.X)||!FMath::IsFinite(W.Y)||!FMath::IsFinite(W.Turn))return false;
+            const auto& Row=R.Works.Rows[W.Kind];
+            if(!(W.Wood>=0&&W.Wood<=Row.Wood+1.e-3)||!(W.Stone>=0&&W.Stone<=Row.Stone+1.e-3)||!(W.Labour>=0&&W.Labour<=Row.Labour+1.e-3))return false;
+        }
         int64 Dead=0;
         for(int D:V.Deaths){if(D<0)return false;Dead+=D;}
         int Alive=0;
@@ -3091,6 +3155,7 @@ bool FFolkMap::Valid() const
             ++Alive;
             if(F.Life.Id<0||F.Life.Id>=Next||Seen[F.Life.Id]||F.Life.Born>Day||F.Life.Lean<0||!FMath::IsFinite(F.Food)||F.Food<0||!FMath::IsFinite(F.Beds)||F.Beds<0)return false;
             Seen[F.Life.Id]=true;
+            if(F.Calling>R.Works.Disciplines.Num())return false;
             if(F.Partner>=0&&(F.Partner==I||!V.Folk.IsValidIndex(F.Partner)||!V.Folk[F.Partner].Alive()||V.Folk[F.Partner].Partner!=I))return false;
             if((F.Option!=NoOption&&F.Option>=R.Act.Num())||(F.Days&&F.Option==NoOption)||(F.Known>>Matter::StudyCount))return false;
             if(F.Keeper<0||F.Keeper>=Next||(F.Keeper&&!V.Folk.IsValidIndex(F.Kept)))return false;
@@ -3171,9 +3236,9 @@ bool FFolkMap::Valid() const
     return People==BodyCount();
 }
 void FFolkMap::Write(FArchive& Ar){Ar<<*this;}
-// "FOLB": each person keeps which soul axes upbringing moved (FOLA: each person keeps the soul they were born with beside their current soul (FOL9: each tie keeps its esteem share and a 24-bit day (FOL8: need meters, mood and memories per person, the sex of
+// "FOLC": what a god's hand holds, works, roads, prayer, callings and an act's particulars (FOLB: each person keeps which soul axes upbringing moved (FOLA: each person keeps the soul they were born with beside their current soul (FOL9: each tie keeps its esteem share and a 24-bit day (FOL8: need meters, mood and memories per person, the sex of
 // the dead; FOL7: ties per village, standing, the god of each act; FOL6: body marks, what failed in the ledger)).
-static constexpr uint32 FolkFormat=0x464f4c42;
+static constexpr uint32 FolkFormat=0x464f4c43;
 bool FFolkMap::Save()
 {
     if(File.IsEmpty()||Protected||!Valid())return false;
@@ -3212,6 +3277,7 @@ bool FFolkMap::Restore()
     for(auto& V:Loaded.Villages)for(auto& F:V.Folk)if(F.Alive())for(const auto& M:V.MarksOf(F.Life.Id))
         if(M.Part>=Loaded.Rules->Body.Plans[Loaded.Rules->Plan[F.Kind]].Parts.Num())return false;
     Loaded.Rebuild();
+    for(auto& V:Loaded.Villages)Loaded.Reckon(V);
     if(Loaded.Rules->HouseholdBeds)for(auto& V:Loaded.Villages)Loaded.Homes(V); // cover is derived: rebuilt from the saved beds
     // Until when each holder's memories are felt: derived from the memories themselves.
     for(auto& V:Loaded.Villages){
