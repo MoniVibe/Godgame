@@ -354,7 +354,7 @@ void FFolkMap::LandHand(FSettlement& V,const FGodAct& A,const FFolkActRow& Row,T
         const double Share=FMath::Clamp(A.Amount/100.,0.,1.);
         V.Forage=FMath::Min(V.ForageCap,V.Forage+V.ForageCap*Share);
         // Young trees take: up to the wood this land carries.
-        const double Stand=Matter::Wood.SamplesPerSite*FolkLaw.StockPerSample*Rule(V.Zone).Trees;
+        const double Stand=Matter::Wood.SamplesPerSite*FolkLaw.StockPerSample*Rule(V.Zone).Trees*Catalogue().WoodStand;
         float& Wood=V.Ground[Matter::SubstanceIndex(&Matter::Wood)];
         if(Wood<Stand)Wood=float(FMath::Min(Stand,Wood+Stand*Share*.25));
         break;

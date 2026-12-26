@@ -360,6 +360,10 @@ public:
     void PlaceVillageCamera(double Blend);
     void TickVillage(float Dt);
     bool GiveVillage(int Act);
+    // The land one can put a hand into (ValeView): the visited village up close, in the round.
+    UPROPERTY() TObjectPtr<class AVale> OpenVale;
+    bool OpenLand(int Village);
+    void CloseLand();
     void NextPerson(int Step);
     const FFolkPanel& BuildVillagePanel();
     void DrawVillage(AHearthHUD& Hud,int W,int H);

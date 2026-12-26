@@ -147,6 +147,7 @@ void AGenesis::TickVillage(float Dt)
         else{FolkVisit=-1;Refresh();return;}
     }
     if(Key(EKeys::H)){Help=true;return;}
+    if(Key(EKeys::Enter)){OpenLand(FolkVisit);return;}
     if(Key(EKeys::Up)||Key(EKeys::Down)){
         const int N=Folk->Villages.Num();
         VisitVillage((FolkVisit+(Key(EKeys::Up)?1:N-1))%N);
@@ -207,7 +208,7 @@ void AGenesis::TickVillage(float Dt)
     }
     // Number keys give the rows of folk-acts.json in order.
     const FKey Digits[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine};
-    const int Acts=FMath::Min<int>(UE_ARRAY_COUNT(Digits),Biosphere::FFolkRules::Shared().Acts.Num());
+    const int Acts=FMath::Min<int>(UE_ARRAY_COUNT(Digits),Biosphere::FFolkRules::Shared().Keyed());
     for(int K=0;K<Acts;K++)if(Key(Digits[K]))GiveVillage(K);
     // Close view and overview; what the circles' colour shows.
     if(Key(EKeys::V)){if(FolkClose){FolkClose=FolkFollow=FolkSteer=false;Requested=Biosphere::FolkView.ViewHeightM;}else EnterFolkClose(true);}
@@ -732,7 +733,7 @@ void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
             const auto& Acts=FFolkRules::Shared().Acts;
             float X=Left+Pad;
             const float Y=Top+FolkNearLaw.BandU-34,ChipH=24;
-            for(int K=0;K<FMath::Min(Acts.Num(),9);K++){
+            for(int K=0;K<FFolkRules::Shared().Keyed();K++){
                 const FString Label=Acts[K].Label;
                 const float Width=UI.Measure(Label,Theme.Caption-1)+38;
                 if(X+Width>Left+StripW-Pad*.5f)break;
@@ -759,7 +760,7 @@ void AGenesis::DrawVillage(AHearthHUD& Hud,int W,int H)
         const auto& Acts=FFolkRules::Shared().Acts;
         float X=Left;
         const float Y=Base+10;
-        for(int K=0;K<FMath::Min(Acts.Num(),9);K++){
+        for(int K=0;K<FFolkRules::Shared().Keyed();K++){
             const auto& A=Acts[K];
             const FString Label=FString::Printf(TEXT("%s  (%s %s)"),*A.Label,*FolkWhole(A.Amount),A.Substance>=0?Matter::Substances[A.Substance]->Name:*A.Unit);
             const float Width=FMath::Min(PanelW,UI.Measure(Label,Theme.Small)+62);

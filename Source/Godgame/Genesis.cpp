@@ -1,4 +1,5 @@
 #include "Genesis.h"
+#include "ValeView.h"
 #include "Winter.h"
 #include "PackHistory.h"
 #include "Misc/ScopeExit.h"
@@ -83,6 +84,7 @@ void AGenesis::EndPlay(const EEndPlayReason::Type Reason)
 {
     if(auto* Queries=IConsoleManager::Get().FindConsoleVariable(TEXT("r.AllowOcclusionQueries")))
         Queries->Unset(ECVF_SetByPluginHighPriority,TEXT("GodgameGenesis"));
+    if(OpenVale)CloseLand();
     RecordEncounter();SaveRanges();SaveFolk();
     SaveFamily();
     Chimes.Stop();
@@ -206,6 +208,7 @@ void AGenesis::Tick(float Dt)
         if(CleanView)Help=false;
     }
     ReadHUD(*PC,Dt);
+    if(OpenVale){OpenVale->Play(*PC,Dt);return;}
     auto Key=[&](FKey K){return UIPressed(*PC,K);};
     auto Down=[&](FKey K){return UIDown(*PC,K);};
     if(Migration&&Migration->Winter){

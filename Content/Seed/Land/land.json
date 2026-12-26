@@ -1,0 +1,36 @@
+{
+  "schemaKind": "GodgameLandV1",
+  "schemaVersion": 1,
+  "$comment": "The land view and the god's hand (docs/GODS_HAND.md). Metres, seconds, degrees unless a name says otherwise. numbers: the clock, walking, throwing, fire. miracles: cost is prayer; pour is prayer per second while the hand is held (0: one use); radiusM its reach; amount what it does there per use or per second. drops: setting a person down gently within reachM of the named thing calls them to that discipline (first match wins; free ends a calling). First-pass numbers.",
+  "numbers": {
+    "DaySeconds": 110, "NightFrom": 0.80, "Dawn": 0.06,
+    "WalkMps": 2.6, "RoadGain": 1.7, "FleeMps": 6.5, "DwellSeconds": 3.2,
+    "WoodPerTree": 0.5, "StonePerRock": 8, "GrowSeconds": 5,
+    "ExtentM": 170, "Gravity": 16, "ThrowGain": 1.0, "ThrowMostMps": 62, "LiftM": 4.5,
+    "SafeMps": 11, "DeadlyMps": 46, "RockCrushPerMps": 1.5, "HitRadiusM": 2.6,
+    "ScoopSamples": 8, "ScoopPerSecond": 26, "PourPerSecond": 9, "ScoopFood": 120, "ScoopFoodPerSecond": 380, "HandSamples": 60, "SweepM": 4.5, "WoodsWithinM": 118, "SweepSeconds": 0.12, "HandFood": 1200,
+    "TapSeconds": 0.22, "RoadStepM": 7, "RoadWidthM": 2.6, "PathWear": 0.05, "PathHeal": 0.006,
+    "BurnSeconds": 11, "SpreadPerSecond": 0.10, "SpreadM": 6.5, "FireHarm": 22, "HouseBurn": 45, "MostFires": 90,
+    "RevealPerSecond": 0.035, "WitnessM": 45, "FearSeconds": 7
+  },
+  "drops": [
+    { "near": "site", "reachM": 5, "call": "builder" },
+    { "near": "shrine", "reachM": 7, "call": "worshipper" },
+    { "near": "school", "reachM": 6, "call": "teacher" },
+    { "near": "field", "reachM": 5, "call": "farmer" },
+    { "near": "tree", "reachM": 5, "call": "forester" },
+    { "near": "rock", "reachM": 5, "call": "miner" },
+    { "near": "hearth", "reachM": 6, "call": "free" },
+    { "near": "home", "reachM": 4, "call": "parent" },
+    { "near": "meadow", "reachM": 0, "call": "farmer" }
+  ],
+  "miracles": [
+    { "id": "rain", "label": "Rain", "cost": 10, "pour": 12, "radiusM": 16, "amount": 1.2, "colour": [0.35, 0.70, 1.0] },
+    { "id": "fire", "label": "Fire", "cost": 30, "pour": 0, "radiusM": 5, "amount": 1, "colour": [1.0, 0.38, 0.08] },
+    { "id": "heal", "label": "Heal", "cost": 35, "pour": 0, "radiusM": 13, "amount": 70, "colour": [0.45, 1.0, 0.55] },
+    { "id": "bolt", "label": "Lightning", "cost": 45, "pour": 0, "radiusM": 4, "amount": 65, "colour": [0.72, 0.80, 1.0] },
+    { "id": "shield", "label": "Shield", "cost": 50, "pour": 0, "radiusM": 24, "amount": 40, "colour": [0.60, 0.92, 1.0] },
+    { "id": "plenty", "label": "Harvest", "cost": 60, "pour": 0, "radiusM": 8, "amount": 1, "colour": [1.0, 0.80, 0.25] },
+    { "id": "meteor", "label": "Meteor", "cost": 140, "pour": 0, "radiusM": 15, "amount": 80, "colour": [1.0, 0.55, 0.25] }
+  ]
+}

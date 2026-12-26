@@ -1,6 +1,7 @@
 #include "Hearth.h"
 #include "Transplant.h"
 #include "Genesis.h"
+#include "ValeView.h"
 #include "Folk.h"
 #include "FolkView.h"
 #include "FolkNear.h"
@@ -1108,6 +1109,13 @@ public:
                     UE_LOG(LogTemp,Display,TEXT("Passage frame=%d route=%d day=%.8f distance_m=%.2f speed_mpd=%.1f biome=%s"),
                         Frame,World->Follow,World->SystemDays,H.Distance,H.Speed,World->Here.Habitat().Name);
                 }
+            }else if(Watch.StartsWith(TEXT("land"))&&Watch!=TEXT("landfall")){
+                // The hand's land (ValeFilm.cpp): a scripted hand on live state of its own.
+                if(Frame==-WarmupFrames){
+                    World->LiveRanges=true;World->Refresh();
+                    if(!World->VisitVillage(0)||!World->OpenLand(World->FolkVisit)){Test->AddError(TEXT("No land to open on this world"));return true;}
+                }
+                World->OpenVale->Film(Watch,FMath::Max(Frame,0)/double(FramesPerSecond),Frame>0?1.f/FramesPerSecond:1.f/120);
             }else if(Watch==TEXT("folkatlas")){
                 // The atlas population layer over the villages of the live folk map.
                 if(Frame==-WarmupFrames){

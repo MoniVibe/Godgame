@@ -521,7 +521,7 @@ bool FFolkChangeCheck::RunTest(const FString& Params)
         const int Wood=Matter::SubstanceIndex(&Matter::Wood),Stone=Matter::SubstanceIndex(&Rule(V.Zone).Loose);
         V.Ground[Wood]=0;V.Ground[Stone]=0;
         W.Advance(W.Day+Year);
-        const double Stand=Matter::Wood.SamplesPerSite*FolkLaw.StockPerSample*Rule(V.Zone).Trees;
+        const double Stand=Matter::Wood.SamplesPerSite*FolkLaw.StockPerSample*Rule(V.Zone).Trees*Rules.WoodStand;
         UE_LOG(LogTemp,Display,TEXT("Folk change homes people=%d cover_wrong=%d beds_held=%.2f village_beds=%.2f | wood_after_a_year=%.2f of_standing=%.2f stone_after_a_year=%.2f trees=%.2f"),
             People,Wrong,SumBeds,Village,V.Ground[Wood],Stand,V.Ground[Stone],Rule(V.Zone).Trees);
         TestTrue(TEXT("Each person's cover is their household's beds against its members"),People>0&&Wrong==0);

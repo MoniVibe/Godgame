@@ -1,4 +1,5 @@
 #include "Illumination.h"
+#include "ValeView.h"
 #include "Genesis.h"
 #include "Hearth.h"
 #include "CanvasItem.h"
@@ -360,6 +361,12 @@ void AGenesis::Draw(AHearthHUD& Hud)
 {
     using namespace Illumination;
     HUDTargets.Areas.Reset();
+    if(OpenVale){
+        int W=0,H=0;
+        if(auto* PC=GetWorld()->GetFirstPlayerController())PC->GetViewportSize(W,H);
+        if(W>0&&H>0&&!CleanView)OpenVale->Draw(Hud,W,H);
+        return;
+    }
     if(Forming){DrawBirth(Hud);return;}
     if(!InSystem&&!Comparing)DrawBlood(Hud);
     if(CleanView&&!DayWatch&&!Microcosm&&!(Gardening&&GardenView==Botany::EView::Pond)){
