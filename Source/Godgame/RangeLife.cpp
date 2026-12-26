@@ -1113,7 +1113,8 @@ void AGenesis::RecordEncounter()
         M.Alarmed|=M.Fleeing;
         M.TravelledM+=A.Travel;
         M.Start=A.At-FVector2D(H.RearM,0.);
-        M.DepartS=M.TravelMps=0;M.Destination=M.Start;
+        M.DepartS=A.Act==EAct::Dead?FMath::Min(Trail.IntervalS,Trail.Seconds+DayWatch->Seconds):0.;
+        M.TravelMps=0;M.Destination=M.Start;
         M.Velocity=FVector2D::ZeroVector;M.StartS=M.Until=0;M.Target=INDEX_NONE;M.Fleeing=M.Returning=false;M.Meal=0;
     };
     const double Meal=FMath::Min(L.Grass,D.Grazed+D.HerdGrazed);
@@ -1137,6 +1138,8 @@ void AGenesis::RecordEncounter()
             if(!L.Trail.Small.IsValidIndex(A.PlotSlot))continue;
             auto& B=L.Trail.Small[A.PlotSlot];
             if(!B.Alive()&&Trail.Moves[A.PlotSlot].Id==A.Slot){
+                // An existing body may have been picked up and set down.
+                if(A.History.Used)Finish(A.PlotSlot,A);
                 B.Food=float(A.Meat);
                 continue;
             }

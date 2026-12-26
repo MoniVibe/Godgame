@@ -1864,7 +1864,7 @@ bool FGenesisCheck::RunTest(const FString& Params)
                 Foods.Num(),CalfResult.Minerals.X,CalfResult.Minerals.Y,CalfResult.Minerals.Z);
             TestTrue(TEXT("Ingested minerals reflect real meals"),(CalfResult.Grazed==0)==CalfResult.Minerals.IsNearlyZero());
             TestTrue(TEXT("Incapacitated parent cannot shield"),Exposed.Guarded==0);
-            bool CheckedGrip=false,CheckedHunt=false;
+            bool CheckedGrip=false,CheckedHunt=false,CheckedStalk=false;
             // ChangeSouls resets this same founder cohort. Repeating its first
             // day cannot sample a missed opportunity. Follow the actual animals
             // across successive days and replay the elapsed time from birth.
@@ -1875,6 +1875,7 @@ bool FGenesisCheck::RunTest(const FString& Params)
                 ReportHunt(P.DayWatch->Now,WatchDay);
                 const bool NewGrip=!CheckedGrip&&P.DayWatch->Now.CarriedM>0;
                 const bool NewHunt=!CheckedHunt&&P.DayWatch->Now.SmallMeals>0;
+                CheckedStalk|=P.DayWatch->Now.Sneaking>0;
                 if(NewGrip||NewHunt){
                     const auto Original=P.DayWatch->Now;
                     P.SeekFirstDay(0);
@@ -1888,12 +1889,12 @@ bool FGenesisCheck::RunTest(const FString& Params)
                     CheckedGrip|=NewGrip;
                     CheckedHunt|=NewHunt;
                 }
-                if(CheckedHunt&&CheckedGrip)break;
+                if(CheckedHunt&&CheckedGrip&&CheckedStalk)break;
             }
             P.DayWatch->Days=1;
             P.SeekFirstDay(DayRule.Duration);
             TestTrue(TEXT("Haven promotes real plot animals and wolves stalk the same food web"),
-                P.DayWatch->AnimalIndex.ContainsByPredicate([](int Id){return Id>=0;})&&CalfResult.Sneaking>0&&CheckedHunt);
+                P.DayWatch->AnimalIndex.ContainsByPredicate([](int Id){return Id>=0;})&&CheckedStalk&&CheckedHunt);
             {
                 auto Senses=P.DayWatch->Initial;
                 Senses.Count=Biosphere::FFirstDay::Herd;Senses.Blocks.Reset();Senses.Forage.Reset();

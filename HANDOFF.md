@@ -1,5 +1,19 @@
 # Handoff to Codex: Godgame (Genesis)
 
+## Haven ground contact and mouth holds, 2026-12-20
+
+Local changes on top of `a17e7c86`. On seed 48217 use `--world 3 --watch wolfkin --wolf 278638876 228 --seconds 22` and check the bite around 6.3 s and rest after 16 s. The offscreen clip showed #228 pressing hare #29 to the ground, the hare rolling and kicking before death, then the wolf resting beside it. The head and shoulder reach still look long at full extension. Parent evacuation and corpse transport have simulation checks only.
+
+The opening site uses seasonal route distance instead of the rearmost elk. Stopped bodies retain the impact time in the stationary leg's `DepartS`. During live pressure, `Meal` refers to a living target with matching ID. The same ID on a dead target identifies the body being handled. Only successful consumption sets `Fed`. The GRAE layout is unchanged. Existing saves that already resolved death remain resolved.
+
+`FirstDay.cpp` uses symmetric grips for captures, dependent rescue and carcass retrieval. The carrier owns the movement, the other body retains its own living or dead state. A dropped body settles back to its original slot. A detailed visit can inherit a trail bite. Closing a detailed visit settles positions and outcomes and ends any ongoing grip. Later travel remains coarse. `StrideWork.h` estimates carried mass and movement work using the existing food reserve. No ragdoll solver runs.
+
+Checks in `Saved/Automation` include `codex-continuity-contact1.log` through `contact7` (contact4 stopped at a compiler error). The first full run `codex-continuity-jaws.log` stopped because the elk family lookup also indexed a wolf pup. The corrected rerun is `codex-continuity-jaws2.log`. Check individual results before relying on the process exit code. The earlier contact runs exposed a hide bypass, missed grip handoff coverage and tests that assumed a surviving calf or compared distances to reacting elk. The revised checks compare each wolf's location directly, test early re-entry independently and preserve deaths through reload.
+
+All 26 Genesis tests passed in `codex-continuity-jaws2.log`. The process monitor detected no concurrent build or other editor during the rerun. The rest transition measured 0.000010 m of drift for each body. With a fit parent the carrier travelled 2.45 m, with an injured parent 8.34 m. The ten-year range run measured 208.50 ms. The detailed day took 373.64 ms, up from 299.99 ms in the earlier run with a different outcome. Three of five thousand-year runs with wolves still lost all foxes. See README for the controls.
+
+Next, profile the detailed movement and perception loops under identical encounter conditions, inspect a naturally occurring carry in motion, measure foot contact on uneven ground and compare render cost with the four paw probes. The headless timing checks exclude rendering.
+
 ## Haven feeding and gait, 2026-12-20
 
 From 1087d33. Use a fresh Haven at seed 48217. After four years, **G 32.240 Enter** finds a migrant in range 04. The watched and unwatched histories agree through the death at step 195 and following #1055. For an opening chase and rest, use `--world 3 --watch wolfkin --wolf 278638876 228 --seconds 22`. For a later crossing, use `--wolf 94546791 244 --wolf-seconds 61.6 --seconds 9`. **E** shows the local fox and hare records.

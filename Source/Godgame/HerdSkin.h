@@ -7,7 +7,7 @@
 #include "AnimalFamilies.h"
 #include "Migration.h"
 #include "SightLine.h"
-#include "SmallGame.h"
+#include "Mouth.h"
 #include "Async/ParallelFor.h"
 
 namespace AnimalSkin
@@ -19,6 +19,11 @@ struct FHerdArt
     double ReviewM=9,HerdM=26;
     float GrazerMetres=.014f,HunterMetres=.0108f;
     double NeighbourM=4.;
+    double MaxFootStep=.16; // fraction of standing height available to the ankle
+    double PadBelowNose=.065; // mouth socket below the nose, standing heights
+    double NeckReach=.46; // combined shoulder and neck travel in standing heights
+    double RollPivot=.18; // ribcage pivot in small mesh units
+    float ShoulderShare=.64f; // portion of extension supplied by shifting weight forward
     float EyeForward=.38f,EyeRise=.09f,EyeRadius=.32f;
     // UV codes shared with ClayLight. Avoid the rock vent and cloud masks.
     float SurfaceCode=2.09f,EyeCode=.22f,EarCode=-.06f;
@@ -157,7 +162,7 @@ struct FHerdPose
         }else if(Path){
             const auto Pace=Path->Pace(Seconds);
             if(!Pace.IsNearlyZero())Speed=Pace.Size();
-            else if(Eating||Seconds<Path->Until||Seconds<=TrailEndS)Speed=0;
+            else if(Eating||Seconds<Path->Until||Seconds<=RecoveryS+TrailEndS)Speed=0;
             const double RestStart=FMath::Max(Path->Until,TrailEndS);
             P.Resting=!Eating&&Path->Until>0&&Seconds>=RestStart&&Path->TravelMps>0&&
                 Seconds<Path->DepartS&&Pace.IsNearlyZero();
@@ -377,7 +382,7 @@ struct FHerdSkins
     }
     template<typename T>
     bool Draw(AGenesis& World,bool Selected,T& Batch,const Biosphere::FTraveller& A,const Biosphere::FVitalBody& Body,const Biosphere::FSubject* Actor,
-        FVector Base,FVector X,FVector Y,FVector Z,double View,float Young,const FHide& Hide,int& ReviewCount,double HandlingS,const Biosphere::FTrailMove* Path,double TrailSeconds) const{
+        FVector Base,FVector X,FVector Y,FVector Z,double View,float Young,const FHide& Hide,int& ReviewCount,double HandlingS,const Biosphere::FTrailMove* Path,double TrailSeconds,FVector* Jaw=nullptr,const FVector* Pin=nullptr) const{
         if(!Ready)return false;
         const auto& R=HerdArt;
         const bool Rack=!A.Wolf&&Young==0&&(Actor?Actor->Crown>0:A.Crowned);
@@ -394,7 +399,7 @@ struct FHerdSkins
         const float Mix=Pose.Mix;
         const float Fold=Actor&&!Pose.Resting?float(FMath::Max(Actor->Down,Actor->Act==Biosphere::EAct::Creep?.38:0.)):0.f;
         float Browse=Actor?float(FMath::Clamp(Actor->Head,0.,1.)):0.f;
-        if(HandlingS>=0)Browse=float(FMath::Min(1.,HandlingS*Biosphere::NurseryLaw.HeadRate));
+        if(HandlingS>=0)Browse=float(FMath::Clamp(HandlingS*Biosphere::NurseryLaw.HeadRate,0.,1.));
         if(!A.Wolf&&World.Migration&&World.Migration->Winter&&World.Migration->Winter->River){
             const auto& Visit=*World.Migration->Winter->River;
             const double Sip=Visit.Group[A.Id].Sipping/Biosphere::Banks.SipS;
@@ -403,6 +408,7 @@ struct FHerdSkins
         if(Pose.Resting)Browse=Pose.Settle*Motion.HeadRest;
         const float Angle=Browse*(A.Wolf?.82f:1.12f);
         const float Cos=FMath::Cos(Angle),Sin=FMath::Sin(Angle);
+        V Reach=V::ZeroVector;
         auto Posture=[&](V& P,V& N,const FWalkSkin::FMark& M,float Height){
             if(Pose.Resting)P.Z+=Height*Pose.Breath*FMath::SmoothStep(.4f,.96f,M.Bind.Z);
             if(Browse>0.f){
@@ -413,10 +419,25 @@ struct FHerdSkins
                 const V Joint(-.29f*Height,0,.96f*Height);
                 const auto Rotate=[&](V Q){return V(Q.X*Cos-Q.Z*Sin,Q.Y,Q.X*Sin+Q.Z*Cos);};
                 P=FMath::Lerp(P,Joint+Rotate(P-Joint)-V(0,0,(A.Wolf?.20f:.34f)*Height*Browse),Weight);
+                if(Pin){
+                    const float Brace=FMath::SmoothStep(-.65f,.32f,M.Bind.X)*FMath::SmoothStep(.02f,.67f,M.Bind.Z);
+                    P+=Reach*Height*FMath::Lerp(Weight,Brace,R.ShoulderShare);
+                }
                 N=FMath::Lerp(N,Rotate(N),Weight).GetSafeNormal();
             }
             P.Z*=1.f-.67f*Fold;
         };
+        if(Pin&&Browse>0&&!Distant){
+            // Solve the last few centimetres at the neck. A pin brings
+            // the jaws to the quarry, a carry brings the quarry to the jaws.
+            const int J=Mesh.NosePoint;
+            auto Tip=Mesh.Proportion(FMath::Lerp(Mesh.Frames[Pose.First][J].Point,Mesh.Frames[Pose.Next][J].Point,Mix),Young);
+            V Normal{};
+            Posture(Tip,Normal,Mesh.Marks[J],Mesh.Height);
+            const auto Delta=(*Pin-Base)/Unit;
+            const V Goal(-(Delta|X),0,Delta|Z);
+            Reach=((Goal-Tip)/Mesh.Height).GetClampedToMaxSize(R.NeckReach)*Browse;
+        }
         const auto& Low=Model.Far;
         const int Frame=Pose.Nearest();
         if(View<World.ShadowSpanM){
@@ -528,6 +549,29 @@ struct FHerdSkins
             Batch.CoatUV.Emplace(M.Bind.X,M.Bind.Z);
             Batch.HideUV.Emplace(M.Bind.Y,Tint==Hide.Tint?Hide.Pattern:0.f);
         }
+        // Four height probes for the inspected rig only. Keep the gait's
+        // own vertical clearance so a swinging paw can still leave the ground.
+        if(NearFeet&&!Down&&!Pose.Resting&&(!Actor||Actor->Act!=EAct::Held)){
+            double Rise[4]{};
+            bool Adjust=false;
+            for(int K=0;K<4;K++){
+                auto& Paw=Feet[K];
+                if(Paw.IsZero())continue;
+                const FVector D=(A.Position+Unit*(-X*Paw.X+Y*Paw.Y)).GetSafeNormal();
+                const double Ground=(D|Z)*(World.Radius()+World.Sample(D,false).Height)-A.Position.Size();
+                const double Limit=R.MaxFootStep*Mesh.Height;
+                Rise[K]=FMath::Clamp(Ground/Unit,-Limit,Limit);
+                Paw.Z+=Rise[K];
+                Adjust|=FMath::Abs(Rise[K])>UE_SMALL_NUMBER;
+            }
+            if(Adjust)for(int J=0;J<Mesh.Marks.Num();J++){
+                const auto& M=Mesh.Marks[J];
+                if(!M.Part)continue;
+                const auto& Leg=Biosphere::Organs[M.Part];
+                const int K=2*int(Leg.Fore>0)+int(Leg.Side>0);
+                Batch.V[First+J]+=Z*(Unit*Rise[K]*M.Weight*FMath::SmoothStep(0.f,1.f,M.Along));
+            }
+        }
         if(NearFeet&&World.Air){
             static const FName Pins[]={TEXT("FootA"),TEXT("FootB"),TEXT("FootC"),TEXT("FootD")};
             for(int K=0;K<4;K++){
@@ -542,6 +586,7 @@ struct FHerdSkins
             FVector Tip=Batch.V[First+Mesh.NosePoint];
             const FVector Left=Batch.V[First+Mesh.EyePoint[0]],Right=Batch.V[First+Mesh.EyePoint[1]];
             Tip-=Y*((Tip-(Left+Right)*.5)|Y);
+            if(Jaw)*Jaw=Tip-(X*Sin+Z*Cos)*(S*R.PadBelowNose);
             Expression.Draw(Batch,X*Cos-Z*Sin,Y,X*Sin+Z*Cos,Tip,Left,Right,S);
         }
         return true;

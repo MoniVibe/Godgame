@@ -1,4 +1,5 @@
 #include "WolfLens.h"
+#include "Mouth.h"
 #include "TrailHabitat.h"
 #include "Genesis.h"
 #include "Hearth.h"
@@ -243,20 +244,21 @@ void AGenesis::DrawWolf(AHearthHUD& Hud,int W,int H)
                 HuntStatus=FString::Printf(TEXT("Last contact  %.1fs"),Animal->Contact.ExpiresS-Trail.Seconds);
             else if(Move.TravelMps>0&&Trail.Seconds<Move.DepartS)HuntStatus=Move.Until>0?TEXT("Resting"):TEXT("With herd");
             else if(Move.TravelMps>0&&!Move.Pace(Trail.Seconds).IsNearlyZero())HuntStatus=TEXT("Repositioning");
-            else if(Move.Meal>0&&!Move.TravelMps)HuntStatus=FString::Printf(TEXT("Ate prey #%d"),Move.Meal);
+            else if(Move.Fed&&Move.Meal>0&&!Move.TravelMps)HuntStatus=FString::Printf(TEXT("Ate prey #%d"),Move.Meal);
             if(Trail.Small.IsValidIndex(Move.Target)){
                 const auto& Prey=Trail.Small[Move.Target];
-                const bool Feeding=!Move.Fed&&Move.Meal&&Moves[Move.Target].Id==Move.Meal&&Prey.Food>0;
+                const bool Held=Mouth.Holding(Move,Trail);
+                const bool Feeding=!Prey.Alive()&&!Move.Fed&&Move.Meal&&Moves[Move.Target].Id==Move.Meal&&Prey.Food>0;
                 const bool Pursuit=Trail.Seconds<Move.Until&&Prey.Alive()&&Moves[Move.Target].Id==Prey.Id;
                 FAnimal A{};
-                if((Feeding||Pursuit)&&Route.TrailMember(*this,Hike,Move.Target,A)){
+                if((Held||Feeding||Pursuit)&&Route.TrailMember(*this,Hike,Move.Target,A)){
                     const auto& Path=Moves[Move.Target];
                     Quarry=FString::Printf(TEXT("%s #%u"),Prey.Hunter?TEXT("Fox"):TEXT("Hare"),A.Id);
-                    Response=Feeding?TEXT("Caught"):A.Activity==EActivity::Flee?TEXT("Fleeing"):
+                    Response=Held?TEXT("Struggling"):Feeding?TEXT("Caught"):A.Activity==EActivity::Flee?TEXT("Fleeing"):
                         Path.Target>=0&&Trail.Seconds<Path.Until?TEXT("Hunting"):TEXT("No flight");
                     Lineage=Prey.Parent?FString::Printf(TEXT("Parent #%d"),Prey.Parent):Prey.BirthParent?TEXT("Birth parent ")+WolfNumber(Prey.BirthParent):FString(TEXT("Founder"));
                     Build=FString::Printf(TEXT("Adult build  %.0f%%"),100.*A.BuildScale());
-                    HuntStatus=FString::Printf(TEXT("%s %s #%u"),Feeding?TEXT("Eating"):TEXT("Chasing"),Prey.Hunter?TEXT("fox"):TEXT("hare"),A.Id);
+                    HuntStatus=FString::Printf(TEXT("%s %s #%u"),Held?TEXT("Biting"):Feeding?TEXT("Eating"):TEXT("Chasing"),Prey.Hunter?TEXT("fox"):TEXT("hare"),A.Id);
                     const auto V=Cam.UnrotateVector(A.Position+A.Position.GetSafeNormal()*EncounterScale(A)-EyeMetres);
                     if(V.X>0){
                         const float X=float(.5*UI.W+Focal*V.Y/V.X),Y=float(.5*UI.H-Focal*V.Z/V.X);

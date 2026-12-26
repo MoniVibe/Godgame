@@ -115,6 +115,27 @@ Longer inherited strides increase sprint speed and maintenance costs. Following 
 
 Run `Godgame.Genesis.Gait` to sample the three stock wolf and elk shapes at each detail level. Distance drives a walking cycle or a faster, paired running gait. During a recovery wait or a detailed rest the limbs fold and the chest rises with simulation time. On the smaller procedural bodies, a fox changes from alternating feet to paired reaches and a hare pushes off with its hind legs. To see a whole opening hunt and recovery on seed 48217, take 22 seconds from `--world 3 --watch wolfkin --wolf 278638876 228`.
 
+### Ground contact, bites and carrying
+
+On the opening hunt above, watch wolf #228 from about six seconds. **Biting** and **Struggling** identify a living grip. The trail resolves pressure after 0.90 seconds within the handling window. A hunter that loses the grip earns nothing. **Eating** begins once the victim has died. An interrupted save retains the two resident identities and elapsed bite time. This is a short, event-driven encounter. The detailed encounter also models injuries, interception and rescue.
+
+An elk mother can pursue a captor. A landed kick can break the grip. A jawed parent fleeing a threat can take a dependent home if the youngster is close enough and light enough, and home lies away from danger. Hunters can take a portable carcass home after meeting immediate hunger. Carried bodies stay in their own roster slots. The renderer attaches them to the posed jaw or the smaller hunter's muzzle. A protected dependent takes no bite damage. Dropping a carcass preserves the remaining meat.
+
+The opening feeding patch stays fixed as the herd passes. Living travellers catch up at walking pace after the search. Remains retain their stopping point. The inspected rig uses up to four surface samples to adjust paw height on slopes. This correction preserves the swing of a raised foot. It does not solve joint angles or collisions against individual rocks.
+
+Detailed strides limit turning by lateral force, speed and load. Distance, uphill work and acceleration consume the existing food reserve. `StrideWork.h` gives the game calibration for muscle, fat equivalent and kcal. These are estimated from size, condition and food. There is no independent body-composition inventory. The trail still integrates coarse travel costs over longer intervals.
+
+In the ground-contact run on seed 48217, the wolf and carcass each drifted 0.000010 m between 0.1 seconds before the transition to search and five seconds after it. The first century ended with 2,009 hares and 17 foxes in two occupied fox ranges. With wolves present, fox counts at year 1,000 were 18, 0, 0, 7 and 0 for the five test seeds. The paired runs without wolves ended with 276, 262, 235, 265 and 236 foxes. Removing wolves changes the food web as well as direct predation.
+
+Headless timings from `codex-continuity-jaws2.log` and the earlier `codex-continuity-verified.log` use the best of five runs.
+
+| Workload | Earlier | Ground contact |
+| --- | ---: | ---: |
+| 32 ranges, ten years | 213.62 ms | 208.50 ms |
+| 101 subjects, 960 detailed steps | 299.99 ms | 373.64 ms |
+
+The two detailed encounters had different outcomes, including zero versus one elk death. These are whole-simulation timings. They cannot isolate an individual rule's cost. Neither measures rendering.
+
 ### Diet and the introduction experiment
 
 Press **E** on a live crossing. For hares and foxes the left panel shows inherited plant and meat yields, plasticity, current acclimation, lifetime raw intake in reference meals and four fractional reserves. The right panel counts pasture rations recovered on this range. Meals improve subsequent digestion in proportion to plasticity. Acclimation fades every grazing interval. Offspring inherit digestive capacities with variation and start without their parents’ practice. Wide diets and flexibility increase small animals’ upkeep.

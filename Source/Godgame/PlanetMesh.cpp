@@ -1014,7 +1014,10 @@ static void DrawSmall(Planet::FChunk& Life,const Biosphere::FAnimal& A,FVector O
     using namespace Biosphere;
     const FVector Ground=A.Position.GetSafeNormal();
     const FVector Ahead=FVector::VectorPlaneProject(A.Heading,Ground).GetSafeNormal();
-    const FVector Up=Down?Ground.RotateAngleAxis(90.,Ahead):Ground;
+    const bool Fighting=A.Activity==EActivity::Struggle&&!Down;
+    const double Twist=Fighting&&Seconds>0?FMath::Sin(2.*UE_DOUBLE_PI*Mouth.TwistHz*Seconds+A.Id):0.;
+    const FVector Up=Down?Ground.RotateAngleAxis(90.,Ahead):
+        Fighting?Ground.RotateAngleAxis(Mouth.RollDeg+Mouth.TwistDeg*Twist,Ahead):Ground;
     const FVector Side=Up^Ahead;
     if(A.Mode!=ELocomotion::Land){
         const double RigSize=Scale/SmallScale(A.Hunter)*A.BuildScale();
@@ -1028,9 +1031,12 @@ static void DrawSmall(Planet::FChunk& Life,const Biosphere::FAnimal& A,FVector O
     Appearance.Fur=Planet::Blend(Appearance.Fur,AnimalSkin::CoastArt.Ink,.30*double(A.Marks)/255.);
     const double Chew=A.Activity==EActivity::Feed?.5+.5*FMath::Cos(Seconds*12.+A.Id):0.;
     const double Listen=FMath::Sin(Seconds*4.+A.Id)*(A.Activity==EActivity::Watch?.95:.38);
-    const auto Pose=AnimalSkin::FSmallPose::Sample(A.Activity,A.Stride,Down);
+    auto Pose=AnimalSkin::FSmallPose::Sample(A.Activity,A.Stride,Down);
+    if(Fighting)Pose={Twist,-Twist,0.,false};
     const double Hop=Pose.Rise;
-    const FVector Base=A.Position-Origin+Ground*(Down?.09:(A.Hunter?.03:.116)*Hop-.048)*Size;
+    // Roll about the ribcage, keeping its supporting side above the ground.
+    const FVector Base=A.Position-Origin+(Down||Fighting?
+        Ground*.09+(Ground-Up)*(Fighting?AnimalSkin::HerdArt.RollPivot:0.):Ground*((A.Hunter?.03:.116)*Hop-.048))*Size;
     if(!A.Hunter){
         Appearance.HareLengthM*=Size;
         Life.Hare(Base,Ahead,Up,Appearance,Listen,Chew,Pose);
@@ -1387,7 +1393,10 @@ void AGenesis::RenderMigration()
     // Omit only the overlapping render instances. The herd stays in place.
     const bool Following=Gardening&&GardenView==Botany::EView::Pond&&PondLens.Approach>0.;
     const FVector Focus=Following?ShorePose(Bank).Footing:Foot;
-    auto Draw=[&](const FCrossing& Route,const FPassage& H,int Begin,int End,const FWinterFrame* Range=nullptr){
+    // Resolve the actual grips after their carriers regardless of roster order.
+    TMap<int,FVector> Jaws;
+    TArray<int,TInlineAllocator<4>> Held;
+    auto Draw=[&](const FCrossing& Route,const FPassage& H,int Begin,int End,const FWinterFrame* Range=nullptr,bool Payload=false){
         const FVector Diet=!Den&&!Branch&&!H.Shore?AnimalSkin::RangeDiet(*this,Route):FVector::ZeroVector;
         for(int Id=Begin;Id<End;Id++){
             if(!Range&&!Branch&&!DayWatch&&!H.Shore&&!Route.Present(Id))continue;
@@ -1423,6 +1432,11 @@ void AGenesis::RenderMigration()
             }
             const auto* Actor=DayWatch&&!Den?&DayWatch->Now.Life[Id]:nullptr;
             auto& Batch=Actor&&Actor->Act==EAct::Creep&&Camera?Veil:Solid;
+            if(Actor&&Actor->Grip>=0&&Actor->Act!=EAct::Carry){
+                if(!Payload){Held.Add(Id);continue;}
+                if(const auto* Jaw=Jaws.Find(Id))
+                    A.Position=Foot+*Jaw-(A.Forward+A.Position.GetSafeNormal())*(A.Scale*Mouth.ScruffShare);
+            }
             if(Actor&&Actor->Local()){
                 if(Actor->Act==EAct::Dead&&Actor->Meat<=0)continue;
                 FAnimal Small{};
@@ -1432,11 +1446,14 @@ void AGenesis::RenderMigration()
                     if(!Plot||!Plot->Now.Animals.IsValidIndex(Actor->PlotSlot))continue;
                     Small=Plot->Now.Animals[Actor->PlotSlot];
                 }
-                Small.Activity=Actor->Speed>NurseryLaw.Walk?EActivity::Burst:Actor->Speed>0?EActivity::Explore:
+                Small.Activity=Actor->Act==EAct::Held&&Actor->Mother!=Actor->Grip?EActivity::Struggle:
+                    Actor->Grip>=0?EActivity::Watch:Actor->Speed>NurseryLaw.Walk?EActivity::Burst:Actor->Speed>0?EActivity::Explore:
                     Actor->Act==EAct::Feed||Actor->Act==EAct::Graze?EActivity::Feed:
                     Actor->Act==EAct::Rest?EActivity::Rest:EActivity::Watch;
                 Small.Position=A.Position;Small.Heading=A.Forward;Small.Stride=Actor->Stride/UE_DOUBLE_PI;
                 Small.Rest=Actor->Speed>0?0.f:1.f;
+                if(Actor->Act==EAct::Carry)Jaws.Add(Actor->Grip,A.Position-Foot+
+                    (A.Forward*Mouth.ReachM+A.Position.GetSafeNormal()*Mouth.GripHeightM)*Actor->Scale);
                 DrawSmall(Batch,Small,Foot,Actor->Scale,Actor->Trauma.State()>=EAwareness::Unconscious,0.,ReducedMotion?0.:DayWatch->Seconds);
                 continue;
             }
@@ -1508,15 +1525,35 @@ void AGenesis::RenderMigration()
                     Actor?float(Id==FFirstDay::Calf):Kid?1.-FMath::SmoothStep(0.,FamilyRules.MatureYears,(SystemDays-Kid->Born)/Year):
                     !Wolf&&Size<RangeRules.CrownSize?1.f:0.f;
                 double HandlingS=-1;
+                FVector Socket=A.Position-Foot+(X*Mouth.ReachM+Z*Mouth.GripHeightM)*A.Scale;
+                const int HeldId=Actor&&Actor->Act==EAct::Carry?Actor->Grip:INDEX_NONE;
+                FVector Pin{};
+                bool Contact=false;
                 const auto& Trail=Route.Life.Trail;
                 const int HunterSlot=Trail.Small.Num()+Id-Route.Members;
                 const FTrailMove* Path=nullptr;
                 if(LiveWolf&&Trail.Moves.IsValidIndex(HunterSlot)&&Trail.Moves[HunterSlot].Id==Route.Life.Wolves[Id-Route.Members].Id){
                     Path=&Trail.Moves[HunterSlot];
                     const auto& M=Trail.Moves[HunterSlot];
-                    if(!M.Fed&&M.Meal&&Trail.Small.IsValidIndex(M.Target)&&Trail.Small[M.Target].Food>0)HandlingS=Trail.Seconds-M.Until;
+                    const double Since=Trail.Seconds-M.Until;
+                    if(M.Target>=0&&Since>=-BiteRule.Windup&&Since<Web.FeedDelayS+BiteRule.Recovery&&
+                       (Since<0||M.Meal)){
+                        FAnimal B{};
+                        if(Route.TrailMember(*this,H,M.Target,B)){
+                            const double Gap=FVector::Dist(A.Position,B.Position);
+                            const double Close=SmallBiteM(A.Scale,EncounterScale(B))+M.Velocity.Size()*BiteRule.Windup;
+                            if(Gap<=Close){
+                                const double Lower=FMath::SmoothStep(-BiteRule.Windup,0.,Since);
+                                const double RaiseHead=FMath::SmoothStep(double(Web.FeedDelayS),Web.FeedDelayS+BiteRule.Recovery,Since);
+                                HandlingS=Lower*(1.-RaiseHead)/NurseryLaw.HeadRate;
+                                Pin=B.Position-Foot+B.Position.GetSafeNormal()*EncounterScale(B)*GripLaw.LiftM;
+                                Contact=true;
+                            }
+                        }
+                    }
                 }
-                if(AnimalSkin::HerdSkins().Draw(*this,Actor?Id<=FFirstDay::Dam:PatientSlot==Id||SelectedWolf,Batch,A,Health,Actor,A.Position-Foot,X,Y,Z,View,Young,AnimalSkin::Express(A,Route,Kid,Diet,Hide,Young,Range?(Wolf?Range->Ruff:Range->Fur):-1.f),HerdReview,HandlingS,Path,Trail.Seconds)){
+                if(AnimalSkin::HerdSkins().Draw(*this,Actor?Id<=FFirstDay::Dam:PatientSlot==Id||SelectedWolf,Batch,A,Health,Actor,A.Position-Foot,X,Y,Z,View,Young,AnimalSkin::Express(A,Route,Kid,Diet,Hide,Young,Range?(Wolf?Range->Ruff:Range->Fur):-1.f),HerdReview,HandlingS,Path,Trail.Seconds,HeldId>=0?&Socket:nullptr,Contact?&Pin:nullptr)){
+                    if(HeldId>=0)Jaws.Add(HeldId,Socket);
                     ++HerdDrawn;
                     if(!ReducedMotion&&View<16.&&Tracks.Num()<16)
                         Tracks.Add(FTrack{A.Position-Foot,X});
@@ -1734,6 +1771,7 @@ void AGenesis::RenderMigration()
     if(DayWatch){
         const auto H=!Den&&Migration->Year>0?Migration->Locate(*this,Follow):FPassage{};
         Draw(Migration->Tracks[Follow],H,0,Den?Den->Models():DayWatch->Now.Count);
+        for(int Id:Held)Draw(Migration->Tracks[Follow],H,Id,Id+1,nullptr,true);
     }
     else if(Branch)Draw(Branch->Stock.Corridor,FPassage{},0,Duel?2:1);
     else for(int I=0;I<Migration->Tracks.Num();I++){

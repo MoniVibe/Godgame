@@ -1,5 +1,5 @@
 #include "Genesis.h"
-#include "SmallGame.h"
+#include "Mouth.h"
 #include "TrailHabitat.h"
 #include "Diet.h"
 
@@ -97,12 +97,7 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
         const double Screen=TrailHabitat.EdgeScreen*Edge;
         Shelter[I]={FMath::Square(N.WatchM*(1.-Screen)),Screen,SmallAlert(A.Soul,A.Alarm)};
     }
-    TArray<int,TInlineAllocator<16>> Order,Followers;
-    for(int J=0;J<L.Wolves.Num();J++)if(L.Wolves[J].Alive())
-        (L.WillHunt(L.Wolves[J])?Order:Followers).Add(J);
-    const int Hunting=Order.Num();
-    Order.Append(Followers);
-    for(int J:Order){
+    for(int J=0;J<L.Wolves.Num();J++)if(L.Wolves[J].Alive()){
         auto& M=Moves[Count+J];
         const auto& W=L.Wolves[J];
         M.Id=W.Id;
@@ -147,8 +142,7 @@ void FTrail::Begin(const FRangeLife& L,uint32 Key)
             if(Score>Best){Best=Score;M.Target=J;}
         }
     };
-    for(int K=0;K<Hunting;K++){
-        const int J=Order[K];
+    for(int J=0;J<L.Wolves.Num();J++)if(L.Wolves[J].Alive()&&L.WillHunt(L.Wolves[J])){
         const auto& W=L.Wolves[J];
         Search(Count+J,PackBuild(L,J),1.-L.Hunger(W),Burst(TrailLaw.TrailBurstMps,W));
     }
@@ -234,7 +228,10 @@ void FTrail::Resolve(FRangeLife& L,double At,int I,bool Feed)
     if(M.Target==INDEX_NONE)return;
     auto& A=Small[M.Target];auto& B=Moves[M.Target];
     const bool Pack=I>=Small.Num();
-    if(!M.Id||M.Id!=(Pack?L.Wolves[I-Small.Num()].Id:Small[I].Id))return;
+    if(!M.Id||M.Id!=(Pack?L.Wolves[I-Small.Num()].Id:Small[I].Id)){
+        if(Mouth.Holding(M,*this))M.Meal=0;
+        return;
+    }
     if(Feed){
         if(!Pack&&(M.StartS==HuntEndS||M.StartS==RecoveryS)){
             if(A.Alive()||A.Food<=0||FVector2D::Distance(M.At(At),B.At(At))>UE_KINDA_SMALL_NUMBER)return;
@@ -263,9 +260,28 @@ void FTrail::Resolve(FRangeLife& L,double At,int I,bool Feed)
     const double Build=Pack?PackBuild(L,I-Small.Num()):TrailSize(Small[I],L.Step);
     const double Size=TrailSize(A,L.Step);
     if((Point-B.At(Hit)).Size()>SmallBiteM(Build,Size)+UE_KINDA_SMALL_NUMBER)return;
-    // Others reaching this quarry later find no second meal.
-    for(auto& Rival:Moves)if(Rival.Target==M.Target&&Rival.Until>Hit){
-        Rival.Until=Hit;Rival.Target=INDEX_NONE;
+    if(!M.Meal){
+        // Claim the living prey, not its calories. If the victim was itself
+        // holding something, its own jaw opens and its pending bite lapses.
+        for(auto& Rival:Moves)if(&Rival!=&M&&Rival.Target==M.Target&&Rival.Until>=Hit){
+            Rival.Until=Hit;Rival.Target=INDEX_NONE;
+        }
+        M.Meal=A.Id;
+        const auto GroundPoint=B.At(Hit);
+        B.TravelledM=TrailDistance(B,Hit);
+        B.Start=GroundPoint;B.Velocity=FVector2D::ZeroVector;B.TravelMps=0;
+        B.StartS=B.Until=Hit>=TrailEndS?Hit:0.;
+        B.Target=INDEX_NONE;B.Meal=0;
+        B.DepartS=Hit; // time the body stopped on this patch of ground
+        return;
+    }
+    if(M.Meal!=A.Id||At<Hit+Mouth.PressureS())return;
+    const auto& Hunter=Pack?L.Wolves[I-Small.Num()]:static_cast<const FRangeAnimal&>(Small[I]);
+    const double Load=Mouth.Load(Build,Pack?NurseryLaw.Jaw:Foraging.FoxJaw,1.-Hunter.Damage,Size);
+    const double Struggle=GripLaw.StrugglePerS*(At-Hit)*Load*(1.-A.Damage);
+    if(Struggle>=1.||Hunter.Damage>=1.){
+        M.Meal=0;M.Target=INDEX_NONE;
+        return;
     }
     HunterFood.LaterKills+=At>RecoveryS;
     if(Pack)++PackKills;
@@ -277,9 +293,8 @@ void FTrail::Resolve(FRangeLife& L,double At,int I,bool Feed)
         else if(M.Id==A.Parent){++HunterFood.ByParent;HunterFood.ByCaregiver+=Young;}
         else ++HunterFood.ByRival;
     }
-    B.Start=B.At(Hit);B.Velocity=FVector2D::ZeroVector;B.StartS=B.Until=0;B.Target=INDEX_NONE;
     A.Food+=float(NurseryLaw.Meat*Size);
-    M.Meal=A.Id;A.Id=0;
+    A.Id=0;
 }
 
 // A feeding leg consists of rest, steady travel, then rest. Only the start
@@ -460,7 +475,7 @@ void FTrail::Crossings(FRangeLife& L,double To)
     const bool Later=Seconds>=RecoveryS;
     const double Open=Later?RecoveryS:TrailEndS;
     const double End=Later?IntervalS:SearchEndS;
-    constexpr int Strike=-2,Handle=-1;
+    constexpr int Strike=-3,Pressure=-2,Handle=-1;
     const auto& N=NurseryLaw;
     const int Count=Small.Num();
     auto Earlier=[](const FApproach& A,const FApproach& B){
@@ -471,6 +486,8 @@ void FTrail::Crossings(FRangeLife& L,double To)
     auto Schedule=[&](int I){
         const auto& M=Moves[I];
         if(M.StartS!=RecoveryS&&M.Until>Seconds)Approaches.HeapPush(FApproach{M.Until,I,Strike},Earlier);
+        if(M.StartS!=RecoveryS&&M.Until+Mouth.PressureS()>Seconds&&(M.Until>Seconds||M.Meal))
+            Approaches.HeapPush(FApproach{M.Until+Mouth.PressureS(),I,Pressure},Earlier);
         if(M.Until+Web.FeedDelayS>Seconds)
             Approaches.HeapPush(FApproach{M.Until+Web.FeedDelayS,I,Handle},Earlier);
     };
@@ -510,7 +527,10 @@ void FTrail::Crossings(FRangeLife& L,double To)
         Approaches.HeapPop(E,Earlier,EAllowShrinking::No);
         const int I=E.Hunter,J=E.Prey;
         auto& M=Moves[I];
-        if(J<0){Resolve(L,E.At,I,J==Handle);continue;}
+        if(J<0){
+            if(J!=Pressure||M.Meal)Resolve(L,E.At,I,J==Handle);
+            continue;
+        }
         auto& B=Moves[J];
         const bool Pack=I>=Count;
         if(M.StartS>=TrailEndS||B.StartS>=TrailEndS||!Small[J].Alive())continue;
@@ -737,17 +757,26 @@ void FTrail::Pass(FRangeLife& L,uint32 Key,double To)
     }
     // Order the strike and the handling of the carcass separately. A
     // hunter removed while feeding never banks the unfinished meal.
-    struct FEvent{double At;int Index;bool Feed;};
-    TArray<FEvent,TInlineAllocator<32>> Events;
+    enum class EStage:uint8 { Strike,Pressure,Feed };
+    struct FEvent{double At;int Index;EStage Stage;};
+    TArray<FEvent,TInlineAllocator<64>> Events;
     for(int I=0;I<Moves.Num();I++){
         const auto& M=Moves[I];
         if(M.Target<0)continue;
-        if(M.StartS<HuntEndS&&M.Until>Seconds&&M.Until<=End)Events.Add({M.Until,I,false});
+        if(M.StartS<HuntEndS){
+            if(M.Until>Seconds&&M.Until<=End)Events.Add({M.Until,I,EStage::Strike});
+            const double Held=M.Until+Mouth.PressureS();
+            if(Held>Seconds&&Held<=End&&(M.Until>Seconds||M.Meal))Events.Add({Held,I,EStage::Pressure});
+        }
         const double Fed=M.Until+Web.FeedDelayS;
-        if(Fed>Seconds&&Fed<=End)Events.Add({Fed,I,true});
+        if(Fed>Seconds&&Fed<=End)Events.Add({Fed,I,EStage::Feed});
     }
-    Events.Sort([](const FEvent& A,const FEvent& B){return A.At==B.At?A.Index<B.Index:A.At<B.At;});
-    for(const auto& Event:Events)Resolve(L,Event.At,Event.Index,Event.Feed);
+    Events.Sort([](const FEvent& A,const FEvent& B){
+        if(A.At!=B.At)return A.At<B.At;
+        return A.Index==B.Index?A.Stage<B.Stage:A.Index<B.Index;
+    });
+    for(const auto& E:Events)if(E.Stage!=EStage::Pressure||Moves[E.Index].Meal)
+        Resolve(L,E.At,E.Index,E.Stage==EStage::Feed);
     Seconds=End;
 }
 

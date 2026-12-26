@@ -50,9 +50,11 @@ bool FWolfLensCheck::RunTest(const FString& Params)
     // change wolves' decisions. No reaction should survive removing the pack.
     int Seen=0,Heard=0,Relayed=0,Fled=0,Quiet=0,Rested=0,Approached=0;
     double Nearest=DBL_MAX,RestGap=DBL_MAX;
-    bool Local=true;
+    bool Local=true,SameGround=true;
     for(int T=0;T<Map.Tracks.Num();T++){
         auto Route=Map.Tracks[T];
+        TArray<FVector> Positions;
+        Positions.SetNum(Route.Life.Wolves.Num());
         auto Observe=[&](bool Removed){
             const auto H=Map.Locate(P,T);
             const auto First=Route.Member(P,H,0);
@@ -79,6 +81,10 @@ bool FWolfLensCheck::RunTest(const FString& Params)
                 if(!Animal.Alive()||Route.Life.Step-Animal.Born<Pasture.AdultSteps)continue;
                 const auto& W=Group[Route.Members+J];
                 const bool Hunt=Route.Life.WillHunt(Animal);
+                // The elk can react differently to a charge. Test each
+                // wolf's position rather than a gap to a moving elk.
+                if(Route.Life.LocalFood==0.)Positions[J]=W.Position;
+                else SameGround&=Positions[J].Equals(W.Position,1.e-5);
                 double Gap=DBL_MAX;
                 for(int I=0;I<Route.Members;I++)Gap=FMath::Min(Gap,FVector::Dist(W.Position,Group[I].Position));
                 if(Hunt){Nearest=FMath::Min(Nearest,Gap);++Approached;}
@@ -93,7 +99,7 @@ bool FWolfLensCheck::RunTest(const FString& Params)
     UE_LOG(LogTemp,Display,TEXT("WolfLens herd saw=%d heard=%d relay=%d fled=%d quiet=%d hunting=%d nearest_m=%.2f resting=%d rest_min_m=%.2f"),
         Seen,Heard,Relayed,Fled,Quiet,Approached,Nearest,Rested,RestGap);
     TestTrue(TEXT("Direct alarms, local warnings and untouched grazers coexist"),Local&&Seen&&Heard&&Relayed&&Fled&&Quiet>0);
-    TestTrue(TEXT("Choosing to hunt does not teleport the pack"),Rested&&Approached&&FMath::IsNearlyEqual(Nearest,RestGap,1.e-5));
+    TestTrue(TEXT("Choosing to hunt does not teleport the pack"),Rested&&Approached&&SameGround);
     TestTrue(TEXT("A silent approach behind the herd is hidden outside contact"),!InSightArc(NurseryLaw.AlertM,-NurseryLaw.AlertM,NurseryLaw.ElkArc)&&
         HearingDistance(0.)==0.&&HearingDistance(RangeRules.WalkMps)>NurseryLaw.ContactM);
     auto Roster=[](FRangeMap& M){

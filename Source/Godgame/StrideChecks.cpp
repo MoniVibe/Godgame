@@ -1,4 +1,5 @@
-#include "FirstDay.h"
+#include "StrideWork.h"
+#include "Mouth.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 
@@ -17,6 +18,11 @@ bool FGenesisStrideCheck::RunTest(const FString& Params)
         Day.Move(Runner,Runner.At+FVector2D(Direction*R.RetreatM,0),Pace);
         return Runner.Speed;
     };
+    const FStrideWork Free(Runner,nullptr),Laden(Runner,&Day.Life[FFirstDay::Focus]);
+    TestTrue(TEXT("The same legs bank less sharply and spend more when laden"),
+        Free.Turn(R.Dash,R.TurnRadiansPerS)>Laden.Turn(R.Dash,R.TurnRadiansPerS)&&
+        Free.Cost(1.,0.,0.,R.Dash)<Laden.Cost(1.,0.,0.,R.Dash)&&
+        Free.Cost(1.,1.,0.,R.Dash)>Free.Cost(1.,0.,R.Dash,R.Dash));
     const double Launch=Advance(R.Dash,1.);
     for(int I=0;I<12;I++)Advance(R.Dash,1.);
     const double Peak=Runner.Speed;
@@ -46,6 +52,40 @@ bool FGenesisStrideCheck::RunTest(const FString& Params)
         Fed.Debt<Dry.Debt&&Dry.Debt<Lean.Debt);
     TestTrue(TEXT("Higher pace spends more wind, energy and nutrients"),
         Fast.Wind<Jog.Wind&&Jog.Wind<Fed.Wind&&Fast.Food<Jog.Food&&Fast.Gut.Water<Jog.Gut.Water);
+    // Exercise the same decision and release paths a detailed encounter
+    // uses. A threat is outside the den, the dependent is within jaw reach.
+    for(bool Offspring:{false,true}){
+        FFirstDay Field;
+        Field.Count=0;
+        Field.Grid.SetNum(FMath::Square(Field.GridExtent*2+1));
+        FDayEntrant Adult{};
+        Adult.Hunter=true;Adult.Food=R.Hungry+.1;Adult.Scale=1.;Adult.At={0.,0.};Adult.Facing={1.,0.};
+        Field.Admit(Adult);
+        FAnimal Small{};
+        Small.Id=2;Small.Age=0;Small.Hunter=Offspring;Small.Energy=Web.YoungEnergy;
+        Field.Include(Small,0,{.45,0.},{1.,0.});
+        auto& Parent=Field.Life[0];auto& Load=Field.Life[1];
+        Parent.Home={-R.RetreatM,0.};
+        if(Offspring){
+            Load.Young=true;Load.Mother=0;
+            Parent.Panic=R.FlightHoldS;Parent.Escape={R.AlertM,0.};
+        }else{
+            Load.Trauma.Blood=0;Load.Act=EAct::Dead;Load.Meat=Load.FoodAtDeath=.5;
+            Parent.Act=EAct::Feed;Parent.Quarry=1;
+        }
+        Field.Step(1.);
+        const bool Picked=Parent.Grip==1&&Load.Grip==0;
+        for(int J=0;J<10;J++)Field.Step(1.);
+        const bool Attached=Parent.Grip==1&&Field.CarriedM>0&&
+            FMath::IsNearlyEqual(FVector2D::Distance(Parent.At,Load.At),Parent.Scale*Mouth.ReachM,.001);
+        Parent.Reason=EBreak::Ward;
+        Field.Step(1.);
+        const bool Released=Parent.Grip<0&&Load.Grip<0;
+        TestTrue(Offspring?TEXT("A parent can evacuate a dependent without biting it"):
+            TEXT("Only the carcass moves, no meal or resurrection while carried"),
+            Picked&&Attached&&Released&&(Offspring?Load.Trauma.Blood==1.:
+                Load.Act==EAct::Dead&&Load.Meat==Load.FoodAtDeath&&Parent.MeatEaten==0.));
+    }
     constexpr int Steps=1200;
     const double Start=FPlatformTime::Seconds();
     for(int I=0;I<Steps;I++)Day.Step(1.);

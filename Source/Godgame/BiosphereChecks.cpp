@@ -1,5 +1,5 @@
 #include "Genesis.h"
-#include "SmallGame.h"
+#include "Mouth.h"
 #include "TrailHabitat.h"
 #include "Diet.h"
 #include "SightLine.h"
@@ -74,6 +74,8 @@ bool FTrailCheck::RunTest(const FString& Params)
     bool Balanced=true,Contact=true,Handled=false;
     int Rivals=0,Late=0;
     double PendingS=0;
+    int GripRoute=INDEX_NONE,GripSlot=INDEX_NONE,Victim=INDEX_NONE;
+    bool Planted=false;
     for(int I=0;I<Map.Tracks.Num();I++){
         const auto& C=Unwatched.Tracks[I];
         const auto& T=C.Life.Trail;
@@ -116,7 +118,13 @@ bool FTrailCheck::RunTest(const FString& Params)
                 auto Copy=Fresh.Tracks[I].Life;
                 auto& U=Copy.Trail;
                 U.Pass(Copy,C.Key,Hit);
-                const bool Down=!U.Small[M.Target].Alive()&&U.Small[M.Target].Food>0&&U.Moves[J].Meal==M.Meal;
+                const bool Held=Mouth.Holding(U.Moves[J],U)&&Copy.Valid();
+                auto Broken=Copy;
+                Broken.Wolves[J-U.Small.Num()].Damage=1.;
+                Broken.Trail.Pass(Broken,C.Key,Hit+Web.FeedDelayS);
+                const bool Released=Broken.Trail.Small[M.Target].Alive()&&!Broken.Trail.Moves[J].Fed;
+                U.Pass(Copy,C.Key,Hit+Mouth.PressureS());
+                const bool Down=Held&&Released&&!U.Small[M.Target].Alive()&&U.Small[M.Target].Food>0&&U.Moves[J].Meal==M.Meal;
                 const double PaidBefore=U.PackMeals;
                 const float Available=U.Small[M.Target].Food;
                 U.Pass(Copy,C.Key,Hit+Web.FeedDelayS);
@@ -124,7 +132,32 @@ bool FTrailCheck::RunTest(const FString& Params)
                 const float Portion=FMath::Min(Available,float(NurseryLaw.FeedRate*NurseryLaw.Jaw*Web.FeedDelayS));
                 Handled=Down&&Left>=0&&FMath::IsNearlyEqual(Available-Left,Portion,1.e-6f)&&
                     U.Moves[J].Fed&&U.PackMeals>PaidBefore&&Copy.Valid();
-                if(Handled)PendingS=Hit+Web.FeedDelayS*.5;
+                if(Handled){
+                    PendingS=Hit+Mouth.PressureS()*.5;
+                    GripRoute=I;GripSlot=C.Members+J-T.Small.Num();Victim=M.Target;
+                }
+                if(Handled){
+                    auto Route=Fresh.Tracks[I];
+                    auto& L=Route.Life;
+                    auto Pose=[&](double Seconds,FVector& Body){
+                        P.SystemDays=Fresh.Epoch+Seconds/TrailLaw.SecondsPerDay;
+                        L.Trail.Pass(L,Route.Key,Seconds);
+                        const auto Frame=Map.Locate(P,I);
+                        FAnimal Small{};
+                        Route.TrailMember(P,Frame,M.Target,Small);
+                        Body=Small.Position;
+                        return Route.Member(P,Frame,Route.Members+J-T.Small.Num()).Position;
+                    };
+                    const double Prior=P.SystemDays;
+                    FVector A,B;
+                    const auto Standing=Pose(TrailEndS-.1,A);
+                    const auto Resting=Pose(TrailEndS+5.,B);
+                    P.SystemDays=Prior;
+                    const double Drift=FVector::Distance(Standing,Resting);
+                    const double Remains=FVector::Distance(A,B);
+                    UE_LOG(LogTemp,Display,TEXT("Rest drift wolf=%.6fm carcass=%.6fm"),Drift,Remains);
+                    Planted=Drift<.01&&Remains<.01;
+                }
             }
             if((H.D|P.Poses[P.ActiveWorld].LocalSun)>NurseryLaw.Dark&&Hit>.65&&Hit<9&&Films++<8)
                 UE_LOG(LogTemp,Display,TEXT("Biosphere film birth=%u/%d target=%d hunter=%d hit=%.3fs daylight=%.2f"),
@@ -135,7 +168,8 @@ bool FTrailCheck::RunTest(const FString& Params)
         Kills,Sated,Absent,Escaped,Warned,Contested);
     TestTrue(TEXT("Hunger and presence matter, some prey escape"),Kills>0&&Named==Kills&&Sated<Kills&&Absent==0&&Escaped&&Warned);
     TestTrue(TEXT("Contested prey pay only one hunter at physical contact"),Contested&&Balanced&&Contact);
-    TestTrue(TEXT("Food is only available after handling a real carcass"),Handled);
+    TestTrue(TEXT("Pressure requires an uninterrupted grip before death and feeding"),Handled);
+    TestTrue(TEXT("Recovery keeps both animal and carcass within a centimetre across the leg boundary"),Planted);
     UE_LOG(LogTemp,Display,TEXT("Biosphere pack prey grazers=%d smallHunters=%d"),Named-Rivals,Rivals);
     // A fast quarry can escape every opening attack. Count both kinds of
     // physical capture over a full seasonal cycle with the same population.
@@ -275,6 +309,23 @@ bool FTrailCheck::RunTest(const FString& Params)
         Pending.Graze(Pending.Epoch+PendingS/TrailLaw.SecondsPerDay);
         if(!TestTrue(TEXT("Save between a natural strike and feeding"),
             Pending.Save()&&Reloaded.Restore()&&Bytes(Pending)==Bytes(Reloaded)))return false;
+        const int PriorFollow=P.Follow;
+        const double PriorDay=P.SystemDays;
+        Map=Reloaded;P.Follow=GripRoute;P.SystemDays=Pending.Through;
+        if(!TestTrue(TEXT("Visit the range during a bite"),P.BeginFirstDay()))return false;
+        const auto& Close=P.DayWatch->Now;
+        bool Matched=false;
+        for(int K=0;K<Close.Count;K++){
+            const auto& W=Close.Life[K];
+            if(W.Local()||W.Slot!=GripSlot||W.Act!=EAct::Carry||W.Grip<0)continue;
+            const auto& B=Close.Life[W.Grip];
+            Matched=B.Grip==K&&B.Act==EAct::Held&&B.PlotSlot==Victim&&
+                FMath::IsNearlyEqual(W.Elapsed,Mouth.PressureS()*.5,.001);
+        }
+        TestTrue(TEXT("Detailed visit retains the grip owner and living victim with elapsed pressure"),Matched);
+        P.ParkFirstDay();
+        P.Follow=PriorFollow;P.SystemDays=PriorDay;
+        Map=Fresh;Map.File=File;
         Reloaded.Graze(End);
         TestTrue(TEXT("Resuming a pending meal neither loses nor doubles the proceeds"),
             Bytes(Reloaded)==Bytes(Unwatched));
@@ -645,6 +696,9 @@ bool FTrailCheck::RunTest(const FString& Params)
     P.SeekFirstDay(NurseryLaw.Duration);
     TestTrue(TEXT("A live second advances one second of the planet clock"),
         FMath::IsNearlyEqual((P.SystemDays-P.DayWatch->Dawn)*TrailLaw.SecondsPerDay,NurseryLaw.Duration,.001));
+    const bool CalfAlive=D.Alive(),MotherAlive=D.Life[FFirstDay::FocusKin].Act!=EAct::Dead;
+    const int CalfSlot=D.Life[FFirstDay::Focus].Slot;
+    const int ElkLost=D.Deaths;
     const int Lost=D.SmallKills;
     const int Pack=D.PackSmallKills;
     double Eaten=0;
@@ -665,24 +719,68 @@ bool FTrailCheck::RunTest(const FString& Params)
         Route.Life.Valid()&&Settled==Bytes(Map));
     Map.File=File;
     if(!TestTrue(TEXT("Detailed range settlements survive a return"),Map.Save()&&Revisit.Restore()&&Settled==Bytes(Revisit)))return false;
+    UE_LOG(LogTemp,Display,TEXT("Encounter exit calf=%d mother=%d deaths=%d"),CalfAlive,MotherAlive,ElkLost);
+    TestTrue(TEXT("A lost calf stays lost through settlement and save"),
+        CalfAlive==Revisit.Tracks[P.Follow].Life.Elk[CalfSlot].Alive());
+
+    // The only calf can die during the full-day trial. Independently test
+    // re-entry early enough for the original family to still be present.
+    Map=Fresh;
+    P.SetDay(Map.Epoch,true);
+    if(!TestTrue(TEXT("Open the short visit"),P.BeginFirstDay()))return false;
+    P.SeekFirstDay(1.);
+    P.ParkFirstDay();
+    const auto ContactVisit=Bytes(Map);
+    const auto& ShortRoute=Map.Tracks[P.Follow];
+    const auto& ShortTrail=ShortRoute.Life.Trail;
     if(!TestTrue(TEXT("Re-enter the same crossing"),P.BeginFirstDay()))return false;
     int Recalled=0;
     const auto& Again=P.DayWatch->Now;
     for(int I=0;I<Again.Count;I++){
         const auto& Body=Again.Life[I];
         if(Body.ScentS<=0)continue;
-        const auto& Memory=Body.Local()?Trail.Small[Body.PlotSlot].Contact:
-            Again.Hunter(I)?Route.Life.Wolves[Body.Slot-Route.Members].Contact:Route.Life.Elk[Body.Slot].Contact;
-        if(Memory.Active(Trail.Seconds)&&Body.Quarry<0&&
-            FMath::IsNearlyEqual(Body.ScentS,Memory.ExpiresS-Trail.Seconds,.001))++Recalled;
+        const auto& Memory=Body.Local()?ShortTrail.Small[Body.PlotSlot].Contact:
+            Again.Hunter(I)?ShortRoute.Life.Wolves[Body.Slot-ShortRoute.Members].Contact:ShortRoute.Life.Elk[Body.Slot].Contact;
+        if(Memory.Active(ShortTrail.Seconds)&&Body.Quarry<0&&
+            FMath::IsNearlyEqual(Body.ScentS,Memory.ExpiresS-ShortTrail.Seconds,.001))++Recalled;
     }
     UE_LOG(LogTemp,Display,TEXT("Biosphere contacts carried=%d"),Recalled);
     TestTrue(TEXT("Exit and return retain expiring locations without granting a target"),Recalled>0);
     P.ParkFirstDay();
-    TestTrue(TEXT("A zero-time visit makes no further payments"),Settled==Bytes(Map));
+    TestTrue(TEXT("A zero-time visit makes no further payments"),ContactVisit==Bytes(Map));
     Revisit.Graze(Revisit.Epoch+Revisit.Year/Pasture.StepsPerYear);
     for(const auto& A:Revisit.Tracks[P.Follow].Life.Trail.Small)
         if(!A.Alive()&&A.Food>0)return false;
+
+    // The first actual litter can enter with its dam. Check identity in
+    // the detailed roster without paying or changing a day for the visit.
+    Map=Fresh;
+    const int PreviousFollow=P.Follow;
+    int Pups=0;
+    for(int Year=1;Year<=4&&!Pups;Year++){
+        P.SetDay(Fresh.Epoch+Year*Fresh.Year,true);
+        Map.Graze(P.SystemDays);
+        for(int I=0;I<Map.Tracks.Num()&&!Pups;I++){
+            const auto& C=Map.Tracks[I];
+            if(!C.Life.Wolves.ContainsByPredicate([&](const auto& W){
+                return W.Alive()&&W.Parent&&C.Life.Step-W.Born<HuntLaw.FirstHuntSteps;}))continue;
+            P.Follow=I;
+            if(!P.BeginFirstDay())continue;
+            const auto& Field=P.DayWatch->Now;
+            for(int K=0;K<Field.Count;K++){
+                const auto& Kid=Field.Life[K];
+                if(!Field.PackMember(K)||!Kid.Young||Kid.Mother<0)continue;
+                const auto& Pup=C.Life.Wolves[Kid.Slot-C.Members];
+                TestTrue(TEXT("Young pack member belongs to this dam and cannot hunt"),
+                    Field.PackMember(Kid.Mother)&&C.Life.Wolves[Field.Life[Kid.Mother].Slot-C.Members].Id==Pup.Parent&&
+                    !C.Life.WillHunt(Pup));
+                ++Pups;
+            }
+            P.ParkFirstDay();
+        }
+    }
+    P.Follow=PreviousFollow;
+    TestTrue(TEXT("A wild litter joined its parent in a live encounter"),Pups>0);
     return true;
 }
 #endif

@@ -1,7 +1,8 @@
 #include "FirstDay.h"
 #include "Stride.h"
 #include "SightLine.h"
-#include "SmallGame.h"
+#include "Mouth.h"
+#include "StrideWork.h"
 #include "HabitatSteps.h"
 #include "Genesis.h"
 #include "Hearth.h"
@@ -189,6 +190,8 @@ void FFirstDay::Move(FSubject& A,V Goal,double Speed)
     if(D<=UE_SMALL_NUMBER||Speed<=0)return;
     V Dir=Delta/D;
     const auto Here=Cell(A.At);
+    const FStrideWork Workload(A,A.Act==EAct::Carry&&A.Grip>=0?&Life[A.Grip]:nullptr);
+    const double Turn=Workload.Turn(A.LastSpeed,R.TurnRadiansPerS);
     const bool Sprint=A.Act==EAct::Charge||A.Act==EAct::Run||A.Act==EAct::Rescue||A.Act==EAct::Flank||A.Act==EAct::Stalk;
     if(Sprint||A.Act==EAct::Creep||A.Act==EAct::Search)
         Dir=RouteHeading(*this,A,Here,Dir,D);
@@ -201,16 +204,17 @@ void FFirstDay::Move(FSubject& A,V Goal,double Speed)
         const double Cost=1.+R.SlopeCost*FMath::Max(0.,Ahead.Z-Here.Z)/R.CellM+
             Here.Depth/R.WadeM+R.TurnCost*(1.-(Try|A.Facing));
         const double Approach=FMath::Min(Pace/Cost,FMath::Sqrt(2.*StrideLaw.BrakeMps2*D));
-        const V Velocity=StrideVelocity(A.Facing,A.LastSpeed,Try,Approach,R.Step,R.TurnRadiansPerS);
+        const V Velocity=StrideVelocity(A.Facing,A.LastSpeed,Try,Approach,R.Step,Turn);
         const double Mps=Velocity.Size();
         if(Mps<=UE_SMALL_NUMBER){
-            A.Facing=StrideHeading(A.Facing,Try,R.TurnRadiansPerS*R.Step);
+            A.Facing=StrideHeading(A.Facing,Try,Turn*R.Step);
             return;
         }
         const double Travel=FMath::Min(D,Mps*R.Step);
         const V Heading=Velocity/Mps;
         const V Next=A.At+Heading*Travel;
-        if(!ClearStep(*this,A.At,Here,Next,Cell(Next)))continue;
+        const auto There=Cell(Next);
+        if(!ClearStep(*this,A.At,Here,Next,There))continue;
         // Keep adults from converging on the same point at a plant. A young
         // and the mother keeping it stay close instead.
         if(!A.Local()&&A.Jaw==0&&A.Mother<0&&A.Ward<0){
@@ -225,11 +229,11 @@ void FFirstDay::Move(FSubject& A,V Goal,double Speed)
         }
         A.Facing=Heading;A.At=Next;A.Speed=Travel/R.Step;
         A.Stride+=Travel*UE_DOUBLE_PI;A.Travel+=Travel;
-        A.Food=FMath::Max(0.,A.Food-R.StrideCost*Travel);
+        A.Food=FMath::Max(0.,A.Food-Workload.Cost(Travel,There.Z-Here.Z,A.LastSpeed,A.Speed));
         return;
     }
     // A body stopped by an obstacle can still pivot toward the open flank.
-    A.Facing=A.Facing.GetRotated(A.SteerSide*FMath::RadiansToDegrees(R.TurnRadiansPerS*R.Step));
+    A.Facing=A.Facing.GetRotated(A.SteerSide*FMath::RadiansToDegrees(Turn*R.Step));
 }
 int FDaySoul::Score(int Worth,int Courage,int Cohesion,int Kindness) const
 {
@@ -252,7 +256,7 @@ int FFirstDay::Partner(int I) const
     int Best=I;
     double Nearest=DBL_MAX;
     for(int J=0;J<Count;J++){
-        if(J==I||Life[J].Pack!=A.Pack)continue;
+        if(J==I||Life[J].Young||Life[J].Pack!=A.Pack)continue;
         const double Gap=V::DistSquared(A.At,Life[J].At);
         if(Gap<Nearest){Nearest=Gap;Best=J;}
     }
@@ -292,7 +296,8 @@ int FFirstDay::Nearby(int Id,double Range) const
 // requires a larger size advantage than a grazer.
 static bool Edible(int Id,const FSubject& Hunter,const FSubject& Other)
 {
-    if(&Hunter==&Other||Other.Grip>=0||Other.Mother==Id)return false;
+    if(&Hunter==&Other||Other.Grip>=0||Other.Mother==Id||
+       (Hunter.Pack>=0&&Other.Pack==Hunter.Pack))return false;
     return Other.Meat>0||(Other.Act!=EAct::Dead&&CanTake(Hunter.Scale,Other.Scale,Other.Jaw));
 }
 int FFirstDay::PickPrey(int Id,double Range) const
@@ -359,8 +364,8 @@ void FFirstDay::CheckCondition(int Id,EAwareness Before)
     if(Now==Before)return;
     if(Now>=EAwareness::Staggered){
         if(Now==EAwareness::Staggered)++Staggers;
-        if(A.Grip>=0&&(Hunter(Id)||Now==EAwareness::Dead))
-            Release(Hunter(Id)?Id:A.Grip,EIncident::Dropped);
+        if(A.Grip>=0&&(A.Act==EAct::Carry||Now==EAwareness::Dead))
+            Release(A.Act==EAct::Carry?Id:A.Grip,EIncident::Dropped);
         A.Opponent=-1;A.Windup=0;A.Speed=0;A.RunUp=0;A.Seen=A.Heard=false;
         if(A.Grip<0){A.Act=EAct::Watch;A.Target=-1;A.Elapsed=0;}
     }
@@ -378,9 +383,23 @@ void FFirstDay::CheckCondition(int Id,EAwareness Before)
 }
 static double LoadRatio(const FSubject& Carrier,const FSubject& Prey)
 {
-    // Relative mass at equal density. Injured legs reduce load-bearing capacity.
-    const double Ratio=Prey.Scale/Carrier.Scale;
-    return Ratio*Ratio*Ratio/FMath::Max(UE_SMALL_NUMBER,Carrier.Jaw*GripRule.Power*Carrier.Body.Walk);
+    return Mouth.Load(Carrier.Scale,Carrier.Jaw,Carrier.Body.Walk,Prey.Scale);
+}
+static void GripBody(FFirstDay& Day,int I,int J,double Elapsed=0.)
+{
+    auto& A=Day.Life[I];auto& B=Day.Life[J];
+    check(A.Grip<0&&B.Grip<0);
+    A.Grip=J;B.Grip=I;
+    A.Act=EAct::Carry;
+    if(B.Act!=EAct::Dead)B.Act=EAct::Held;
+    A.Target=J;B.Target=I;
+    A.Elapsed=B.Elapsed=Elapsed;
+    A.Struggle=A.Stuck=0;
+    B.Opponent=-1;B.Windup=0;B.Speed=0;
+    A.Seen=A.Heard=false;A.Trace=0;
+    ++Day.Grabs;Day.LastContact=J;
+    Day.Note(I,EIncident::Grabbed,J);
+    Day.Note(J,EIncident::Carried,I);
 }
 bool FFirstDay::Opening(int Id,int Target) const
 {
@@ -403,20 +422,24 @@ void FFirstDay::Release(int Id,EIncident Why)
     auto& B=Life[J];
     check(B.Grip==Id);
     Note(Id,Why,J);
-    Note(J,EIncident::Freed,Id);
+    const bool Dead=B.Act==EAct::Dead;
+    if(!Dead)Note(J,EIncident::Freed,Id);
     W.Grip=B.Grip=-1;
-    W.Act=B.Act=EAct::Watch;
+    W.Act=EAct::Watch;
+    if(!Dead)B.Act=EAct::Watch;
     W.Target=B.Target=-1;
     W.Elapsed=B.Elapsed=0;
     B.FreeTime=GripLaw.FreeS;
-    B.Alarm=NurseryLaw.SafeS;B.Panic=NurseryLaw.FlightHoldS;B.LastKnown=W.At;
+    if(!Dead&&B.Mother!=Id){
+        B.Alarm=NurseryLaw.SafeS;B.Panic=NurseryLaw.FlightHoldS;B.LastKnown=W.At;
+    }
     W.BiteDelay=GripRule.Recovery;
     LastContact=J;
 }
 void FFirstDay::BeginContact(int Id,int Target,double Closing)
 {
     auto& A=Life[Id];
-    if(A.Busy()||A.BiteDelay>0||Life[Target].Act==EAct::Dead||(Life[Target].Grip>=0&&!Hunter(Target)))return;
+    if(A.Busy()||A.BiteDelay>0||Life[Target].Act==EAct::Dead||(Life[Target].Grip>=0&&Life[Target].Act!=EAct::Carry))return;
     A.Conceal=0;
     const V Direction=(Life[Target].At-A.At).GetSafeNormal();
     const double Approach=A.Speed*(A.Facing|Direction);
@@ -443,7 +466,12 @@ void FFirstDay::ResolveContacts()
         const auto& Hit=A.Attack();
         auto& B=Life[J];
         const V Toward=(B.At-A.At).GetSafeNormal();
-        if(Hunter(I)&&B.Act!=EAct::Dead&&A.Windup>R.Step+UE_SMALL_NUMBER)Move(A,B.At,R.Stalk*R.ContactPace);
+        if(Hunter(I)&&B.Act!=EAct::Dead&&A.Windup>R.Step+UE_SMALL_NUMBER){
+            // A closing attacker commits its momentum during windup. The
+            // ordinary swept terrain step and the final reach test still apply.
+            const double Entry=FMath::Max(R.Stalk*R.ContactPace,A.Closing);
+            Move(A,B.At,Entry);
+        }
         A.Windup=FMath::Max(0.,A.Windup-R.Step);
         if(A.Windup>UE_SMALL_NUMBER)continue;
         A.Opponent=-1;A.BiteDelay=Hit.Recovery;
@@ -452,7 +480,7 @@ void FFirstDay::ResolveContacts()
         const bool LostCharge=Charge&&(!A.CanBrace()||(A.Facing|Toward)<ChargeLaw.Heading);
         A.Act=EAct::Watch;
         const double Reach=B.Local()&&Hunter(I)&&!Seize&&!Charge?SmallBiteM(A.Scale,B.Scale):Hit.Reach;
-        const bool Lost=LostCharge||B.Act==EAct::Dead||(!Hunter(J)&&B.Grip>=0)||V::Distance(A.At,B.At)>Reach||
+        const bool Lost=LostCharge||B.Act==EAct::Dead||(B.Grip>=0&&B.Act!=EAct::Carry)||V::Distance(A.At,B.At)>Reach||
             (Hunter(I)&&(A.Facing|Toward)<0)||!Visible(A,B,Reach);
         if(Lost){
             Note(I,EIncident::Miss,J,-1,Hit.Type);
@@ -473,18 +501,14 @@ void FFirstDay::ResolveContacts()
         }
         const float CriticalRoll=Roll.FRand();
         const bool Critical=CriticalRoll<FMath::Min(FocusLaw.CritChance,FocusLaw.CritChance*A.Strike*A.Strike);
-        // A highly practised grip can turn a capture into crushing contact.
-        if(Seize&&!Critical){
+        // A jaw that can support a small victim must keep its purchase.
+        // Bigger opponents remain subject to the ordinary wound rules.
+        const bool Pin=Hunter(I)&&B.Local()&&B.Grip<0&&B.FreeTime<=0&&LoadRatio(A,B)<=1.;
+        if(Seize||Pin){
             B.Trauma.Startle(Toward,.24);
-            A.Grip=J;B.Grip=I;
-            A.Act=EAct::Carry;B.Act=EAct::Held;
-            A.Target=J;B.Target=I;
-            A.Elapsed=B.Elapsed=A.Struggle=A.Stuck=0;
-            B.Opponent=-1;B.Windup=0;
-            A.Seen=A.Heard=false;A.Trace=0;
-            ++Grabs;LastContact=J;
-            Note(I,EIncident::Grabbed,J);
-            Note(J,EIncident::Carried,I);
+            GripBody(*this,I,J);
+            ++Bites;
+            if(B.Local()&&PackMember(I))++SmallBites;
             continue;
         }
         const V Danger=-Toward;
@@ -501,9 +525,8 @@ void FFirstDay::ResolveContacts()
         const double Leverage=FMath::Min(double(FocusLaw.MaxLeverage),FMath::Pow(Mass,double(FocusLaw.MassExponent)));
         const double Fuel=FMath::Clamp(A.Food/FocusLaw.FullFuel,0.,1.);
         const double Drive=FocusLaw.MinForce+(1.-FocusLaw.MinForce)*Fuel*A.Wind;
-        const double Compression=Seize?Mass:1.;
         const double Momentum=Charge?ChargeLaw.PowerAtCap*A.Crown*FMath::Square(A.Closing/ChargeLaw.MaxMps):R.Charge*A.Closing;
-        const double Force=Strength/Resistance*Compression*(Hit.Power+Momentum)*(1.+A.Practice*R.TrackGain)*
+        const double Force=Strength/Resistance*(Hit.Power+Momentum)*(1.+A.Practice*R.TrackGain)*
             Drive*(1.+FocusLaw.ForceGain*A.Strike*Leverage)*(Critical?FocusLaw.CritForce:1.);
         const auto Before=B.Trauma.State();
         const double Wound=B.Trauma.Receive(B.Body,Part,Hit.Type,Force,B.Hide,B.Bone,Toward,Fore>0?.28:.74,Side);
@@ -534,7 +557,7 @@ void FFirstDay::ResolveContacts()
             B.Trauma.Bleed+=Wound*TraumaRules[int(Hit.Type)].BleedPerS*(1./Resistance-1.);
         A.Practice=FMath::Min(1.,A.Practice+R.Practice);
         if(Hunter(J)){
-            if(B.Grip>=0)Release(J,EIncident::Dropped);
+            if(B.Act==EAct::Carry)Release(J,EIncident::Dropped);
             B.Alarm=R.RecoverS;B.Reason=EBreak::Guard;
             B.Escape=B.At+Toward*R.RetreatM;++Repels;
             // A young that perceives its mother land a blow remembers her as a protector.
@@ -607,6 +630,7 @@ void FFirstDay::Step(double Sun)
             BloodField.Track(I,A.At-A.Facing*(A.Speed*Dt),A.At,A.Scale,A.Jaw);
         if(A.Act!=EAct::Creep)A.Conceal=0;
         A.Speed=0;
+        A.FreeTime=FMath::Max(0.,A.FreeTime-Dt);
         if(A.Act==EAct::Dead)continue;
         const auto Condition=A.Trauma.State();
         const double Reserve=A.Trauma.Blood;
@@ -623,7 +647,6 @@ void FFirstDay::Step(double Sun)
         }
         CheckCondition(I,Condition);
         if(A.Act==EAct::Dead)continue;
-        A.FreeTime=FMath::Max(0.,A.FreeTime-Dt);
         A.BiteDelay=FMath::Max(0.,A.BiteDelay-Dt);
         const bool Sprint=A.LastSpeed>R.Walk;
         const bool Quiet=A.Act==EAct::Watch&&A.Alarm<=0&&!A.Busy()&&A.LastSpeed==0;
@@ -660,7 +683,7 @@ void FFirstDay::Step(double Sun)
         A.Panic=FMath::Max(0.,A.Panic-Dt);
     }
     for(int I=0;I<Count;I++)
-        if(Hunter(I)&&Life[I].Reason==EBreak::Ward)Release(I,EIncident::Dropped);
+        if(Life[I].Act==EAct::Carry&&Life[I].Reason==EBreak::Ward)Release(I,EIncident::Dropped);
     ResolveContacts();
     const bool Sniff=LiveRange&&StepIndex%Fluid.SniffSteps==0;
     const FScentGrid Smell(BloodField,Sniff);
@@ -724,17 +747,43 @@ void FFirstDay::Step(double Sun)
         auto& W=Life[I];
         const int MateId=Partner(I);
         const auto& Mate=Life[MateId];
-        if(W.Grip>=0){
-            auto& B=Life[W.Grip];
+        if(W.Act==EAct::Carry){
+            const int J=W.Grip;
+            auto& B=Life[J];
+            const bool Safe=B.Mother==I||B.Act==EAct::Dead;
             const float Brace=W.Focus.Spend(EEffort::Grip,Dt*FocusLaw.CarryPerS,StrideFuel(W.Food,W.Gut));
             const double Load=LoadRatio(W,B)/(1.+FocusLaw.GripSaving*Brace);
             W.Elapsed+=Dt;
             W.Wind=FMath::Max(0.,W.Wind-Dt*GripLaw.DrainPerS*Load);
             B.Elapsed=W.Elapsed;
-            W.Struggle+=Dt*GripLaw.StrugglePerS*B.Body.Walk*B.Trauma.Pace()*B.Wind;
-            if(V::Distance(W.At,W.Home)<=R.ReachM)Release(I,EIncident::SetDown);
-            else if(W.Elapsed>=GripLaw.HoldS||W.Struggle>=1.||W.Wind<R.Tired||Load>1.||W.Stuck>=GripLaw.StuckS)
+            if(!Safe)W.Struggle+=Dt*GripLaw.StrugglePerS*B.Body.Walk*B.Trauma.Pace()*B.Wind;
+            const bool AtHome=V::Distance(W.At,W.Home)<=R.ReachM;
+            if(W.Elapsed>=GripLaw.HoldS||W.Struggle>=1.||W.Wind<R.Tired||Load>1.||W.Stuck>=GripLaw.StuckS)
                 Release(I,EIncident::Slipped);
+            else if(!Safe&&W.Elapsed>=Mouth.PressureS()+Load*GripLaw.HoldS){
+                // Sustained pressure can tear exposed tissue. Thick hide
+                // can withstand the same bite and leave time for escape.
+                const auto BeforeBite=B.Trauma.State();
+                const auto& Tissue=TraumaRules[int(BiteRule.Type)];
+                const double Force=W.Jaw*BiteRule.Power*W.Scale/B.Scale;
+                const double Excess=FMath::Max(0.,Force-B.Hide*Tissue.HideFactor);
+                const double Loss=FMath::Min(B.Trauma.Blood,Excess/(1.+B.Bone*Tissue.BoneFactor));
+                ++Bites;
+                Note(I,Loss>0?EIncident::Hit:EIncident::Blocked,J);
+                if(Loss>0){
+                    B.LastAttacker=I;
+                    B.Trauma.Blood-=Loss;
+                    B.Trauma.Bleed+=Loss*Tissue.BleedPerS;
+                    BloodField.Shed(J,B.At,W.Facing*Fluid.KnockMps,Loss,false,0);
+                    CheckCondition(J,BeforeBite);
+                }
+                if(W.Grip>=0)Release(I,EIncident::Slipped);
+                W.Quarry=J;W.Seen=true;W.LastKnown=B.At;
+            }else if(!Safe&&B.Local()){
+                // Pin small prey until the jaw opens. No movement or feeding.
+                Chasing=true;
+                continue;
+            }else if(AtHome)Release(I,EIncident::SetDown);
             else{
                 Chasing=true;
                 Move(W,W.Home,RunSpeed(W,R.Stalk)*(GripLaw.CarryPace-GripLaw.LoadDrag*Load));
@@ -745,7 +794,18 @@ void FFirstDay::Step(double Sun)
         }
         if(W.Busy())continue;
         const bool NearbyMate=MateId!=I&&!Mate.Trauma.Disabled()&&Distance(W,Mate)<R.CallM;
+        // An alarm supplies an escape direction. Only take the youngster
+        // when the parent can reach it and the way home leads away.
+        auto Evacuate=[&](V Away){
+            if(W.Ward<0||W.Wind<GripLaw.MinWind||((W.Home-W.At)|Away)<=0.)return false;
+            const auto& Kid=Life[W.Ward];
+            if(!Kid.Young||Kid.Grip>=0||Kid.FreeTime>0||Distance(W,Kid)>R.ReachM||
+               V::Distance(W.At,W.Home)<=R.ReachM||LoadRatio(W,Kid)>1.)return false;
+            GripBody(*this,I,W.Ward);
+            return true;
+        };
         if(W.Alarm>0){
+            if(W.Reason==EBreak::Guard&&Evacuate(W.Escape-W.At))continue;
             Do(W,EAct::Retreat);
             Move(W,W.Reason==EBreak::Ward?W.Home:W.Escape,R.Walk);
             continue;
@@ -773,9 +833,16 @@ void FFirstDay::Step(double Sun)
             if(W.Act!=EAct::Run)Note(I,EIncident::Alarm,Danger);
         }
         if(W.Panic>0){
+            if(Evacuate(W.At-W.Escape))continue;
             Do(W,EAct::Run,Danger);
             Move(W,W.At+(W.At-W.Escape).GetSafeNormal()*R.RetreatM,
                 RunSpeed(W,W.Local()?SmallSprint(W.Scale,true,W.LimbLength):R.Stalk));
+            continue;
+        }
+        if(W.Young&&W.Mother>=0&&Life[W.Mother].Act!=EAct::Dead){
+            const auto& Parent=Life[W.Mother];
+            Do(W,EAct::Follow,W.Mother);
+            if(Distance(W,Parent)>R.ReachM)Move(W,Parent.At,R.Walk);
             continue;
         }
         // A nearby packmate can call the other back to a meal even when live
@@ -835,7 +902,13 @@ void FFirstDay::Step(double Sun)
             continue;
         }
         auto& Prey=Life[W.Quarry];
+        if(Prey.Grip>=0&&Prey.Act!=EAct::Carry){W.Quarry=-1;continue;}
         if((W.Seen||W.Heard)&&Distance(W,Prey)<R.ReachM&&Prey.Meat>0){
+            if(Prey.FreeTime<=0&&W.Wind>=GripLaw.MinWind&&LoadRatio(W,Prey)<=1.&&
+               V::Distance(W.At,W.Home)>R.ReachM&&W.Food>R.Hungry){
+                GripBody(*this,I,W.Quarry);
+                continue;
+            }
             Do(W,EAct::Feed,W.Quarry);
             const float Efficiency=DietLaw.Efficiency(W.Gut,true);
             if(Efficiency<=0){W.Quarry=INDEX_NONE;continue;}
@@ -1159,10 +1232,10 @@ void FFirstDay::Step(double Sun)
     }
     for(int I=0;I<Count;I++){
         auto& A=Life[I];
-        if(!Hunter(I)&&A.Grip>=0){
+        if(A.Grip>=0&&A.Act!=EAct::Carry){
             const auto& W=Life[A.Grip];
             const V Forward=FacingNow(A.Grip);
-            A.At=W.At+Forward*GripLaw.MuzzleM;
+            A.At=W.At+Forward*(W.Scale*Mouth.ReachM);
             A.Facing=V(-Forward.Y,Forward.X);
             A.Head=A.Down=0;
             continue;
@@ -1186,9 +1259,9 @@ FTraveller FDayWatch::Pose(const AGenesis& P,int Id) const
     const FVector Across=Up^Along;
     const auto D=(Up+(Along*A.At.X+Across*A.At.Y)/P.Radius()).GetSafeNormal();
     const auto Facing=FVector::VectorPlaneProject(Along*A.Facing.X+Across*A.Facing.Y,D).GetSafeNormal();
-    const bool Held=A.Act==EAct::Held;
+    const bool Held=A.Grip>=0&&A.Act!=EAct::Carry;
     const FVector Ground=Held?Pose(P,A.Grip).Position:D*(P.Radius()+P.Sample(D).Height);
-    return {D*(Ground.Size()+(Held?GripLaw.LiftM:0.)),Facing,A.Scale,A.Stride,Id,Now.Hunter(Id),A.Thrift};
+    return {D*(Ground.Size()+(Held?Mouth.GripHeightM*Now.Life[A.Grip].Scale-Mouth.ScruffShare*A.Scale:0.)),Facing,A.Scale,A.Stride,Id,Now.Hunter(Id),A.Thrift};
 }
 }
 
@@ -1282,10 +1355,32 @@ bool AGenesis::BeginFirstDay()
     // its own initial conditions and cannot write into a live range.
     for(int Slot=0,Placed=0;Slot<Residents.Wolves.Num()&&(Live||Placed<2);Slot++){
         const auto& W=Residents.Wolves[Slot];
-        if(!Residents.WillHunt(W)||!Route.Present(Route.Members+Slot))continue;
+        const int M=Residents.Trail.Small.Num()+Slot;
+        const bool Holding=Live&&Residents.Trail.Moves.IsValidIndex(M)&&Mouth.Holding(Residents.Trail.Moves[M],Residents.Trail);
+        if((!Residents.WillHunt(W)&&!Holding)||!Route.Present(Route.Members+Slot))continue;
         auto E=Entrant(Slot,true);
         if(!Live){E.At=R.Den+R.PackSpacing*Placed++;E.Facing=-E.At;}
         D.Now.Admit(E);
+    }
+    if(Live){
+        // Bring nearby dependents of participants from their own resident
+        // slots. They may flee or follow but are too young to join a hunt.
+        const int Adults=D.Now.Count;
+        for(int Slot=0;Slot<Residents.Wolves.Num();Slot++){
+            const auto& Pup=Residents.Wolves[Slot];
+            if(!Pup.Parent||Residents.Step-Pup.Born>=HuntLaw.FirstHuntSteps||!Route.Present(Route.Members+Slot))continue;
+            for(int J=0;J<Adults;J++){
+                const auto& Parent=D.Now.Life[J];
+                if(!D.Now.Hunter(J)||Residents.Wolves[Parent.Slot-Route.Members].Id!=Pup.Parent)continue;
+                auto E=Entrant(Slot,true);
+                if(FVector2D::Distance(E.At,Parent.At)>R.RoamM)break;
+                E.Pack=Parent.Pack;
+                const int K=D.Now.Admit(E);
+                D.Now.Life[K].Young=true;
+                D.Now.Life[K].Mother=J;
+                break;
+            }
+        }
     }
     if(Residents.Active()){
         double Available=Residents.Grass;
@@ -1304,7 +1399,7 @@ bool AGenesis::BeginFirstDay()
     // Bonds between the elk in view, from their parent ids.
     for(int I=FFirstDay::FocusKin+1;I<D.Now.Count;I++){
         auto& A=D.Now.Life[I];
-        if(!A.Young)continue;
+        if(!A.Young||D.Now.Hunter(I))continue;
         if(const int* M=DayOf.Find(Residents.Elk[A.Slot].Parent))
             if(!D.Now.Life[*M].Young)A.Mother=*M;
     }
@@ -1323,11 +1418,29 @@ bool AGenesis::BeginFirstDay()
             Local.LimbLength=Residents.Trail.Small[I].Stride;
             Local.TrailAlarm=Residents.Trail.Small[I].Alarm;
             Local.Gut=Residents.Trail.Small[I].Gut;
+            Local.Home=Residents.Trail.Small[I].Home+FVector2D(H.RearM,0.);
             if(A.Hunter)D.Now.Life[D.Now.Count-1].Young=A.Age<Web.MatureSeconds;
             if(!Residents.Trail.Small[I].Alive()){
                 auto& Remains=D.Now.Life[D.Now.Count-1];
                 Remains.Act=EAct::Dead;Remains.Trauma.Blood=0;
                 Remains.Meat=Remains.FoodAtDeath=Remains.Food;Remains.Food=0;
+            }
+        }
+        // Rebind a physical bite by both resident ids, independent of
+        // admission order. A remembered scent alone never confers a grip.
+        const auto& Trail=Residents.Trail;
+        for(int I=0;I<D.Now.Count;I++){
+            auto& W=D.Now.Life[I];
+            if(!D.Now.Hunter(I)||W.Grip>=0||W.Act==EAct::Dead)continue;
+            const int Index=W.Local()?W.PlotSlot:Trail.Small.Num()+W.Slot-Route.Members;
+            if(!Trail.Moves.IsValidIndex(Index))continue;
+            const auto& M=Trail.Moves[Index];
+            if(!Mouth.Holding(M,Trail))continue;
+            for(int J=0;J<D.Now.Count;J++){
+                const auto& B=D.Now.Life[J];
+                if(!B.Local()||B.PlotSlot!=M.Target||B.Slot!=M.Meal||B.Grip>=0)continue;
+                GripBody(D.Now,I,J,Trail.Seconds-M.Until);
+                break;
             }
         }
         // Restore the perceived point only. Fresh senses must establish identity.
@@ -1495,7 +1608,7 @@ static void DrawJournal(const Illumination::FSheet& UI,const FDayWatch& D)
     UI.Text(TEXT("Tab   Next"),Right,Y+22,16,Gold,1);
     UI.Text(Identity(Day,Id),L,Y+53,26,Ivory);
     const TCHAR* State=Status>=EAwareness::Staggered?Awareness(Status):
-        A.Grip>=0?(Predator?TEXT("Carrying"):TEXT("Held")):Status!=EAwareness::Clear?Awareness(Status):
+        A.Grip>=0?(A.Act==EAct::Carry?TEXT("Carrying"):TEXT("Held")):Status!=EAwareness::Clear?Awareness(Status):
         A.Act==EAct::Charge||A.Opponent>=0?A.Attack().Verb:A.BiteDelay>0?TEXT("Recovering"):A.Alarm>0&&!Predator?TEXT("Alert"):
         A.Act==EAct::Rest?TEXT("Asleep"):TEXT("Awake");
     UI.Text(State,Right,Y+53,21,Hurt?Rose:Aqua,1);
@@ -1515,14 +1628,15 @@ static void DrawJournal(const Illumination::FSheet& UI,const FDayWatch& D)
     UI.Text(Part,L,Y+169,17,Ivory,0,231);
     if(Injury.Bleed>0&&A.Act!=EAct::Dead)
         UI.Text(FString::Printf(TEXT("-%.1f%% / s"),100*Injury.Bleed),Right,Y+169,17,Rose,1);
-    const TCHAR* Link=A.Local()?(Predator?TEXT("Solo hunter"):A.Soul[ESoulAxis::Bold]<0?TEXT("Cautious forager"):TEXT("Bold forager")):A.Mother>=0?(A.Protector>=0?TEXT("Trusts mother"):TEXT("Mother's calf")):A.Ward>=0?TEXT("Calf's mother"):Predator?
+    const TCHAR* Link=Predator&&A.Mother>=0?TEXT("With parent"):Predator&&A.Ward>=0?TEXT("With dependent"):
+        A.Local()?(Predator?TEXT("Solo hunter"):A.Soul[ESoulAxis::Bold]<0?TEXT("Cautious forager"):TEXT("Bold forager")):A.Mother>=0?(A.Protector>=0?TEXT("Trusts mother"):TEXT("Mother's calf")):A.Ward>=0?TEXT("Calf's mother"):Predator?
         (Day.Partner(Id)!=Id?TEXT("Packmate near"):TEXT("Hunting alone")):TEXT("Herd member");
     UI.Text(Link,L,Y+195,16,Slate);
     UI.Text(FString::Printf(TEXT("%s   %.0f%%"),Predator?TEXT("Hunt practice"):A.Mother>=0?TEXT("First steps"):TEXT("Defence"),
-        100.*(A.Mother>=0?A.Learned:A.Practice)),Right,Y+195,16,Aqua,1);
+        100.*(!Predator&&A.Mother>=0?A.Learned:A.Practice)),Right,Y+195,16,Aqua,1);
     FString Memory=TEXT("No recent contact");
     if(A.Act==EAct::Dead)Memory=TEXT("Last record");
-    else if(A.Grip>=0)Memory=FString::Printf(TEXT("%s %s    /    %.1f s"),Predator?TEXT("Carrying"):TEXT("Held by"),*Identity(Day,A.Grip),A.Elapsed);
+    else if(A.Grip>=0)Memory=FString::Printf(TEXT("%s %s    /    %.1f s"),A.Act==EAct::Carry?TEXT("Carrying"):TEXT("Held by"),*Identity(Day,A.Grip),A.Elapsed);
     else if(Status==EAwareness::Staggered)Memory=FString::Printf(TEXT("Finding footing    /    %.1f s"),Injury.Stagger);
     else if(A.Act==EAct::Creep)Memory=FString::Printf(TEXT("Stealth %.0f%%    /    Cover %.0f%%    /    Skill %.0f%%"),A.Conceal*100.,A.Brush*100.,A.Focus.Skill(EEffort::Stealth)*100.);
     else if(A.ScentS>0)Memory=FString::Printf(TEXT("Trace   /   %.1f s left"),A.ScentS);
@@ -1685,7 +1799,7 @@ void AGenesis::DrawFirstDay(AHearthHUD& Hud,int W,int H)
         const TCHAR* Act=TEXT("Watching");
         const TCHAR* Intent=I?TEXT("Keeping the calf in sight"):TEXT("Staying close to mother");
         switch(A.Act){
-        case EAct::Held: Act=TEXT("Carried");Intent=TEXT("Struggling to break free");break;
+        case EAct::Held: Act=TEXT("Carried");Intent=A.Grip==A.Mother?TEXT("With parent"):TEXT("Struggling to break free");break;
         case EAct::Rescue: Act=TEXT("Pursuing");Intent=TEXT("Trying to free my calf");break;
         case EAct::Charge: Act=TEXT("Charging");Intent=TEXT("Driving the threat back with my antlers");break;
         case EAct::Hide: Act=TEXT("Seeking cover");Intent=TEXT("Getting behind mother");break;
