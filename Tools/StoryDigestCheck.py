@@ -31,7 +31,7 @@ def fixture():
         lab["variants"].append(variant)
         for run, ((ending, title), count) in enumerate(zip(ENDINGS, counts)):
             here, elsewhere = min(count, 24) / (count or 1), 6 / (100 - count)
-            why = dict(role="kin", option="withhold", text="kept the smith to himself",
+            why = dict(role="kin", option="withhold", text="The brother kept the smith to himself.",
                        axis="good", pole="Cruel", here=here, elsewhere=elsewhere,
                        lift=here / elsewhere)
             path = ["kin:wanted-power", "kin:withhold", "worker:refused-the-order"]
@@ -48,7 +48,7 @@ def fixture():
                     (5, "sent riders to an abandoned forge.", True, True, True),
                     (6, LONG, True, False, False)]):
                 beats.append(dict(n=n, day=day, role="kin", who="Ivo", option=f"act{n}",
-                                  text=text, axis="good", pole="Cruel", margin=3, cause=n-1,
+                                  text="Ivo " + text, axis="good", pole="Cruel", margin=3, cause=n-1,
                                   open=visible, false=mistaken, mattered=mattered))
             variant["samples"].append(dict(run=run, outcome=ending, beats=beats,
                 people=[dict(role="kin", name="Ivo", soul="Cruel", end="Alive")]))
@@ -82,21 +82,39 @@ class DigestCheck(unittest.TestCase):
         tags = tree.tags
         self.assertEqual(len(tags["section"]), 3)
         targets = [b["aria-controls"] for b in tags["button"]]
-        self.assertEqual(len(set(targets)), 15)
+        self.assertEqual(len(set(targets)), 14)
         self.assertEqual(targets, [a["id"] for a in tags["article"]])
         self.assertLess(page.index("The original pact"), page.index("Double the purse"))
-        self.assertEqual(tags["button"][0]["style"], tags["button"][5]["style"])
+        self.assertEqual(tags["button"][0]["data-index"], tags["button"][4]["data-index"])
         self.assertIn("24 of 31 here · 6 of 69 elsewhere", page)
-        self.assertIn("The brother kept the smith to himself because they were cruel.", page)
+        self.assertIn("The brother kept the smith to himself.", page)
         self.assertIn("Run 0", page)
         self.assertEqual(page.count("No sample saved"), 3)
-        self.assertEqual(page.count("No runs ended"), 1)
+        self.assertEqual(len(tags["nav"]), 1)
+        self.assertIn("Sole ruler <b>−19", page)
+        self.assertIn("8.4 seconds", page)
+        self.assertIn("Ivo (the brother)", page)
+        self.assertLess(page.index("The whole story"), page.index("What set these"))
+        public = page.split("What a god would have seen</h3>")[1].split("</div>")[0]
+        self.assertNotIn("<em>", public)
+        self.assertIn("False belief", public)
         self.assertIn("72.0%", page)
-        self.assertEqual(len(tags["input"]), 22)
+        self.assertEqual(len(tags["details"]), 22)
         self.assertIn("False belief", page)
-        self.assertIn("Hidden", page)
+        self.assertIn("<em>", page)
         self.assertIn(LONG, page)
         self.assertNotIn("kin:withhold", page)
+
+    def test_empty_and_long_path(self):
+        lab = fixture()
+        for variant in lab["variants"]:
+            variant["outcomes"].append(dict(id="unused", label="Never happened", count=0, why=[]))
+        outcome = lab["variants"][1]["outcomes"][0]
+        outcome["chain"] *= 9
+        page = render(lab)
+        self.assertNotIn("Never happened", page)
+        self.assertIn("Full path (27 steps)", page)
+        self.assertIn('class="extra"', page)
 
     def test_escape(self):
         lab = fixture()
