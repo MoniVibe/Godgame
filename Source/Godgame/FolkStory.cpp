@@ -1098,3 +1098,46 @@ void FFolkStory::Tell()
     }
 }
 }
+namespace Biosphere
+{
+// Outcomes are readers only. The lab keeps all matches for audit, with the first as the exclusive column.
+TArray<int> FFolkStory::Matches() const
+{
+    TArray<int> Out;
+    if(Interrupted>=0)Out.Add(Book.Outcomes.Num());
+    for(int I=0;I<Book.Outcomes.Num();I++){
+        bool Match=true;
+        for(auto F:Strings(Book.Outcomes[I],TEXT("all"))){
+            bool Negative=F.RemoveFromStart(TEXT("!"));
+            if(True(F)==Negative){Match=false;break;}
+        }
+        if(Match)Out.Add(I);
+    }
+    return Out;
+}
+int FFolkStory::Trace(TArray<int>& Chain)
+{
+    const int Outcome=Matches()[0];
+    int End=Interrupted;
+    if(End<0){
+        for(auto F:Strings(Book.Outcomes[Outcome],TEXT("all"))){
+            if(F.StartsWith(TEXT("!")))continue;
+            if(auto Why=Evidence.Find(F)){
+                End=*Why;
+                if(Head(F)!=TEXT("dead"))break;
+            }
+        }
+        if(End<0)for(auto& P:People)for(auto& E:P.Progress)End=FMath::Max(End,E.Value);
+    }
+    TArray<int> Pending=Consequences;
+    for(int I=End;I>=0;I=Beats[I].Cause)Chain.Insert(I,0);
+    if(End>=0)Pending.Add(End);
+    while(Pending.Num()){
+        int N=Pending.Pop(EAllowShrinking::No);
+        auto& E=Beats[N];if(E.Mattered)continue;
+        E.Mattered=true;if(E.Cause>=0)Pending.Add(E.Cause);
+        Pending.Append(E.Also);
+    }
+    return Outcome;
+}
+}
